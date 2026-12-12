@@ -41,10 +41,15 @@ package struct SiteBuilder {
         let new = Self.temporarySibling(of: output)
         defer { try? FileManager.default.removeItem(at: new) }
         try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
-        let (pages, warnings) = try Site(configuration, archives: archives).write(to: new)
+        let search = configuration.search ? Search() : nil
+        if configuration.search, search == nil {
+            outcome.warnings.append("the site has no search, which needs 'npx' from Node.js, or 'pagefind'; install one of them, or write 'search: false'")
+        }
+        let (pages, warnings) = try Site(configuration, root: root, archives: archives).write(to: new, search: search != nil)
         outcome.warnings += warnings
         if strict, !outcome.warnings.isEmpty { return outcome }
 
+        try search?.index(new)
         try Data(Self.marker.content.utf8).write(to: new.appendingPathComponent(Self.marker.name))
         // Building takes a while.
         try checkCanReplace(output, targets: targets)
@@ -95,7 +100,8 @@ package struct SiteBuilder {
             case .target: nil
             }
         }
-        let inputs = documentation + targets.map(\.path) + (configuration.modules ?? [:]).values.sorted()
+        let theme = configuration.extraCSS + (configuration.theme.customDirectory.map { [$0] } ?? [])
+        let inputs = documentation + targets.map(\.path) + (configuration.modules ?? [:]).values.sorted() + theme
         for input in [root] + inputs.map(root.appending) where output.contains(input) {
             throw DoxieDocsError("building the site in \(output.path) would delete \(input.path); choose another directory")
         }
@@ -319,10 +325,10 @@ extension SiteBuilder {
 
 extension URL {
     /// - Parameter path: A relative or absolute path.
-    fileprivate func appending(_ path: String) -> URL { path.hasPrefix("/") ? URL(fileURLWithPath: path) : appendingPathComponent(path) }
+    func appending(_ path: String) -> URL { path.hasPrefix("/") ? URL(fileURLWithPath: path) : appendingPathComponent(path) }
 
     /// Whether `other` is this directory, or somewhere inside.
-    fileprivate func contains(_ other: URL) -> Bool {
+    func contains(_ other: URL) -> Bool {
         other.standardizedFileURL.resolvedComponents.starts(with: standardizedFileURL.resolvedComponents)
     }
 

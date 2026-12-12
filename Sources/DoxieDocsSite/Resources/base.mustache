@@ -1,0 +1,58 @@
+{{! The frame of all pages. The other templates fill in its blocks: head, body, and main. }}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{#title}}{{title}} | {{/title}}{{site_name}}</title>
+{{#description}}
+<meta name="description" content="{{description}}">
+<meta property="og:description" content="{{description}}">
+{{/description}}
+<meta property="og:title" content="{{#title}}{{title}}{{/title}}{{^title}}{{site_name}}{{/title}}">
+<meta property="og:site_name" content="{{site_name}}">
+<meta property="og:type" content="website">
+{{#site_url}}
+{{#path}}
+<link rel="canonical" href="{{site_url}}{{path}}">
+<meta property="og:url" content="{{site_url}}{{path}}">
+{{/path}}
+{{#image}}
+<meta property="og:image" content="{{site_url}}{{image}}">
+<meta name="twitter:card" content="summary_large_image">
+{{/image}}
+{{/site_url}}
+<link rel="stylesheet" href="{{root}}assets/doxiedocs.css">
+{{#accent}}
+<style>:root { --accent-color: {{accent}}; }</style>
+{{/accent}}
+{{#stylesheets}}
+<link rel="stylesheet" href="{{root}}{{.}}">
+{{/stylesheets}}
+<script>try { const theme = localStorage.getItem("doxiedocs-theme"); if (theme) document.documentElement.dataset.theme = theme } catch {}</script>
+<script src="{{root}}assets/doxiedocs.js" defer{{#mermaid}} data-mermaid="{{mermaid}}"{{/mermaid}}></script>
+{{$head}}{{/head}}
+{{> head}}
+</head>
+<body class="{{layout}}">
+<a class="skip" href="#dxd-main">Skip to content</a>
+{{> header}}
+{{$body}}
+<div class="columns">
+<nav class="sidebar" id="dxd-sidebar" aria-label="Pages" popover>
+{{{sidebar}}}
+</nav>
+<main id="dxd-main">
+{{$main}}{{/main}}
+</main>
+{{#toc}}
+<nav class="toc" aria-labelledby="dxd-toc">
+<p id="dxd-toc">On this page</p>
+{{{toc}}}
+</nav>
+{{/toc}}
+</div>
+{{/body}}
+{{> footer}}
+</body>
+</html>

@@ -1,0 +1,49 @@
+@testable import DoxieDocsSite
+import Foundation
+import Testing
+
+private func tools(_ scripts: [String: String]) throws -> String {
+    let directory = try directory(scripts.mapValues { "#!/bin/sh\n" + $0 })
+    for name in scripts.keys { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.appendingPathComponent(name).path) }
+    return directory.path
+}
+
+@Test func toolsForTheSearchIndex() throws {
+    let site = try directory(["index.html": ""])
+    let write = #"echo "$(basename "$0") $*" > called"#
+    // An installed Pagefind goes before one from the internet.
+    for (path, command) in [
+        (try tools(["npx": write, "pagefind": write]), "pagefind --quiet --site .\n"),
+        (try tools(["npx": write]), "npx --yes --loglevel=error pagefind@1.6.0 --quiet --site .\n"),
+    ] {
+        try #require(Search(path: "/nowhere:" + path)).index(site)
+        #expect(try text(site.appendingPathComponent("called")) == command)
+    }
+    #expect(Search(path: try directory(["pagefind": "not a program"]).path) == nil)
+    #expect(Search(path: nil) == nil)
+
+    let error = #expect(throws: (any Error).self) { try #require(Search(path: tools(["npx": "exit 1"]))).index(site) }
+    #expect("\(try #require(error))" == "'npx' failed; see its messages above")
+}
+
+private let hasPagefind = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").contains {
+    FileManager.default.isExecutableFile(atPath: "\($0)/pagefind")
+}
+
+@Test(.enabled(if: hasPagefind, "Pagefind is not installed"))
+func searchIndex() throws {
+    let root = try directory(["Guide.docc/Guide.md": "# Guide\n\n@Metadata {\n   @TechnologyRoot\n}\n\nText.\n"])
+    let site = root.appendingPathComponent("site")
+    func build(_ yaml: String) throws {
+        let outcome = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: A\n\(yaml)docs:\n  - catalog: Guide.docc\n")).build(to: site, strict: true)
+        #expect(outcome.warnings == [])
+    }
+    try build("")
+    #expect(try files(in: site).isSuperset(of: ["pagefind/pagefind.js", "pagefind/pagefind-entry.json"]))
+    #expect(try text(site.appendingPathComponent("pagefind/pagefind-entry.json")).contains(#""page_count":1"#))
+    #expect(try text(site.appendingPathComponent("documentation/guide/index.html")).contains("data-action=\"search\""))
+
+    try build("search: false\n")
+    #expect(try !files(in: site).contains("pagefind/pagefind.js"))
+    #expect(try !text(site.appendingPathComponent("documentation/guide/index.html")).contains("data-action=\"search\""))
+}

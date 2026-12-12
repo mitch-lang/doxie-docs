@@ -25,6 +25,17 @@ package struct Configuration: Equatable {
     /// The URL of a line range, for links from snippets to a host other than GitHub.
     var linkFormat: String?
     var directoryURLs = true
+    var theme = Theme()
+    /// Style sheets that a page loads after the one of the theme.
+    var extraCSS: [String] = []
+    var search = true
+
+    struct Theme: Equatable {
+        /// A directory with templates and other files. They replace the ones of the same name, or add to them.
+        var customDirectory: String?
+        /// The color of links, in any notation that CSS has.
+        var accent: String?
+    }
 
     package init(contentsOf file: URL) throws {
         guard let text = try? String(contentsOf: file, encoding: .utf8) else { throw DoxieDocsError("cannot read \(file.path)") }
@@ -72,9 +83,12 @@ package struct Configuration: Equatable {
                 for (module, directory) in items { directories[try module.text(for: "modules")] = try directory.text(for: "modules") }
                 modules = directories
             case "link_format": linkFormat = try value.text(for: "link_format")
-            case "directory_urls":
-                guard let bool = value.bool else { throw Problem(value, "'directory_urls' has to be true or false") }
-                directoryURLs = bool
+            case "directory_urls": directoryURLs = try value.bool(for: "directory_urls")
+            case "search": search = try value.bool(for: "search")
+            case "theme": theme = try Theme(value)
+            case "extra_css":
+                guard let items = value.sequence else { throw Problem(value, "'extra_css' has to be a list of files") }
+                for item in items { extraCSS.append(try item.text(for: "extra_css")) }
             default: throw Problem(key, "unknown setting '\(key.string ?? "")'")
             }
         }
@@ -99,7 +113,29 @@ extension Configuration.Source {
     }
 }
 
+extension Configuration.Theme {
+    fileprivate init(_ node: Node) throws(Configuration.Problem) {
+        guard let mapping = node.mapping else { throw .init(node, "'theme' has to contain settings such as 'custom_dir: theme'") }
+        for (key, value) in mapping {
+            switch key.string {
+            case "custom_dir": customDirectory = try value.text(for: "custom_dir")
+            case "accent":
+                let color = try value.text(for: "accent")
+                // It becomes part of a style sheet, where other characters could end the line.
+                guard color.wholeMatch(of: /[#\w(),.%\/ \-]+/) != nil else { throw .init(value, "'accent' has to be a color such as \"#7c3aed\"") }
+                accent = color
+            default: throw .init(key, "unknown setting '\(key.string ?? "")' in 'theme'; use 'custom_dir' or 'accent'")
+            }
+        }
+    }
+}
+
 extension Node {
+    fileprivate func bool(for key: String) throws(Configuration.Problem) -> Bool {
+        guard let bool else { throw .init(self, "'\(key)' has to be true or false") }
+        return bool
+    }
+
     fileprivate func text(for key: String) throws(Configuration.Problem) -> String {
         guard let text = string, !text.isEmpty else { throw .init(self, "'\(key)' has to be a text") }
         return text

@@ -25,6 +25,15 @@ struct RenderNode: Decodable {
         /// Whether a type has to implement this member of a protocol.
         var required: Bool?
         var conformance: Conformance?
+        var images: [Image]?
+        var customMetadata: [String: String]?
+    }
+
+    /// The image that stands for a page.
+    struct Image: Decodable {
+        /// `card` or `icon`.
+        var type: String
+        var identifier: String
     }
 
     /// The generic constraints under which a symbol is available, or a type conforms to a protocol.
@@ -291,12 +300,7 @@ enum Reference: Decodable {
         /// How many there are.
         var defaultImplementations: Int?
         var conformance: RenderNode.Conformance?
-        var images: [Image]?
-
-        struct Image: Decodable {
-            var type: String
-            var identifier: String
-        }
+        var images: [RenderNode.Image]?
     }
 
     struct Media: Decodable {

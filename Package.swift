@@ -13,6 +13,7 @@ let package = Package(
         // A wide range, so that packages with macros can share whichever version they already use.
         .package(url: "https://github.com/swiftlang/swift-syntax", "600.0.0"..<"605.0.0"),
         .package(url: "https://github.com/jpsim/Yams", from: "6.0.0"),
+        .package(url: "https://github.com/hummingbird-project/swift-mustache", from: "2.1.0"),
     ],
     targets: [
         .target(name: "DoxieDocsCore", dependencies: [
@@ -21,9 +22,15 @@ let package = Package(
         ]),
         .target(
             name: "DoxieDocsSite",
-            dependencies: ["DoxieDocsCore", .product(name: "Yams", package: "Yams")],
+            dependencies: [
+                "DoxieDocsCore",
+                .product(name: "Mustache", package: "swift-mustache"),
+                .product(name: "SwiftIDEUtils", package: "swift-syntax"),
+                .product(name: "SwiftParser", package: "swift-syntax"),
+                .product(name: "Yams", package: "Yams"),
+            ],
             // Part of the executable, so that 'dxd' is a single file.
-            resources: [.embedInCode("Resources/doxiedocs.css")]
+            resources: [.embedInCode("Resources")]
         ),
         .executableTarget(name: "dxd", dependencies: [
             "DoxieDocsCore",

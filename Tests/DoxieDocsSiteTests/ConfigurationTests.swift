@@ -15,6 +15,11 @@ import Testing
       Shop: App/Shop
     link_format: https://gitlab.com/a/b/-/blob/{commit}/{path}#L{first}-{last}
     directory_urls: false
+    search: false
+    theme:
+      custom_dir: theme
+      accent: "#7c3aed"
+    extra_css: [theme/extra.css]
     """)
     #expect(configuration.siteName == "Acme: Docs")
     #expect(configuration.siteURL == "https://acme.github.io/kit/")
@@ -22,7 +27,15 @@ import Testing
     #expect(configuration.modules == ["Shop": "App/Shop"])
     #expect(configuration.linkFormat == "https://gitlab.com/a/b/-/blob/{commit}/{path}#L{first}-{last}")
     #expect(!configuration.directoryURLs)
-    #expect(try Configuration(yaml: "site_name: A\ndocs: [target: B]").directoryURLs)
+    #expect(!configuration.search)
+    #expect(configuration.theme == .init(customDirectory: "theme", accent: "#7c3aed"))
+    #expect(configuration.extraCSS == ["theme/extra.css"])
+
+    let defaults = try Configuration(yaml: "site_name: A\ndocs: [target: B]")
+    #expect(defaults.directoryURLs && defaults.search && defaults.theme == .init() && defaults.extraCSS == [])
+    for color in ["teal", "oklch(0.6 0.2 300 / 90%)", "rgb(10, 20, 30)", "color(display-p3 1 .5 0)"] {
+        #expect(try Configuration(yaml: "site_name: A\ndocs: [target: B]\ntheme: {accent: '\(color)'}").theme.accent == color)
+    }
 }
 
 @Test(arguments: [
@@ -43,6 +56,12 @@ import Testing
     ("site_name: A\ndocs:\n  - target: B\n  - C", 4, "expected one of 'catalog: …', 'target: …', or 'archive: …'"),
     ("site_name: A\ndocs:\n  - folder: B", 3, "unknown kind of documentation 'folder'; use 'catalog', 'target', or 'archive'"),
     ("site_name: A\ndirectory_urls: maybe", 2, "'directory_urls' has to be true or false"),
+    ("site_name: A\nsearch: pagefind", 2, "'search' has to be true or false"),
+    ("site_name: A\ntheme: dark", 2, "'theme' has to contain settings such as 'custom_dir: theme'"),
+    ("site_name: A\ntheme:\n  color: red", 3, "unknown setting 'color' in 'theme'; use 'custom_dir' or 'accent'"),
+    ("site_name: A\ntheme:\n  accent: 'red; } body { display: none'", 3, "'accent' has to be a color such as \"#7c3aed\""),
+    ("site_name: A\ntheme:\n  accent: </style>", 3, "'accent' has to be a color such as \"#7c3aed\""),
+    ("site_name: A\nextra_css: a.css", 2, "'extra_css' has to be a list of files"),
     ("site_name: A\nmodules: Sources", 2, "'modules' has to contain lines such as 'Shop: Sources/Shop'"),
 ])
 func mistakesInTheConfiguration(yaml: String, line: Int, message: String) {

@@ -1,0 +1,10 @@
+{{! An article. Only what is inside the element with "data-pagefind-body" can be found with the search. }}
+{{<base}}
+{{$main}}
+{{{breadcrumbs}}}
+<article data-pagefind-body data-pagefind-meta="trail[data-trail]" data-trail="{{trail}}">
+{{{intro}}}
+{{{content}}}
+</article>
+{{/main}}
+{{/base}}

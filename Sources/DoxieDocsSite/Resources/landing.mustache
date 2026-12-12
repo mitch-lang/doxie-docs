@@ -1,0 +1,16 @@
+{{! A page without a sidebar, for a first impression. An article chooses it with @CustomMetadata(key: "layout", value: "landing"). }}
+{{<base}}
+{{$body}}
+<main id="dxd-main">
+<article data-pagefind-body data-pagefind-meta="trail[data-trail]" data-trail="{{trail}}">
+<header class="hero">
+{{#image}}
+<img src="{{root}}{{image}}" alt="">
+{{/image}}
+{{{intro}}}
+</header>
+{{{content}}}
+</article>
+</main>
+{{/body}}
+{{/base}}

@@ -42,12 +42,16 @@ func brokenLinks(in site: URL) throws -> [String] {
         for (_, duplicates) in Dictionary(grouping: html.matches(of: /\sid="([^"]*)"/).map(\.1), by: { $0 }) where duplicates.count > 1 {
             broken.append("\(file): repeated ID \(duplicates[0])")
         }
-        // A subdirectory, as on a GitHub project page.
+        // A subdirectory, as on a GitHub project page. The 404 page appears at any address.
         var base = URLComponents(string: "https://example.org/project/")!
-        base.path += file
+        base.path += file == "404.html" ? "some/other/address" : file
         let links = html.matches(of: /\s(?:href|src|poster)="([^"]*)"/).map { unescape($0.1) }
             + html.matches(of: /\ssrcset="([^"]*)"/).flatMap { $0.1.split(separator: ", ").map { unescape($0.prefix { $0 != " " }) } }
         for link in links {
+            if link.hasPrefix("#") {
+                if ids[file]?.contains(String(link.dropFirst()).removingPercentEncoding!) != true { broken.append("\(file): \(link) leads to a missing heading") }
+                continue
+            }
             guard let url = URL(string: link, relativeTo: base.url!)?.absoluteURL else {
                 broken.append("\(file): invalid \(link)")
                 continue

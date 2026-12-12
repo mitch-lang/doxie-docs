@@ -25,7 +25,8 @@ private func run<Result>(_ command: [String], in directory: URL, output: Any, re
     let result = read()
     process.waitUntilExit()
     if process.terminationStatus != 0 {
-        throw DoxieDocsError("'\(command.prefix { !$0.hasPrefix("-") && !$0.hasPrefix("/") }.joined(separator: " "))' failed; see its messages above")
+        let name = [URL(fileURLWithPath: command[0]).lastPathComponent] + command.dropFirst().prefix { !$0.hasPrefix("-") && !$0.hasPrefix("/") }
+        throw DoxieDocsError("'\(name.joined(separator: " "))' failed; see its messages above")
     }
     return result
 }

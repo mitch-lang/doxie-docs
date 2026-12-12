@@ -127,9 +127,10 @@ Pass `--no-links` to leave links out.
 
 ## Build a website
 
-`dxd build` turns DocC documentation into plain HTML pages that work on any web server, at any address. It is new and not part
-of a release yet. Install the `dxd` command as described [above](#use-it-in-an-xcode-project), and describe the site in
-`doxie.yml`:
+`dxd build` turns DocC documentation into a website with full-text search, diagrams, and your own look. The result is plain
+files that work on any web server, at any address. It is new and not part of a release yet.
+
+Install the `dxd` command as described [above](#use-it-in-an-xcode-project), and describe the site in `doxie.yml`:
 
 ```yaml
 site_name: Acme
@@ -151,8 +152,83 @@ place.
 | Other settings | |
 |---|---|
 | `directory_urls: false` | Addresses end in `page.html` instead of `page/` |
+| `search: false` | No search |
+| `theme`, `extra_css` | See [Change the look](#change-the-look) |
 | `modules` | Where each module is, such as `Shop: Sources/Shop`. Only needed if there is no `Package.swift` |
 | `link_format` | The same as `--link-format` |
+
+`site_url` is optional, but `sitemap.xml` and the preview image on other sites need it. So does the page for missing addresses,
+`404.html`, if the site is not at the top of its domain.
+
+### Search
+
+[Pagefind](https://pagefind.app) creates the index when `dxd` builds the site, and the search runs in the browser. If `pagefind`
+is not installed, `dxd` gets version 1.6.0 through `npx`, which comes with [Node.js](https://nodejs.org).
+
+### Diagrams
+
+A code block with the language `mermaid` becomes a [Mermaid](https://mermaid.js.org) diagram. Only pages with a diagram load
+Mermaid, from cdn.jsdelivr.net. To host it yourself, copy `mermaid.esm.min.mjs` and `chunks/mermaid.esm.min` from the `dist`
+directory of its [npm package](https://www.npmjs.com/package/mermaid) to `assets/mermaid` in your theme directory.
+
+### Change the look
+
+```yaml
+theme:
+  accent: "#7c3aed"          # the color of links
+  custom_dir: theme          # your own templates and files
+extra_css: [theme/extra.css] # loaded after the built-in style sheet
+```
+
+The built-in [style sheet](Sources/DoxieDocsSite/Resources/doxiedocs.css) begins with variables for colors and fonts, which
+`extra_css` can change.
+
+Files in `custom_dir` are copied to the site, such as a logo, fonts, or `CNAME`. They replace generated files of the same name.
+Files that end in `.mustache` are templates, and replace the [built-in ones](Sources/DoxieDocsSite/Resources) of the same name:
+
+| Template | |
+|---|---|
+| `footer`, `head` | Empty. Yours add a footer, or tags such as `<link rel="icon" …>` |
+| `header` | The bar at the top |
+| `article`, `symbol`, `landing`, `not-found` | The kinds of pages |
+| `base` | The frame around all of them |
+
+Any other name is a new layout. An article chooses its layout, and can pass values to it:
+
+```markdown
+@Metadata {
+   @CustomMetadata(key: "layout", value: "team")
+   @CustomMetadata(key: "contact", value: "Anna")
+}
+```
+
+```html
+{{! theme/team.mustache }}
+{{<base}}
+{{$main}}
+<article data-pagefind-body>
+  {{{intro}}}
+  <p>Contact: {{custom.contact}}</p>
+  {{{content}}}
+</article>
+{{/main}}
+{{/base}}
+```
+
+`landing` is a built-in layout without a sidebar, for a first page. The templates use
+[Mustache](https://github.com/hummingbird-project/swift-mustache), where `{{…}}` is text and `{{{…}}}` is HTML. `dxd` reports
+unknown names with the file and line.
+
+| Values | |
+|---|---|
+| `title`, `description`, `image` | Of the page. `image` is the one from `@PageImage(purpose: card, …)` |
+| `intro`, `content` | HTML: the title with the first paragraph, and the rest |
+| `sidebar`, `breadcrumbs`, `toc` | HTML: the pages, the way to this one, and its headings |
+| `custom` | The values of `@CustomMetadata`, such as `custom.contact` |
+| `root` | The way to the top of the site. Write it in front of every path: `{{root}}logo.svg` |
+| `site_name`, `site_url`, `path`, `layout` | The settings, the address below `site_url`, and the name of the layout |
+
+### Good to know
 
 - A `target` has to compile with `swift build`, and `doxie.yml` has to be next to `Package.swift`. For code that needs iOS,
   build the documentation in Xcode or with `xcodebuild docbuild`, and use `archive`.
@@ -161,6 +237,8 @@ place.
   `python3 -m http.server --directory site`.
 - `swift package dxd` only generates snippets. A plugin cannot compile the package it belongs to.
 - DocC drops HTML in articles, so `Array<Int>` loses `<Int>` unless it is in backticks.
+- Only Swift code gets colors.
+- The pages are marked as English. For another language, change `lang` in your own `base.mustache`.
 
 ## Limits
 
