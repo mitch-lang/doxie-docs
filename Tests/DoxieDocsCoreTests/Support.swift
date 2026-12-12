@@ -3,7 +3,7 @@ import Testing
 
 /// Writes `files` to a fresh temporary directory.
 func temporaryDirectory(_ files: [String: String]) throws -> URL {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent("doxie-\(UUID().uuidString)")
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("DoxieDocs-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     for (path, text) in files { try write(text, to: root.appendingPathComponent(path)) }
     return root

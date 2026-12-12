@@ -8,9 +8,9 @@ struct Directive: Equatable {
 }
 
 /// Finds every `@Snippet`, ignoring fenced code blocks and HTML comments.
-func findSnippetDirectives(in article: String) -> [(line: Int, result: Result<Directive, DoxieError>)] {
+func findSnippetDirectives(in article: String) -> [(line: Int, result: Result<Directive, DoxieDocsError>)] {
     let lines = splitLines(article)
-    var found: [(line: Int, result: Result<Directive, DoxieError>)] = []
+    var found: [(line: Int, result: Result<Directive, DoxieDocsError>)] = []
     var fence: Substring?
     var inComment = false
     for (index, line) in lines.enumerated() {
@@ -26,7 +26,7 @@ func findSnippetDirectives(in article: String) -> [(line: Int, result: Result<Di
             inComment = !line.contains("-->")
         } else if let name = content.prefixMatch(of: /@Snippet[ \t]*(?=\()/) {
             let rest = ([String(content.dropFirst(name.0.count))] + lines[(index + 1)...]).joined(separator: "\n")
-            found.append((index + 1, Result { () throws(DoxieError) in
+            found.append((index + 1, Result { () throws(DoxieDocsError) in
                 Directive(line: index + 1, arguments: try parseArguments(rest))
             }))
         }
@@ -34,15 +34,15 @@ func findSnippetDirectives(in article: String) -> [(line: Int, result: Result<Di
     return found
 }
 
-private func parseArguments(_ text: String) throws(DoxieError) -> [String: String] {
+private func parseArguments(_ text: String) throws(DoxieDocsError) -> [String: String] {
     let list = /\((?:\s*\w+\s*:\s*"[^"\n]*"\s*,?)*\s*\)(?=[ \t]*(?:\n|$))/
     guard let match = text.prefixMatch(of: list) else {
-        throw DoxieError("malformed @Snippet; expected @Snippet(path: \"...\") with nothing after the closing parenthesis")
+        throw DoxieDocsError("malformed @Snippet; expected @Snippet(path: \"...\") with nothing after the closing parenthesis")
     }
     var arguments: [String: String] = [:]
     for argument in match.0.matches(of: /(\w+)\s*:\s*"([^"\n]*)"/) {
         guard arguments.updateValue(String(argument.2), forKey: String(argument.1)) == nil else {
-            throw DoxieError("argument '\(argument.1)' appears twice")
+            throw DoxieDocsError("argument '\(argument.1)' appears twice")
         }
     }
     return arguments

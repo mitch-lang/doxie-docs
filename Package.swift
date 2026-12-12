@@ -2,11 +2,11 @@
 import PackageDescription
 
 let package = Package(
-    name: "doxie-docs",
+    name: "DoxieDocs",
     platforms: [.macOS(.v13)],
     products: [
-        .executable(name: "doxie", targets: ["doxie"]),
-        .plugin(name: "DoxiePlugin", targets: ["DoxiePlugin"]),
+        .executable(name: "dxd", targets: ["dxd"]),
+        .plugin(name: "DoxieDocsPlugin", targets: ["DoxieDocsPlugin"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
@@ -14,22 +14,22 @@ let package = Package(
         .package(url: "https://github.com/swiftlang/swift-syntax", "600.0.0"..<"605.0.0"),
     ],
     targets: [
-        .target(name: "DoxieCore", dependencies: [
+        .target(name: "DoxieDocsCore", dependencies: [
             .product(name: "SwiftParser", package: "swift-syntax"),
             .product(name: "SwiftSyntax", package: "swift-syntax"),
         ]),
-        .executableTarget(name: "doxie", dependencies: [
-            "DoxieCore",
+        .executableTarget(name: "dxd", dependencies: [
+            "DoxieDocsCore",
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
         ]),
         .plugin(
-            name: "DoxiePlugin",
+            name: "DoxieDocsPlugin",
             capability: .command(
-                intent: .custom(verb: "doxie", description: "Generate the code that DocC articles show with @Snippet."),
-                permissions: [.writeToPackageDirectory(reason: "Doxie writes doxie.symbols.json into documentation catalogs")]
+                intent: .custom(verb: "dxd", description: "Generate the code that DocC articles show with @Snippet."),
+                permissions: [.writeToPackageDirectory(reason: "DoxieDocs writes DoxieDocs.symbols.json into documentation catalogs")]
             ),
-            dependencies: ["doxie"]
+            dependencies: ["dxd"]
         ),
-        .testTarget(name: "DoxieCoreTests", dependencies: ["DoxieCore"]),
+        .testTarget(name: "DoxieDocsCoreTests", dependencies: ["DoxieDocsCore"]),
     ]
 )

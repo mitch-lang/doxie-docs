@@ -1,4 +1,4 @@
-@testable import DoxieCore
+@testable import DoxieDocsCore
 import Foundation
 import Testing
 
@@ -38,5 +38,5 @@ private func paths(_ article: String) -> [String] {
     #expect(try Reference("Sources/A.swift") == .file("Sources/A.swift", .all))
     #expect(try Reference("./Package.swift#products") == .file("./Package.swift", .region("products")))
     #expect(try Reference("Sources/A.swift#L3-L14") == .file("Sources/A.swift", .lines(3, 14)))
-    for path in ["", "#body", "S.f()#", "S.f()#boddy"] { #expect(throws: DoxieError.self, "\(path)") { try Reference(path) } }
+    for path in ["", "#body", "S.f()#", "S.f()#boddy"] { #expect(throws: DoxieDocsError.self, "\(path)") { try Reference(path) } }
 }

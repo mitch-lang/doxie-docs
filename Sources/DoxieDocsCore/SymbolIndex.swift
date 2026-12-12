@@ -6,11 +6,11 @@ struct SymbolIndex {
     private let root: URL
 
     /// - Parameter root: Files in messages are relative to this directory.
-    init(modules: [String: URL], root: URL) throws(DoxieError) {
+    init(modules: [String: URL], root: URL) throws(DoxieDocsError) {
         self.root = root
         for (module, directory) in modules.sorted(by: { $0.key < $1.key }) {
             for url in contents(of: directory).files where url.pathExtension == "swift" {
-                guard let text = try? String(contentsOf: url, encoding: .utf8) else { throw DoxieError("cannot read \(url.path)") }
+                guard let text = try? String(contentsOf: url, encoding: .utf8) else { throw DoxieDocsError("cannot read \(url.path)") }
                 let file = SourceFile(url: url, text: text)
                 declarations += DeclarationCollector(module: module, modules: Set(modules.keys), file: file).declarations
             }
@@ -18,7 +18,7 @@ struct SymbolIndex {
     }
 
     /// Returns the only match. Zero or several matches are errors that list what to write instead.
-    func resolve(_ symbol: String) throws(DoxieError) -> Declaration {
+    func resolve(_ symbol: String) throws(DoxieDocsError) -> Declaration {
         let query = try Query(symbol)
         let matches = declarations.filter(query.matches)
         if matches.count == 1 { return matches[0] }
@@ -28,13 +28,13 @@ struct SymbolIndex {
         if matches.isEmpty {
             // The same name elsewhere, or a typo: at most one edit per three characters.
             let similar = declarations.filter { $0.name.difference(from: query.name).count <= query.name.count / 3 }
-            throw DoxieError("no declaration matches '\(symbol)'" + (similar.isEmpty ? "" : "; did you mean:" + list(similar)))
+            throw DoxieDocsError("no declaration matches '\(symbol)'" + (similar.isEmpty ? "" : "; did you mean:" + list(similar)))
         }
         // For example both branches of an #if. No spelling of the symbol can tell these apart.
         if Set(matches.map(\.reference)).count < matches.count {
-            throw DoxieError("'\(symbol)' is declared more than once; mark one with '// snippet.<name>' and use its file instead:" + list(matches))
+            throw DoxieDocsError("'\(symbol)' is declared more than once; mark one with '// snippet.<name>' and use its file instead:" + list(matches))
         }
-        throw DoxieError("'\(symbol)' is ambiguous; use one of:" + list(matches))
+        throw DoxieDocsError("'\(symbol)' is ambiguous; use one of:" + list(matches))
     }
 }
 
@@ -73,12 +73,12 @@ struct Query {
     var parameters: [(label: String, type: String?)]?
     var returnType: String?
 
-    init(_ text: String) throws(DoxieError) {
+    init(_ text: String) throws(DoxieDocsError) {
         guard let match = withoutBackticks(text).wholeMatch(of: /\s*([^\s(]+)\s*(?:\((.*)\))?\s*(?:->\s*(.+?))?\s*/) else {
-            throw DoxieError("cannot read the symbol '\(text)'")
+            throw DoxieDocsError("cannot read the symbol '\(text)'")
         }
         path = match.1.split(separator: ".").map(String.init)
-        guard let name = path.popLast() else { throw DoxieError("cannot read the symbol '\(text)'") }
+        guard let name = path.popLast() else { throw DoxieDocsError("cannot read the symbol '\(text)'") }
         self.name = name
         returnType = match.3.map(Self.normalized)
         parameters = match.2.map { Self.parameters($0) }

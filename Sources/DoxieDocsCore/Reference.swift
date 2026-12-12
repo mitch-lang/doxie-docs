@@ -10,11 +10,11 @@ enum Reference: Equatable {
     case symbol(String, Part)
     case file(String, Selection)
 
-    init(_ path: String) throws(DoxieError) {
+    init(_ path: String) throws(DoxieDocsError) {
         let pieces = path.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
         let (target, selector) = (pieces[0], pieces.count > 1 ? pieces[1] : nil)
         guard !target.isEmpty, selector != "" else {
-            throw DoxieError("cannot read '\(path)'; expected a symbol or a file, optionally followed by '#' and what to show")
+            throw DoxieDocsError("cannot read '\(path)'; expected a symbol or a file, optionally followed by '#' and what to show")
         }
         // Only a file has a slash in its name. A slash in an argument list belongs to a type.
         if target.prefix(while: { $0 != "(" }).contains("/") {
@@ -25,7 +25,7 @@ enum Reference: Equatable {
             }
         } else {
             guard let part = Part(rawValue: selector ?? "declaration") else {
-                throw DoxieError("cannot show '#\(selector!)' of a symbol; expected #declaration, #signature, or #body")
+                throw DoxieDocsError("cannot show '#\(selector!)' of a symbol; expected #declaration, #signature, or #body")
             }
             self = .symbol(target, part)
         }

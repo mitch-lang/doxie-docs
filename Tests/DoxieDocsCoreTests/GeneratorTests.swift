@@ -1,4 +1,4 @@
-@testable import DoxieCore
+@testable import DoxieDocsCore
 import Foundation
 import Testing
 
@@ -13,7 +13,7 @@ private func generate(_ root: URL, links: SourceLinks? = nil) throws -> (outcome
     let generator = try Generator(root: root, modules: Generator.packageModules(root: root), links: links)
     let catalog = try #require(generator.catalogs().first)
     let outcome = try generator.generate(for: catalog)
-    guard let data = try? Data(contentsOf: catalog.appendingPathComponent("doxie.symbols.json")) else { return (outcome, nil, [:]) }
+    guard let data = try? Data(contentsOf: catalog.appendingPathComponent("DoxieDocs.symbols.json")) else { return (outcome, nil, [:]) }
     let graph = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
     var code: [String: [String]] = [:]
     var text: [String: String] = [:]
@@ -44,7 +44,7 @@ private func snippets(_ paths: [String]) -> String { paths.map { "@Snippet(path:
 
 @Test func failuresAreReportedWithTheirLineAndRemoveOldCode() throws {
     let root = try makePackage("@Snippet(path: \"S\")\n@Snippet(path: \"S.g()\")\n@Snippet(path: \"S.f()\", slice: \"body\")\n@Snippet(slice: \"f\")\n@Snippet(path: \"S\", lines: \"1\")")
-    try write("old", to: root.appendingPathComponent("Sources/M/M.docc/doxie.symbols.json"))
+    try write("old", to: root.appendingPathComponent("Sources/M/M.docc/DoxieDocs.symbols.json"))
     let result = try generate(root)
     #expect(result.code == nil)
     try #require(result.outcome.errors.count == 4)
@@ -63,7 +63,7 @@ private func snippets(_ paths: [String]) -> String { paths.map { "@Snippet(path:
 
 @Test func anUnchangedResultIsNotWrittenAgain() throws {
     let root = try makePackage(snippets(["S"]))
-    let output = root.appendingPathComponent("Sources/M/M.docc/doxie.symbols.json")
+    let output = root.appendingPathComponent("Sources/M/M.docc/DoxieDocs.symbols.json")
     let old = Date(timeIntervalSince1970: 1_000_000)
     let modified = { try FileManager.default.attributesOfItem(atPath: output.path)[.modificationDate] as? Date }
     _ = try generate(root)
@@ -104,8 +104,8 @@ private func snippets(_ paths: [String]) -> String { paths.map { "@Snippet(path:
     let catalog = root.appendingPathComponent("Sources/M/M.docc")
     #expect(try Generator(root: root, modules: ["App": "Sources/M"], links: nil).generate(for: catalog).errors == [])
     #expect(try Generator(root: root, modules: ["App": root.path + "/Sources/M"], links: nil).generate(for: catalog).errors == [])
-    #expect(throws: DoxieError.self) { try Generator(root: root, modules: ["App": "Sources/Nope"], links: nil) }
-    #expect(throws: DoxieError.self) { try Generator(root: root, modules: [:], links: nil).generate(for: root) }
+    #expect(throws: DoxieDocsError.self) { try Generator(root: root, modules: ["App": "Sources/Nope"], links: nil) }
+    #expect(throws: DoxieDocsError.self) { try Generator(root: root, modules: [:], links: nil).generate(for: root) }
 }
 
 // MARK: Links
@@ -161,7 +161,7 @@ private let linked = [
     let format = "https://gitlab.com/o/r/-/blob/{commit}/{path}#L{first}-{last}"
     let result = try generate(root, links: SourceLinks(root: root, format: format))
     #expect(result.text["S.f()"] == "[S.swift, lines 3–5](https://gitlab.com/o/r/-/blob/\(commit)/packages/my%20kit/Sources/M/S.swift#L3-5)")
-    #expect(throws: DoxieError("'origin' is not on github.com; pass --link-format")) { try SourceLinks(root: root, format: nil) }
-    #expect(throws: DoxieError("the link format has no {path}")) { try SourceLinks(root: root, format: "https://example.com") }
-    #expect(throws: DoxieError.self) { try SourceLinks(root: temporaryDirectory([:]), format: nil) }
+    #expect(throws: DoxieDocsError("'origin' is not on github.com; pass --link-format")) { try SourceLinks(root: root, format: nil) }
+    #expect(throws: DoxieDocsError("the link format has no {path}")) { try SourceLinks(root: root, format: "https://example.com") }
+    #expect(throws: DoxieDocsError.self) { try SourceLinks(root: temporaryDirectory([:]), format: nil) }
 }

@@ -1,10 +1,11 @@
 import ArgumentParser
-import DoxieCore
+import DoxieDocsCore
 import Foundation
 
 @main
-struct Doxie: ParsableCommand {
+struct DXD: ParsableCommand {
     static let configuration = CommandConfiguration(
+        commandName: "dxd",
         abstract: "Shows production Swift code in DocC articles.",
         discussion: """
             Looks up every @Snippet in the catalogs and writes the code to <catalog>/\(Generator.outputName), where DocC \

@@ -9,10 +9,10 @@ struct Excerpt: Equatable {
 
     /// Trims blank edges, drops `// snippet.` markers, and removes common indentation.
     /// - Parameter firstLine: One-based line in `file` at which index 0 of the collection behind `rawLines` lies.
-    init(file: URL, rawLines: ArraySlice<String>, firstLine: Int = 1) throws(DoxieError) {
+    init(file: URL, rawLines: ArraySlice<String>, firstLine: Int = 1) throws(DoxieDocsError) {
         let isNoise = { (line: String) in line.allSatisfy(\.isWhitespace) || marker(in: line) != nil }
         guard let first = rawLines.firstIndex(where: { !isNoise($0) }), let last = rawLines.lastIndex(where: { !isNoise($0) }) else {
-            throw DoxieError("nothing to show: the selected lines are empty")
+            throw DoxieDocsError("nothing to show: the selected lines are empty")
         }
         self.file = file
         self.lines = (first + firstLine)...(last + firstLine)
@@ -35,9 +35,9 @@ private func marker(in line: String) -> String? {
 extension Excerpt {
     /// Reads a whole file, a named region, or a line range.
     /// - Parameter path: The file as the author wrote it, for messages.
-    init(of selection: Reference.Selection, in file: URL, path: String) throws(DoxieError) {
+    init(of selection: Reference.Selection, in file: URL, path: String) throws(DoxieDocsError) {
         guard let text = try? String(contentsOf: file, encoding: .utf8) else {
-            throw DoxieError("cannot read '\(path)' (looked in \(file.standardizedFileURL.path))")
+            throw DoxieDocsError("cannot read '\(path)' (looked in \(file.standardizedFileURL.path))")
         }
         let lines = splitLines(text)
         let selected = switch selection {
@@ -49,35 +49,35 @@ extension Excerpt {
     }
 }
 
-private func region(_ name: String, in lines: [String], path: String) throws(DoxieError) -> ArraySlice<String> {
+private func region(_ name: String, in lines: [String], path: String) throws(DoxieDocsError) -> ArraySlice<String> {
     var regions: [String: ArraySlice<String>] = [:]
     var open: (name: String, line: Int)?
     for (index, line) in lines.enumerated() {
         guard let found = marker(in: line) else { continue }
         if found == "end" {
-            guard let region = open else { throw DoxieError("\(path):\(index + 1) has 'snippet.end' without an open region") }
+            guard let region = open else { throw DoxieDocsError("\(path):\(index + 1) has 'snippet.end' without an open region") }
             regions[region.name] = lines[(region.line + 1)..<index]
             open = nil
         } else if let region = open {
-            throw DoxieError("region '\(found)' starts at \(path):\(index + 1) before '\(region.name)' has ended")
+            throw DoxieDocsError("region '\(found)' starts at \(path):\(index + 1) before '\(region.name)' has ended")
         } else if regions[found] != nil {
-            throw DoxieError("duplicate region '\(found)' at \(path):\(index + 1)")
+            throw DoxieDocsError("duplicate region '\(found)' at \(path):\(index + 1)")
         } else {
             open = (found, index)
         }
     }
-    if let open { throw DoxieError("region '\(open.name)' at \(path):\(open.line + 1) has no 'snippet.end'") }
+    if let open { throw DoxieDocsError("region '\(open.name)' at \(path):\(open.line + 1) has no 'snippet.end'") }
     guard let region = regions[name] else {
         let known = regions.isEmpty ? "the file has none" : "found: \(regions.keys.sorted().joined(separator: ", "))"
-        throw DoxieError("no region '\(name)' in '\(path)'; \(known)")
+        throw DoxieDocsError("no region '\(name)' in '\(path)'; \(known)")
     }
     return region
 }
 
-private func range(_ first: Int, _ last: Int, in lines: [String], path: String) throws(DoxieError) -> ArraySlice<String> {
+private func range(_ first: Int, _ last: Int, in lines: [String], path: String) throws(DoxieDocsError) -> ArraySlice<String> {
     let count = lines.last == "" ? lines.count - 1 : lines.count
     guard first >= 1, first <= last, last <= count else {
-        throw DoxieError("lines \(first)-\(last) are outside '\(path)', which has \(count) lines")
+        throw DoxieDocsError("lines \(first)-\(last) are outside '\(path)', which has \(count) lines")
     }
     return lines[(first - 1)..<last]
 }

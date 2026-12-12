@@ -1,4 +1,4 @@
-@testable import DoxieCore
+@testable import DoxieDocsCore
 import Foundation
 import Testing
 
@@ -62,5 +62,5 @@ private func message(_ selection: Reference.Selection, of text: String = sample)
     #expect(message(.region("a"), of: "// snippet.a\nx") == "region 'a' at A.swift:1 has no 'snippet.end'")
     #expect(message(.region("a"), of: "// snippet.a\n// snippet.b\nx").contains("before 'a' has ended"))
     #expect(message(.region("a"), of: "// snippet.a\n\n// snippet.end").contains("empty"))
-    #expect(throws: DoxieError.self) { try Excerpt(of: .all, in: URL(fileURLWithPath: "/no/such.swift"), path: "such.swift") }
+    #expect(throws: DoxieDocsError.self) { try Excerpt(of: .all, in: URL(fileURLWithPath: "/no/such.swift"), path: "such.swift") }
 }

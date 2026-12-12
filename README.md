@@ -1,4 +1,4 @@
-# doxie
+# DoxieDocs
 
 Shows live production Swift code in DocC articles, without copying it.
 
@@ -7,8 +7,8 @@ Shows live production Swift code in DocC articles, without copying it.
 ```
 
 This is DocC's own `@Snippet` directive. Out of the box it only shows files in a package's `Snippets` directory, and Xcode
-does not show those at all. doxie looks the code up in your sources and writes it to a data file inside the documentation
-catalog, where DocC finds it. Your articles and sources are never changed.
+does not show those at all. DoxieDocs looks the code up in your sources and writes it to a data file inside the documentation
+catalog, where DocC finds it. Your articles and sources are never changed. The command is called `dxd`.
 
 - Works with **Xcode** and with **swift-docc-plugin**.
 - Refers to code **by symbol**, so moving a declaration to another file does not break an article.
@@ -28,7 +28,7 @@ Needs macOS 13, and Swift 6.2.1 or later to build the documentation.
 | `Sources/Auth/SessionManager.swift#L20-L35` | Lines. Avoid these: an edit further up silently shows the wrong lines |
 | `Sources/Auth/SessionManager.swift` | A whole file. For a file in the package root, write `./Package.swift` |
 
-Symbols can be of any access level. If a name is not unique, doxie lists what to write instead:
+Symbols can be of any access level. If a name is not unique, DoxieDocs lists what to write instead:
 
 ```text
 SessionLifecycle.md:5: error: 'SessionManager.signIn(with:)' is ambiguous; use one of:
@@ -47,14 +47,14 @@ Add the package. Its code never becomes part of your products, and a normal `swi
 Ignore the generated file. It contains the current commit, so a committed copy would always be out of date.
 
 ```bash
-echo doxie.symbols.json >> .gitignore
+echo DoxieDocs.symbols.json >> .gitignore
 ```
 
-Then run doxie before each documentation build. It finds the modules and their catalogs through the package manifest. The
+Then run `dxd` before each documentation build. It finds the modules and their catalogs through the package manifest. The
 second command comes from [swift-docc-plugin](https://github.com/swiftlang/swift-docc-plugin).
 
 ```bash
-swift package --allow-writing-to-package-directory doxie
+swift package --allow-writing-to-package-directory dxd
 ```
 
 ```bash
@@ -66,27 +66,27 @@ once, so cache `.build`.
 
 ## Use it in an Xcode project
 
-Install the command line tool. A release build takes a few minutes, because it compiles swift-syntax.
+Install the command line tool, `dxd`. A release build takes a few minutes, because it compiles swift-syntax.
 
 ```bash
 git clone https://github.com/mitch-lang/doxie-docs
 ```
 
 ```bash
-cd doxie-docs && swift build -c release --product doxie
+cd doxie-docs && swift build -c release --product dxd
 ```
 
 ```bash
-mkdir -p ~/.local/bin && cp .build/release/doxie ~/.local/bin/
+mkdir -p ~/.local/bin && cp .build/release/dxd ~/.local/bin/
 ```
 
 Tell it where each module is, because there is no package manifest:
 
 ```bash
-doxie --module Shop=Shop --module ShopKit=Frameworks/ShopKit
+dxd --module Shop=Shop --module ShopKit=Frameworks/ShopKit
 ```
 
-`doxie --help` lists all options.
+`dxd --help` lists all options.
 
 ## Run it whenever Xcode builds documentation
 
@@ -98,7 +98,7 @@ For a package opened in Xcode:
 ```bash
 set -e
 cd "${WORKSPACE_PATH%%/.swiftpm/*}"
-xcrun --sdk macosx swift package --allow-writing-to-package-directory doxie
+xcrun --sdk macosx swift package --allow-writing-to-package-directory dxd
 ```
 
 For an Xcode project:
@@ -106,10 +106,10 @@ For an Xcode project:
 ```bash
 set -e
 PATH="$HOME/.local/bin:$PATH"
-doxie --root "$PROJECT_DIR" --module Shop=Shop
+dxd --root "$PROJECT_DIR" --module Shop=Shop
 ```
 
-Only builds through that scheme run doxie. Other schemes show what it generated last.
+Only builds through that scheme run `dxd`. Other schemes show what it generated last.
 
 ## Links to the source
 
@@ -119,7 +119,7 @@ is pushed. A file that differs from the commit gets no link, because the line nu
 For another host, pass the URL of a line range. The plugin accepts the same options as the tool.
 
 ```bash
-doxie --link-format 'https://gitlab.com/acme/kit/-/blob/{commit}/{path}#L{first}-{last}'
+dxd --link-format 'https://gitlab.com/acme/kit/-/blob/{commit}/{path}#L{first}-{last}'
 ```
 
 Pass `--no-links` to leave links out.
@@ -129,7 +129,7 @@ Pass `--no-links` to leave links out.
 - **The data format is not a published specification.** DocC documents that it reads symbol graph files from a catalog, but
   not how they describe snippets. After an Xcode update, run `swift test` here: one test builds documentation with the
   installed DocC and checks the result.
-- doxie parses code but does not compile it. It does not resolve type aliases, so `extension Alias` is not found under the
+- DoxieDocs parses code but does not compile it. It does not resolve type aliases, so `extension Alias` is not found under the
   original type. It sees every branch of `#if`, and cannot tell apart overloads that differ only in generic constraints. In
   these cases it reports an error; use a region instead.
 - It only reads articles and tutorials in a catalog, not `@Snippet` in documentation comments.
@@ -139,7 +139,7 @@ Pass `--no-links` to leave links out.
 ## Background
 
 [PoC/](PoC/) contains the evaluation that led to this design: symbolic links in `Snippets`, two kinds of preprocessors, and
-the prototype of doxie, with measurements and a [report](PoC/REPORT.md). The package does not use anything in that folder.
+the prototype of DoxieDocs, with measurements and a [report](PoC/REPORT.md). The package does not use anything in that folder.
 
 ## License
 

@@ -1,6 +1,6 @@
 # Evaluation: embedding production Swift code in DocC
 
-This folder is the archived evaluation that led to [doxie](../README.md). The package does not use anything in here, and
+This folder is the archived evaluation that led to [DoxieDocs](../README.md). The package does not use anything in here, and
 nothing in here uses the package.
 
 Three ways to show live production code in DocC articles, plus two variants that came out of the experiments, all

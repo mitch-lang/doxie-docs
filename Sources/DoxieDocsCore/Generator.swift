@@ -5,22 +5,22 @@ import Foundation
 /// The result is a snippet symbol graph inside each catalog, the format that swift-docc-plugin creates for a package's
 /// `Snippets` directory. DocC finds it there by itself, so the articles are never rewritten.
 package final class Generator {
-    package static let outputName = "doxie.symbols.json"
+    package static let outputName = "DoxieDocs.symbols.json"
 
     private let root: URL
     private let modules: [String: URL]
     private let links: SourceLinks?
-    private lazy var index = Result { () throws(DoxieError) in try SymbolIndex(modules: modules, root: root) }
+    private lazy var index = Result { () throws(DoxieDocsError) in try SymbolIndex(modules: modules, root: root) }
 
     /// - Parameters:
     ///   - root: The directory that file paths in articles are relative to.
     ///   - modules: The source directory of each module, relative to `root` or absolute.
-    package init(root: URL, modules: [String: String], links: SourceLinks?) throws(DoxieError) {
+    package init(root: URL, modules: [String: String], links: SourceLinks?) throws(DoxieDocsError) {
         self.root = root
         self.links = links
         self.modules = modules.mapValues { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : root.appendingPathComponent($0) }
         for (module, directory) in self.modules.sorted(by: { $0.key < $1.key }) where !isDirectory(directory) {
-            throw DoxieError("the directory of module '\(module)' does not exist: \(directory.path)")
+            throw DoxieDocsError("the directory of module '\(module)' does not exist: \(directory.path)")
         }
     }
 
@@ -43,7 +43,7 @@ package final class Generator {
         package var snippets = 0
     }
 
-    /// Writes `doxie.symbols.json` into the catalog.
+    /// Writes `DoxieDocs.symbols.json` into the catalog.
     ///
     /// If any reference fails there is no such file afterwards, so that DocC cannot show old code.
     package func generate(for catalog: URL) throws -> Outcome {
@@ -72,27 +72,27 @@ package final class Generator {
 
     private func resolveReferences(in catalog: URL) throws -> (snippets: [String: Snippet], outcome: Outcome) {
         guard catalog.pathExtension == "docc", isDirectory(catalog) else {
-            throw DoxieError("\(catalog.path) is not a documentation catalog")
+            throw DoxieDocsError("\(catalog.path) is not a documentation catalog")
         }
         var snippets: [String: Snippet] = [:]
         var outcome = Outcome()
         var unlinked: Set<String> = []
         for article in contents(of: catalog).files where ["md", "tutorial"].contains(article.pathExtension) {
             for (line, result) in findSnippetDirectives(in: try String(contentsOf: article, encoding: .utf8)) {
-                do throws(DoxieError) {
+                do throws(DoxieDocsError) {
                     let arguments = try result.get().arguments
-                    guard let path = arguments["path"] else { throw DoxieError("missing argument 'path'") }
+                    guard let path = arguments["path"] else { throw DoxieDocsError("missing argument 'path'") }
                     let name = snippetName(path)
                     if try isPackageSnippet(name) { continue }
-                    if let slice = arguments["slice"] { throw DoxieError("write '\(path)#\(slice)' instead of using 'slice'") }
-                    if let unknown = arguments.keys.filter({ $0 != "path" }).sorted().first { throw DoxieError("unknown argument '\(unknown)'") }
+                    if let slice = arguments["slice"] { throw DoxieDocsError("write '\(path)#\(slice)' instead of using 'slice'") }
+                    if let unknown = arguments.keys.filter({ $0 != "path" }).sorted().first { throw DoxieDocsError("unknown argument '\(unknown)'") }
                     if let known = snippets[name] {
                         if known.authoredPath == path { continue }
-                        throw DoxieError("DocC cannot tell '\(path)' and '\(known.authoredPath)' apart; refer to one of them by symbol")
+                        throw DoxieDocsError("DocC cannot tell '\(path)' and '\(known.authoredPath)' apart; refer to one of them by symbol")
                     }
                     let excerpt = try resolve(Reference(path))
                     let link = links?.link(to: excerpt)
-                    if links != nil, link == nil { unlinked.insert(DoxieCore.path(of: excerpt.file, in: root)) }
+                    if links != nil, link == nil { unlinked.insert(DoxieDocsCore.path(of: excerpt.file, in: root)) }
                     snippets[name] = Snippet(authoredPath: path, excerpt: excerpt, link: link)
                 } catch {
                     outcome.errors.append("\(article.path):\(line): error: \(error)")
@@ -104,7 +104,7 @@ package final class Generator {
         return (snippets, outcome)
     }
 
-    private func resolve(_ reference: Reference) throws(DoxieError) -> Excerpt {
+    private func resolve(_ reference: Reference) throws(DoxieDocsError) -> Excerpt {
         switch reference {
         case .symbol(let symbol, let part): try index.get().resolve(symbol).excerpt(part)
         case .file(let path, let selection): try Excerpt(of: selection, in: root.appendingPathComponent(path), path: path)
@@ -112,14 +112,14 @@ package final class Generator {
     }
 
     /// Whether swift-docc-plugin provides this snippet, because it is a file in the package's `Snippets` directory.
-    private func isPackageSnippet(_ name: String) throws(DoxieError) -> Bool {
+    private func isPackageSnippet(_ name: String) throws(DoxieDocsError) -> Bool {
         let location = root.appendingPathComponent("Snippets/\(name)")
         let siblings = (try? FileManager.default.contentsOfDirectory(atPath: location.deletingLastPathComponent().path)) ?? []
         guard siblings.contains(where: { ($0 as NSString).deletingPathExtension == location.lastPathComponent && $0.contains(".") }) else {
             return false
         }
         if !name.contains("/"), let declaration = try? index.get().resolve(name) {
-            throw DoxieError("'\(name)' is both a file in 'Snippets' and a declaration; write '\(declaration.reference)' for the declaration, or rename the file")
+            throw DoxieDocsError("'\(name)' is both a file in 'Snippets' and a declaration; write '\(declaration.reference)' for the declaration, or rename the file")
         }
         return true
     }
@@ -143,7 +143,7 @@ extension Generator {
             if !language.isEmpty { code["language"] = language }
             return [
                 "kind": ["identifier": "swift.snippet", "displayName": "Snippet"],
-                "identifier": ["precise": "$snippet__doxie.\(name)", "interfaceLanguage": "swift"],
+                "identifier": ["precise": "$snippet__DoxieDocs.\(name)", "interfaceLanguage": "swift"],
                 "pathComponents": ["Snippets"] + name.split(separator: "/").map(String.init),
                 "names": ["title": name],
                 // DocC shows this text above the code.
@@ -153,7 +153,7 @@ extension Generator {
             ]
         }
         return try JSONSerialization.data(withJSONObject: [
-            "metadata": ["formatVersion": ["major": 0, "minor": 1, "patch": 0], "generator": "doxie"] as [String: Any],
+            "metadata": ["formatVersion": ["major": 0, "minor": 1, "patch": 0], "generator": "DoxieDocs"] as [String: Any],
             "module": ["name": "Snippets", "platform": [String: Any](), "isVirtual": true] as [String: Any],
             "symbols": symbols,
             "relationships": [Any](),

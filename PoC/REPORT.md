@@ -4,8 +4,8 @@ Tested on 12 December 2026 with Xcode 26.6 (17F113), Swift 6.3.3, swift-docc-plu
 macOS 26.4 on an M3 Pro. How to run everything: [README.md](README.md). All recorded checks:
 [results/validation.md](results/validation.md). Captured output: [results/transcript.md](results/transcript.md).
 
-> **This is the record of the evaluation that led to [doxie](../README.md).** "The hybrid" below is the prototype in
-> `Options/Hybrid-SnippetGraph`, not the package. [What doxie changed](#what-doxie-changed) lists the differences.
+> **This is the record of the evaluation that led to [DoxieDocs](../README.md).** "The hybrid" below is the prototype in
+> `Options/Hybrid-SnippetGraph`, not the package. [What DoxieDocs changed](#what-doxiedocs-changed) lists the differences.
 
 ## Recommendation
 
@@ -182,14 +182,14 @@ Supporting all four costs little, because they share everything except the looku
   omitted, because the line numbers could be wrong.
 - Not tested: Linux, Windows, iOS destinations, `swift package preview-documentation`, and the Xcode menu item.
 
-## What doxie changed
+## What DoxieDocs changed
 
 The package in the root of this repository is a rewrite of the hybrid. These limits of the prototype no longer apply:
 
-| Prototype | doxie |
+| Prototype | DoxieDocs |
 |---|---|
 | Handles every `@Snippet` in the catalog | Leaves files in the package's `Snippets` directory to swift-docc-plugin. Both work on one page |
-| Expects a built tool at a fixed path | Runs as a SwiftPM plugin (`swift package doxie`), or as a tool in `PATH` |
+| Expects a built tool at a fixed path | Runs as a SwiftPM plugin (`swift package dxd`), or as a tool in `PATH` |
 | One documented target tested | Two targets tested, also with combined documentation |
 | iOS destinations not tested | `docbuild` tested for the iOS Simulator |
 | Sources outside packages not tested | Tested with an Xcode project without a package |

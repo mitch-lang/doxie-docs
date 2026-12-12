@@ -1,4 +1,4 @@
-@testable import DoxieCore
+@testable import DoxieDocsCore
 import Foundation
 import Testing
 

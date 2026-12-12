@@ -10,20 +10,20 @@ package final class SourceLinks {
 
     /// - Parameter format: A URL with the placeholders `{commit}`, `{path}`, `{first}`, and `{last}`. By default, links
     ///   lead to GitHub if that is where `origin` points.
-    package init(root: URL, format: String?) throws(DoxieError) {
+    package init(root: URL, format: String?) throws(DoxieDocsError) {
         guard let commit = git(["rev-parse", "HEAD"], in: root), let top = git(["rev-parse", "--show-toplevel"], in: root) else {
-            throw DoxieError("\(root.path) is not in a Git repository with a commit")
+            throw DoxieDocsError("\(root.path) is not in a Git repository with a commit")
         }
         repository = URL(fileURLWithPath: top).resolvingSymlinksInPath()
         if let format {
             if let missing = ["{path}", "{first}"].first(where: { !format.contains($0) }) {
-                throw DoxieError("the link format has no \(missing)")
+                throw DoxieDocsError("the link format has no \(missing)")
             }
             self.format = format.replacing("{commit}", with: commit)
         } else {
             let origin = git(["remote", "get-url", "origin"], in: root)
             guard let origin, let name = gitHubRepository(origin) else {
-                throw DoxieError("'origin' is not on github.com; pass --link-format")
+                throw DoxieDocsError("'origin' is not on github.com; pass --link-format")
             }
             self.format = Self.gitHubFormat.replacing("{repository}", with: name).replacing("{commit}", with: commit)
         }

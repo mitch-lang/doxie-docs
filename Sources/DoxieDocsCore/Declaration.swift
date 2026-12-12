@@ -44,19 +44,19 @@ struct Declaration {
 
     var line: Int { file.line(at: node.positionAfterSkippingLeadingTrivia.utf8Offset) }
 
-    func excerpt(_ part: Reference.Part) throws(DoxieError) -> Excerpt {
+    func excerpt(_ part: Reference.Part) throws(DoxieDocsError) -> Excerpt {
         let start = node.positionAfterSkippingLeadingTrivia.utf8Offset
         let end = node.endPositionBeforeTrailingTrivia.utf8Offset
         switch part {
         case .declaration: return try excerpt(start..<end)
         case .signature: return try excerpt(start..<(body?.open.positionAfterSkippingLeadingTrivia.utf8Offset ?? end))
         case .body:
-            guard let body else { throw DoxieError("'\(reference)' has no body") }
+            guard let body else { throw DoxieDocsError("'\(reference)' has no body") }
             return try excerpt(body.open.endPositionBeforeTrailingTrivia.utf8Offset..<body.close.positionAfterSkippingLeadingTrivia.utf8Offset)
         }
     }
 
-    private func excerpt(_ range: Range<Int>) throws(DoxieError) -> Excerpt {
+    private func excerpt(_ range: Range<Int>) throws(DoxieDocsError) -> Excerpt {
         // Include the first line's indentation so that it takes part in removing common indentation.
         var start = range.lowerBound
         while start > 0, [UInt8(ascii: " "), UInt8(ascii: "\t")].contains(file.utf8[start - 1]) { start -= 1 }
