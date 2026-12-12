@@ -55,8 +55,10 @@ package struct Configuration: Equatable {
             case "site_name": name = try value.text(for: "site_name")
             case "site_url":
                 let url = try value.text(for: "site_url")
-                guard let scheme = URL(string: url)?.scheme, ["http", "https"].contains(scheme) else {
-                    throw Problem(value, "'site_url' has to start with https://")
+                // The path of a page is added at the end.
+                guard let parts = URLComponents(string: url), ["http", "https"].contains(parts.scheme), parts.host?.isEmpty == false,
+                      parts.query == nil, parts.fragment == nil else {
+                    throw Problem(value, "'site_url' has to be an address such as https://example.org/docs")
                 }
                 siteURL = url.hasSuffix("/") ? url : url + "/"
             case "docs":

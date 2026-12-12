@@ -36,6 +36,9 @@ struct Snippets: ParsableCommand {
     @Flag(name: .customLong("no-links"), help: "Do not link each snippet to its source.")
     var noLinks = false
 
+    @Option(help: ArgumentHelp("A JSON file with the Swift files of each module, from the package plugin.", visibility: .hidden))
+    var sources: String?
+
     struct Module: ExpressibleByArgument {
         var name: String
         var directory: String
@@ -60,7 +63,8 @@ struct Snippets: ParsableCommand {
         let directories = modules.isEmpty
             ? Generator.packageModules(root: root)
             : Dictionary(uniqueKeysWithValues: modules.map { ($0.name, $0.directory) })
-        let generator = try Generator(root: root, modules: directories, links: try links(root: root))
+        let sources = try sources.map { try JSONDecoder().decode([String: [String]].self, from: Data(contentsOf: URL(fileURLWithPath: $0))) }
+        let generator = try Generator(root: root, modules: directories, sources: sources ?? [:], links: try links(root: root))
 
         let catalogs = catalogs.isEmpty ? generator.catalogs() : catalogs.map { URL(fileURLWithPath: $0) }
         if catalogs.isEmpty { throw ValidationError("No documentation catalog found. Pass its path, or the modules with --module.") }

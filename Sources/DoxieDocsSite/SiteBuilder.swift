@@ -3,11 +3,13 @@ import Foundation
 
 /// Builds the documentation that `doxie.yml` lists, and a site from it.
 package struct SiteBuilder {
-    /// An empty file that marks a directory as one that may be replaced.
-    private static let marker = ".doxiedocs"
+    /// A file that marks a directory as one that may be replaced.
+    private static let marker = (name: ".doxiedocs", content: "dxd created this directory, and replaces it with each build.\n")
 
     private let root: URL
     private let configuration: Configuration
+    /// Where Swift compiles the package. This can be deleted at any time.
+    private var scratch: URL { root.appending(".build/doxiedocs") }
 
     /// - Parameter root: The directory that the paths in the configuration are relative to.
     package init(root: URL, configuration: Configuration) {
@@ -42,7 +44,9 @@ package struct SiteBuilder {
         outcome.warnings += warnings
         if strict, !outcome.warnings.isEmpty { return outcome }
 
-        try Data().write(to: new.appendingPathComponent(Self.marker))
+        try Data(Self.marker.content.utf8).write(to: new.appendingPathComponent(Self.marker.name))
+        // Building takes a while.
+        try checkCanReplace(output)
         if let warning = try Self.replace(output, with: new) { outcome.warnings.append(warning) }
         outcome.pages = pages
         return outcome
@@ -84,9 +88,21 @@ package struct SiteBuilder {
 
     /// A wrong path must not delete somebody's files.
     private func checkCanReplace(_ output: URL) throws {
+        let inputs = configuration.sources.compactMap { source in
+            switch source {
+            case .catalog(let path), .archive(let path): root.appending(path)
+            case .target: nil
+            }
+        }
+        for input in [root] + inputs where output.contains(input) {
+            throw DoxieDocsError("building the site in \(output.path) would delete \(input.path); choose another directory")
+        }
+        if output.contains(scratch) || scratch.contains(output) {
+            throw DoxieDocsError("dxd keeps intermediate files in \(scratch.path); choose another directory than \(output.path)")
+        }
         guard FileManager.default.fileExists(atPath: output.path) else { return }
-        let content = try? FileManager.default.contentsOfDirectory(atPath: output.path)
-        if content?.isEmpty == true || content?.contains(Self.marker) == true { return }
+        if (try? FileManager.default.contentsOfDirectory(atPath: output.path))?.isEmpty == true { return }
+        if (try? String(contentsOf: output.appendingPathComponent(Self.marker.name), encoding: .utf8)) == Self.marker.content { return }
         throw DoxieDocsError("\(output.path) already exists, and dxd did not create it; choose another directory, or delete it")
     }
 }
@@ -102,17 +118,22 @@ extension SiteBuilder {
             /// The name of the module.
             var c99name: String
             var path: String
+            /// The files that belong to the target, relative to `path`.
+            var sources: [String]
             /// For example, `library`, `test`, or `snippet`.
             var type: String
             /// `SwiftTarget` if it contains Swift code.
             var moduleType: String
 
-            private enum CodingKeys: String, CodingKey { case name, c99name, path, type, moduleType = "module_type" }
+            private enum CodingKeys: String, CodingKey { case name, c99name, path, sources, type, moduleType = "module_type" }
         }
     }
 
     private func build(in directory: URL, strict: Bool, outcome: inout Outcome) throws -> [Archive] {
-        let targets = configuration.sources.contains { if case .target = $0 { true } else { false } } ? try packageTargets() : []
+        let needsPackage = configuration.sources.contains { if case .target = $0 { true } else { false } }
+        // SwiftPM would look for one further up, but the paths in it are relative to that directory.
+        if needsPackage, !hasPackage { throw DoxieDocsError("there is no Package.swift in \(root.path); 'target' only works next to it") }
+        let targets = needsPackage ? try packageTargets() : []
 
         struct Job { var archive: URL, catalog: URL?, target: PackageDescription.Target? }
         let jobs = try configuration.sources.enumerated().map { index, source in
@@ -166,23 +187,29 @@ extension SiteBuilder {
         } catch {
             if configuration.linkFormat != nil { throw error }
         }
-        let generator = try Generator(root: root, modules: modules(for: catalogs, targets: targets), links: links)
+        let (modules, sources) = try modules(for: catalogs, targets: targets)
+        let generator = try Generator(root: root, modules: modules, sources: sources, links: links)
         for catalog in catalogs { outcome.errors += try generator.generate(for: catalog).errors }
     }
 
-    /// Where the modules are that `@Snippet` finds code in.
-    private func modules(for catalogs: [URL], targets: [PackageDescription.Target]) throws -> [String: String] {
-        if let modules = configuration.modules { return modules }
-        guard FileManager.default.fileExists(atPath: root.appendingPathComponent("Package.swift").path) else {
-            return Generator.packageModules(root: root)
-        }
+    private var hasPackage: Bool { FileManager.default.fileExists(atPath: root.appendingPathComponent("Package.swift").path) }
+
+    /// The modules that `@Snippet` finds code in: their directories, and their files if those are known.
+    private func modules(
+        for catalogs: [URL], targets: [PackageDescription.Target]
+    ) throws -> (directories: [String: String], sources: [String: [String]]) {
+        if let modules = configuration.modules { return (modules, [:]) }
+        if !hasPackage { return (Generator.packageModules(root: root), [:]) }
         // SwiftPM may have to download the dependencies before it describes a package, so this asks only if necessary.
         let usesSnippets = catalogs.flatMap { contents(of: $0).files }.contains { file in
             ["md", "tutorial"].contains(file.pathExtension) && (try? String(contentsOf: file, encoding: .utf8))?.contains("@Snippet") == true
         }
-        guard usesSnippets else { return [:] }
+        guard usesSnippets else { return ([:], [:]) }
         let modules = try (targets.isEmpty ? packageTargets() : targets).filter { $0.moduleType == "SwiftTarget" && !["test", "snippet"].contains($0.type) }
-        return Dictionary(uniqueKeysWithValues: modules.map { ($0.c99name, $0.path) })
+        return (
+            Dictionary(uniqueKeysWithValues: modules.map { ($0.c99name, $0.path) }),
+            Dictionary(uniqueKeysWithValues: modules.map { module in (module.c99name, module.sources.map { "\(module.path)/\($0)" }) })
+        )
     }
 
     private func convert(_ arguments: [String], to archive: URL, strict: Bool) throws {
@@ -205,7 +232,7 @@ extension SiteBuilder {
     /// 'swift package dump-symbol-graph' is not an option: it fails if the package has tests.
     private func exportSymbols(of target: PackageDescription.Target, to directory: URL) throws {
         // Other compiler options mean compiling everything again, so this stays apart from the user's own builds.
-        let build = root.appending(".build/doxiedocs")
+        let build = scratch
         let symbols = build.appendingPathComponent("symbols")
         try FileManager.default.createDirectory(at: symbols, withIntermediateDirectories: true)
         let options = ["-emit-symbol-graph", "-emit-symbol-graph-dir", symbols.path, "-emit-extension-block-symbols"]
@@ -239,4 +266,16 @@ extension SiteBuilder {
 extension URL {
     /// - Parameter path: A relative or absolute path.
     fileprivate func appending(_ path: String) -> URL { path.hasPrefix("/") ? URL(fileURLWithPath: path) : appendingPathComponent(path) }
+
+    /// Whether `other` is this directory, or somewhere inside.
+    fileprivate func contains(_ other: URL) -> Bool {
+        other.standardizedFileURL.resolvedComponents.starts(with: standardizedFileURL.resolvedComponents)
+    }
+
+    /// The components without symbolic links. Foundation resolves them only if the whole path exists.
+    private var resolvedComponents: [String] {
+        FileManager.default.fileExists(atPath: path)
+            ? resolvingSymlinksInPath().pathComponents
+            : deletingLastPathComponent().resolvedComponents + [lastPathComponent]
+    }
 }

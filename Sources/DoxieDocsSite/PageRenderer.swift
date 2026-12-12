@@ -38,7 +38,7 @@ final class PageRenderer {
             html += linkSections(node.topicSections, title: "Topics", anchor: "topics", style: node.topicSectionsStyle ?? "list")
         }
         html += linkSections(node.defaultImplementationsSections, title: "Default Implementations", anchor: "default-implementations")
-        html += linkSections(node.relationshipsSections, title: "Relationships", anchor: "relationships")
+        html += linkSections(node.relationshipsSections, title: "Relationships", anchor: "relationships", condition: \.conformancePrefix)
         html += linkSections(node.seeAlsoSections, title: "See Also", anchor: "see-also")
         return html
     }
@@ -89,7 +89,15 @@ extension PageRenderer {
         if case .reference(let download)? = node.sampleCodeDownload?.action {
             html += "<p class=\"download\">\(reference(download))</p>\n"
         }
+        if node.metadata.required == true { html += "<p>\(badge("Required"))</p>\n" }
+        if let conformance = node.metadata.conformance { html += condition(conformance, \.availabilityPrefix) + "\n" }
         return html
+    }
+
+    private func badge(_ text: String) -> HTML { "<span class=\"badge\">\(text)</span>" }
+
+    private func condition(_ conformance: RenderNode.Conformance, _ prefix: KeyPath<RenderNode.Conformance, [Inline]>) -> HTML {
+        "<p class=\"condition\">\(inline(conformance[keyPath: prefix])) \(inline(conformance.constraints))</p>"
     }
 
     private func availability(_ platform: RenderNode.Platform) -> String? {
@@ -121,20 +129,26 @@ extension PageRenderer {
         }
     }
 
-    private func linkSections(_ sections: [RenderNode.LinkSection]?, title: String, anchor: String, style: String = "list") -> HTML {
+    /// - Parameter condition: What to write in front of the constraints of a symbol.
+    private func linkSections(
+        _ sections: [RenderNode.LinkSection]?, title: String, anchor: String, style: String = "list",
+        condition: KeyPath<RenderNode.Conformance, [Inline]> = \.availabilityPrefix
+    ) -> HTML {
         guard let sections, !sections.isEmpty else { return "" }
         var html: HTML = "<section class=\"\(anchor)\">\n<h2 id=\"\(id(anchor))\">\(title)</h2>\n"
         for section in sections {
             if let title = section.title { html += "<h3 id=\"\(id(section.anchor ?? title))\">\(title)</h3>\n" }
             if let abstract = section.abstract, !abstract.isEmpty { html += "<p>\(inline(abstract))</p>\n" }
             html += blocks(section.discussion?.content ?? [])
-            html += links(section.identifiers, style: style)
+            html += links(section.identifiers, style: style, condition: condition)
         }
         return html + "</section>\n"
     }
 
     /// - Parameter style: `list`, `compactGrid`, or `detailedGrid`.
-    private func links(_ identifiers: [String], style: String) -> HTML {
+    private func links(
+        _ identifiers: [String], style: String, condition prefix: KeyPath<RenderNode.Conformance, [Inline]> = \.availabilityPrefix
+    ) -> HTML {
         let items = identifiers.map { identifier -> HTML in
             guard case .topic(let topic)? = node.references?[identifier] else { return "<li>\(link(identifier))</li>\n" }
             var html: HTML = "<li>"
@@ -145,8 +159,11 @@ extension PageRenderer {
             // The list shows what distinguishes overloads: the parameter types, which are not part of the title.
             let text = topic.fragments.map { "<code>\(tokens($0, linked: false))</code>" as HTML }
             html += link(identifier, text: text)
-            if topic.deprecated == true { html += " <span class=\"badge\">Deprecated</span>" }
-            if topic.beta == true { html += " <span class=\"badge\">Beta</span>" }
+            if topic.required == true { html += " " + badge("Required") }
+            if let count = topic.defaultImplementations, count > 0 { html += " " + badge("Default implementation") }
+            if topic.deprecated == true { html += " " + badge("Deprecated") }
+            if topic.beta == true { html += " " + badge("Beta") }
+            if let conformance = topic.conformance { html += "\n" + condition(conformance, prefix) }
             if style != "compactGrid", let abstract = topic.abstract, !abstract.isEmpty {
                 isQuoting = true
                 html += "\n<p>\(inline(abstract))</p>"
@@ -406,14 +423,23 @@ extension PageRenderer {
             return "<a href=\"\(locations.link(from: path, toPage: target, fragment: anchor))\">\(text)</a>"
         case .link(let url, let title, let content):
             let text = text ?? content.map(inline) ?? "\(title ?? url)"
-            return isActive ? "<a href=\"\(url)\">\(text)</a>" : text
+            return isActive && isSafe(url) ? "<a href=\"\(url)\">\(text)</a>" : text
         case .download(let url):
-            return "<a href=\"\(asset(url))\">\(text ?? "\(url)")</a>"
+            return isSafe(url) ? "<a href=\"\(asset(url))\">\(text ?? "\(url)")</a>" : text ?? "\(url)"
         case .unresolvable(let title):
             return text ?? "<code>\(title)</code>"
         case .image, .video, .unsupported, nil:
             warn("the target of the link '\(identifier)' is missing")
             return text ?? ""
         }
+    }
+
+    /// An archive can come from somebody else, whose links should not run code on this site.
+    private func isSafe(_ url: String) -> Bool {
+        // A browser ignores these characters in front of the scheme, and some of them inside it.
+        let scheme = url.unicodeScalars.filter { $0.value > 0x20 }.prefix { $0 != ":" }
+        guard ["javascript", "data", "vbscript"].contains(String(String.UnicodeScalarView(scheme)).lowercased()) else { return true }
+        warn("the link to '\(url)' is left out, because it can run code")
+        return false
     }
 }

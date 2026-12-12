@@ -10,9 +10,16 @@ struct DoxieDocsPlugin: CommandPlugin {
         }
         let options = arguments.first == "snippets" ? arguments.dropFirst() : arguments[...]
         let modules = context.package.targets(ofType: SwiftSourceModuleTarget.self).filter { $0.kind != .test }
+        // Targets can leave files out, and share a directory. The files of other targets are in the list too, as 'unknown'.
+        let files = Dictionary(uniqueKeysWithValues: modules.map { module in
+            (module.moduleName, module.sourceFiles.filter { $0.type == .source }.map(\.url.path))
+        })
+        let sources = context.pluginWorkDirectoryURL.appendingPathComponent("sources.json")
+        try JSONEncoder().encode(files).write(to: sources)
+
         let process = Process()
         process.executableURL = try context.tool(named: "dxd").url
-        process.arguments = ["snippets", "--root", context.package.directoryURL.path]
+        process.arguments = ["snippets", "--root", context.package.directoryURL.path, "--sources", sources.path]
             + modules.flatMap { ["--module", "\($0.moduleName)=\($0.directoryURL.path)"] }
             + options
         try process.run()

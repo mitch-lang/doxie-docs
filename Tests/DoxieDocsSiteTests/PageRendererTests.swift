@@ -211,6 +211,40 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
     #expect(try html(inactive, references: topic("o", "/documentation/kit/other")) == "<p>Title &lt;o&gt;</p>\n")
 }
 
+/// A browser ignores the case, and spaces and line breaks around and inside the scheme.
+@Test(arguments: ["javascript:alert(1)", "JavaScript:alert(1)", " java\\nscript:alert(1)", "\\u0001javascript:alert(1)", "data:text/html,x", "vbscript:x"])
+func linksThatRunCode(url: String) throws {
+    for type in ["link", "externalLocation"] {
+        let (html, renderer) = try page(#""primaryContentSections": [{"kind": "content", "content": [\#(link("x", #", "overridingTitle": "text""#))]}]"#,
+                                        references: #""x": {"type": "\#(type)", "identifier": "x", "title": "x", "url": "\#(url)"}"#)
+        #expect(html.hasSuffix("<p>text</p>\n"))
+        #expect(renderer.warnings.count == 1 && renderer.warnings.first?.hasSuffix("is left out, because it can run code") == true)
+    }
+}
+
+@Test(arguments: ["https://example.com/javascript:x", "mailto:a@example.com", "shortcuts://run", "file.html"])
+func otherLinks(url: String) throws {
+    #expect(try html(link("x"), references: #""x": {"type": "link", "identifier": "x", "title": "x", "url": "\#(url)"}"#) == "<p><a href=\"\(url)\">x</a></p>\n")
+}
+
+/// DocC does not repeat these in the declaration.
+@Test func conditionsAndRequirements() throws {
+    let conformance = #""conformance": {"availabilityPrefix": [{"type": "text", "text": "Available when"}], "conformancePrefix": [{"type": "text", "text": "Conforms when"}], "constraints": [{"type": "codeVoice", "code": "T"}, {"type": "text", "text": " conforms to "}, {"type": "codeVoice", "code": "P"}, {"type": "text", "text": "."}]}"#
+    let (html, _) = try page(#"""
+    "primaryContentSections": [{"kind": "declarations", "declarations": [{"tokens": [{"kind": "text", "text": "f"}]}]}],
+    "topicSections": [{"title": "A", "identifiers": ["o", "d"]}],
+    "relationshipsSections": [{"title": "B", "identifiers": ["o"]}]
+    """#, kind: "symbol", metadata: #""title": "f", "symbolKind": "method", "required": true, \#(conformance)"#, references: [
+        topic("o", "/documentation/kit/other", #", "required": true, \#(conformance)"#),
+        topic("d", "/documentation/kit/other", #", "required": true, "defaultImplementations": 1"#),
+    ].joined(separator: ","))
+    let (available, conforms) = ("<p class=\"condition\">Available when <code>T</code> conforms to <code>P</code>.</p>", "<p class=\"condition\">Conforms when <code>T</code> conforms to <code>P</code>.</p>")
+    #expect(html.contains("<h1><code>f</code></h1>\n<p><span class=\"badge\">Required</span></p>\n\(available)\n<pre"))
+    #expect(html.contains("<li><a href=\"../other/\">Title &lt;o&gt;</a> <span class=\"badge\">Required</span>\n\(available)</li>"))
+    #expect(html.contains("<li><a href=\"../other/\">Title &lt;d&gt;</a> <span class=\"badge\">Required</span> <span class=\"badge\">Default implementation</span></li>"))
+    #expect(html.contains("<h3 id=\"B\">B</h3>\n<ul class=\"links list\">\n<li><a href=\"../other/\">Title &lt;o&gt;</a> <span class=\"badge\">Required</span>\n\(conforms)</li>"))
+}
+
 /// DocC can produce elements that did not exist when this was written. The rest of the page has to survive.
 @Test func problemsAreWarnings() throws {
     let content = """

@@ -5,11 +5,13 @@ struct SymbolIndex {
     private(set) var declarations: [Declaration] = []
     private let root: URL
 
-    /// - Parameter root: Files in messages are relative to this directory.
-    init(modules: [String: URL], root: URL) throws(DoxieDocsError) {
+    /// - Parameters:
+    ///   - sources: The files of a module. By default, all files in its directory.
+    ///   - root: Files in messages are relative to this directory.
+    init(modules: [String: URL], sources: [String: [URL]] = [:], root: URL) throws(DoxieDocsError) {
         self.root = root
         for (module, directory) in modules.sorted(by: { $0.key < $1.key }) {
-            for url in contents(of: directory).files where url.pathExtension == "swift" {
+            for url in sources[module] ?? contents(of: directory).files where url.pathExtension == "swift" {
                 guard let text = try? String(contentsOf: url, encoding: .utf8) else { throw DoxieDocsError("cannot read \(url.path)") }
                 let file = SourceFile(url: url, text: text)
                 declarations += DeclarationCollector(module: module, modules: Set(modules.keys), file: file).declarations

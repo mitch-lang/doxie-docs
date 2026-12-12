@@ -154,8 +154,8 @@ place.
 | `modules` | Where each module is, such as `Shop: Sources/Shop`. Only needed if there is no `Package.swift` |
 | `link_format` | The same as `--link-format` |
 
-- A `target` has to compile with `swift build`. For code that needs iOS, build the documentation in Xcode or with
-  `xcodebuild docbuild`, and use `archive`.
+- A `target` has to compile with `swift build`, and `doxie.yml` has to be next to `Package.swift`. For code that needs iOS,
+  build the documentation in Xcode or with `xcodebuild docbuild`, and use `archive`.
 - Tutorials are left out, with a warning for each one.
 - The pages open over HTTP, not from the Finder, because their addresses are directories. To look at a site, run
   `python3 -m http.server --directory site`.
@@ -170,6 +170,8 @@ place.
 - DoxieDocs parses code but does not compile it. It does not resolve type aliases, so `extension Alias` is not found under the
   original type. It sees every branch of `#if`, and cannot tell apart overloads that differ only in generic constraints. In
   these cases it reports an error; use a region instead.
+- The package plugin and `dxd build` know which files a target leaves out. With `--module`, `dxd` reads every Swift file in the
+  directory.
 - It only reads articles and tutorials in a catalog, not `@Snippet` in documentation comments.
 - Ordinary files in `Snippets` still work next to it, but only with swift-docc-plugin, not in Xcode.
 - On Linux, everything but snippets in built documentation has been tested, with Swift 6.1.

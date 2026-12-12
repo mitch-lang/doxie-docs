@@ -22,6 +22,18 @@ struct RenderNode: Decodable {
         var roleHeading: String?
         var symbolKind: String?
         var platforms: [Platform]?
+        /// Whether a type has to implement this member of a protocol.
+        var required: Bool?
+        var conformance: Conformance?
+    }
+
+    /// The generic constraints under which a symbol is available, or a type conforms to a protocol.
+    struct Conformance: Decodable {
+        /// "Available when"
+        var availabilityPrefix: [Inline]
+        /// "Conforms when"
+        var conformancePrefix: [Inline]
+        var constraints: [Inline]
     }
 
     struct Platform: Decodable {
@@ -272,6 +284,10 @@ enum Reference: Decodable {
         var fragments: [Token]?
         var deprecated: Bool?
         var beta: Bool?
+        var required: Bool?
+        /// How many there are.
+        var defaultImplementations: Int?
+        var conformance: RenderNode.Conformance?
         var images: [Image]?
 
         struct Image: Decodable {

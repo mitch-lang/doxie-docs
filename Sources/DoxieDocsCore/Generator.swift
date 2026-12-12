@@ -9,16 +9,20 @@ package final class Generator {
 
     private let root: URL
     private let modules: [String: URL]
+    private let sources: [String: [URL]]
     private let links: SourceLinks?
-    private lazy var index = Result { () throws(DoxieDocsError) in try SymbolIndex(modules: modules, root: root) }
+    private lazy var index = Result { () throws(DoxieDocsError) in try SymbolIndex(modules: modules, sources: sources, root: root) }
 
     /// - Parameters:
     ///   - root: The directory that file paths in articles are relative to.
     ///   - modules: The source directory of each module, relative to `root` or absolute.
-    package init(root: URL, modules: [String: String], links: SourceLinks?) throws(DoxieDocsError) {
+    ///   - sources: The Swift files of a module, if it does not consist of all that are in its directory.
+    package init(root: URL, modules: [String: String], sources: [String: [String]] = [:], links: SourceLinks?) throws(DoxieDocsError) {
+        func url(_ path: String) -> URL { path.hasPrefix("/") ? URL(fileURLWithPath: path) : root.appendingPathComponent(path) }
         self.root = root
         self.links = links
-        self.modules = modules.mapValues { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : root.appendingPathComponent($0) }
+        self.modules = modules.mapValues(url)
+        self.sources = sources.mapValues { $0.map(url) }
         for (module, directory) in self.modules.sorted(by: { $0.key < $1.key }) where !isDirectory(directory) {
             throw DoxieDocsError("the directory of module '\(module)' does not exist: \(directory.path)")
         }

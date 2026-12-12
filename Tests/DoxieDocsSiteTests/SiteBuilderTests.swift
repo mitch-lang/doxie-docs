@@ -95,6 +95,9 @@ func articles(directoryURLs: Bool) throws {
             /// The second element.
             public var second: Element? { nil }
         }
+        extension Box where T: BinaryInteger {
+            public func half() -> T { content / 2 }
+        }
         internal struct Hidden {}
         """,
         "Sources/Kit-Core/Docs.docc/Kit.md": "# ``Kit_Core``\n\nThe module.\n\n## Topics\n\n- <doc:Article>\n- ``Box``\n",
@@ -132,6 +135,8 @@ func articles(directoryURLs: Bool) throws {
 
     let article = try text(site.appendingPathComponent("documentation/kit-core/article/index.html"))
     #expect(article.contains("<code>isSmaller(than:)</code></a>"))
+    let half = try text(site.appendingPathComponent("documentation/kit_core/box/half()/index.html"))
+    #expect(half.contains("Available when <code>T</code> conforms to <code>BinaryInteger</code>."))
     let home = try text(site.appendingPathComponent("index.html"))
     #expect(home.contains("<a href=\"documentation/kit_core/\">") && home.contains("<a href=\"documentation/plain/\">"))
 
@@ -322,6 +327,12 @@ func anEmptyResultIsAnError(files: [String: String]) throws {
         #expect(outcome.errors + outcome.warnings == [])
         #expect(try text(root.appendingPathComponent("site/documentation/\(page)/index.html")).contains(code))
     }
+    // A file that the target excludes.
+    try write("func f() {\n    let a = 2\n}\n", to: root.appendingPathComponent("Modules/Core/Old/Core.swift"))
+    #expect(try build(root, "docs:\n  - catalog: Guide.docc\n").errors.count == 1)
+    try write(manifest.replacing("path: \"Modules/Core\"", with: "path: \"Modules/Core\", exclude: [\"Old\"]"), to: root.appendingPathComponent("Package.swift"))
+    #expect(try build(root, "docs:\n  - catalog: Guide.docc\n").errors == [])
+
     // An explicit setting wins.
     #expect(try build(root, "docs:\n  - catalog: Guide.docc\nmodules:\n  Docs: Guide.docc\n").errors.count == 1)
 }
@@ -386,6 +397,44 @@ func anEmptyResultIsAnError(files: [String: String]) throws {
     let error = #expect(throws: (any Error).self) { try build(root, "docs:\n  - catalog: Guide.docc\n") }
     #expect("\(try #require(error))".contains("dxd did not create it"))
     #expect(try text(root.appendingPathComponent("site/thesis.txt")) == "Years of work")
+}
+
+/// The name of the marker alone does not prove that 'dxd' created a directory.
+@Test(arguments: ["site/.doxiedocs", "site/.doxiedocs/file"])
+func markersFromElsewhere(path: String) throws {
+    let root = try directory(guide([path: "Years of work"]))
+    let error = #expect(throws: (any Error).self) { try build(root, "docs:\n  - catalog: Guide.docc\n") }
+    #expect("\(try #require(error))".contains("dxd did not create it"))
+    #expect(try text(root.appendingPathComponent(path)) == "Years of work")
+}
+
+@Test func sitesDoNotReplaceWhatTheyAreBuiltFrom() throws {
+    let root = try directory(guide())
+    _ = try build(root, "docs:\n  - catalog: Guide.docc\n")
+    try FileManager.default.moveItem(at: root.appendingPathComponent("Guide.docc"), to: root.appendingPathComponent("site/Guide.docc"))
+    let error = #expect(throws: (any Error).self) { try build(root, "docs:\n  - catalog: site/Guide.docc\n") }
+    #expect("\(try #require(error))".contains("would delete"))
+    #expect(try files(in: root).contains("site/Guide.docc/Guide.md"))
+}
+
+/// 'dxd' deletes its intermediate files, possibly while it builds another site.
+@Test(arguments: [".build/doxiedocs/site", ".build/doxiedocs", "Link/site"])
+func sitesAmongIntermediateFiles(output: String) throws {
+    let root = try directory(guide([".build/doxiedocs/file": ""]))
+    try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("Link"), withDestinationURL: root.appendingPathComponent(".build/doxiedocs"))
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: A\ndocs:\n  - catalog: Guide.docc\n"))
+    let error = #expect(throws: (any Error).self) { try builder.build(to: root.appendingPathComponent(output), strict: true) }
+    #expect("\(try #require(error))".contains("dxd keeps intermediate files"))
+}
+
+/// SwiftPM also finds a manifest further up, but the paths in it would be relative to that directory.
+@Test func targetsNeedAPackageNextToTheConfiguration() throws {
+    let root = try directory([
+        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [.target(name: \"A\")])\n",
+        "Sources/A/A.swift": "public struct A {}\n", "Sources/A/A.docc/A.md": "# ``A``\n\nText.\n", "Docs/doxie.yml": "",
+    ])
+    let error = #expect(throws: (any Error).self) { try build(root.appendingPathComponent("Docs"), "docs:\n  - target: A\n") }
+    #expect("\(try #require(error))".contains("there is no Package.swift in"))
 }
 
 @Test(arguments: [
