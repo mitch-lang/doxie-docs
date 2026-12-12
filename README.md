@@ -140,3 +140,7 @@ Pass `--no-links` to leave links out.
 
 [PoC/](PoC/) contains the evaluation that led to this design: symbolic links in `Snippets`, two kinds of preprocessors, and
 the prototype of doxie, with measurements and a [report](PoC/REPORT.md). The package does not use anything in that folder.
+
+## License
+
+[MIT](LICENSE)
