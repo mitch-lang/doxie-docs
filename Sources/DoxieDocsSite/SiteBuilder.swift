@@ -29,12 +29,13 @@ package struct SiteBuilder {
     ///
     /// - Parameter strict: Whether to treat warnings like errors.
     package func build(to output: URL, strict: Bool) throws -> Outcome {
-        try checkCanReplace(output)
+        let targets = try packageTargets()
+        try checkCanReplace(output, targets: targets)
         let work = try TemporaryDirectory()
         defer { work.remove() }
 
         var outcome = Outcome()
-        let archives = try build(in: work.url, strict: strict, outcome: &outcome)
+        let archives = try build(in: work.url, targets: targets, strict: strict, outcome: &outcome)
         if !outcome.errors.isEmpty { return outcome }
 
         let new = Self.temporarySibling(of: output)
@@ -46,7 +47,7 @@ package struct SiteBuilder {
 
         try Data(Self.marker.content.utf8).write(to: new.appendingPathComponent(Self.marker.name))
         // Building takes a while.
-        try checkCanReplace(output)
+        try checkCanReplace(output, targets: targets)
         if let warning = try Self.replace(output, with: new) { outcome.warnings.append(warning) }
         outcome.pages = pages
         return outcome
@@ -87,14 +88,15 @@ package struct SiteBuilder {
     }
 
     /// A wrong path must not delete somebody's files.
-    private func checkCanReplace(_ output: URL) throws {
-        let inputs = configuration.sources.compactMap { source in
+    private func checkCanReplace(_ output: URL, targets: [PackageDescription.Target]) throws {
+        let documentation = configuration.sources.compactMap { source in
             switch source {
-            case .catalog(let path), .archive(let path): root.appending(path)
+            case .catalog(let path), .archive(let path): path
             case .target: nil
             }
         }
-        for input in [root] + inputs where output.contains(input) {
+        let inputs = documentation + targets.map(\.path) + (configuration.modules ?? [:]).values.sorted()
+        for input in [root] + inputs.map(root.appending) where output.contains(input) {
             throw DoxieDocsError("building the site in \(output.path) would delete \(input.path); choose another directory")
         }
         if output.contains(scratch) || scratch.contains(output) {
@@ -125,16 +127,24 @@ extension SiteBuilder {
             /// `SwiftTarget` if it contains Swift code.
             var moduleType: String
 
+            /// What does not belong to the target, relative to `path`.
+            var excluded: [String] = []
+
             private enum CodingKeys: String, CodingKey { case name, c99name, path, sources, type, moduleType = "module_type" }
         }
     }
 
-    private func build(in directory: URL, strict: Bool, outcome: inout Outcome) throws -> [Archive] {
-        let needsPackage = configuration.sources.contains { if case .target = $0 { true } else { false } }
-        // SwiftPM would look for one further up, but the paths in it are relative to that directory.
-        if needsPackage, !hasPackage { throw DoxieDocsError("there is no Package.swift in \(root.path); 'target' only works next to it") }
-        let targets = needsPackage ? try packageTargets() : []
+    /// The part of `Package.swift` that the description leaves out.
+    private struct PackageManifest: Decodable {
+        var targets: [Target]
 
+        struct Target: Decodable {
+            var name: String
+            var exclude: [String]?
+        }
+    }
+
+    private func build(in directory: URL, targets: [PackageDescription.Target], strict: Bool, outcome: inout Outcome) throws -> [Archive] {
         struct Job { var archive: URL, catalog: URL?, target: PackageDescription.Target? }
         let jobs = try configuration.sources.enumerated().map { index, source in
             let archive = directory.appendingPathComponent("\(index).doccarchive")
@@ -149,7 +159,7 @@ extension SiteBuilder {
                 guard let target = targets.first(where: { $0.name == name }) else {
                     throw DoxieDocsError("the package has no target '\(name)'; it has \(targets.map(\.name).sorted().joined(separator: ", "))")
                 }
-                let catalogs = contents(of: root.appending(target.path)).catalogs
+                let catalogs = catalogs(of: target, among: targets)
                 if catalogs.count > 1 { throw DoxieDocsError("target '\(name)' has more than one documentation catalog") }
                 return Job(archive: archive, catalog: catalogs.first, target: target)
             }
@@ -163,7 +173,7 @@ extension SiteBuilder {
             var arguments = job.catalog.map { [$0.path] } ?? []
             if let target = job.target {
                 let symbols = directory.appendingPathComponent("\(target.name)-symbols")
-                try exportSymbols(of: target, to: symbols)
+                try locked { try exportSymbols(of: target, to: symbols) }
                 arguments += ["--additional-symbol-graph-dir", symbols.path]
                 arguments += ["--fallback-display-name", target.name, "--fallback-bundle-identifier", target.name]
             }
@@ -187,7 +197,7 @@ extension SiteBuilder {
         } catch {
             if configuration.linkFormat != nil { throw error }
         }
-        let (modules, sources) = try modules(for: catalogs, targets: targets)
+        let (modules, sources) = modules(in: targets)
         let generator = try Generator(root: root, modules: modules, sources: sources, links: links)
         for catalog in catalogs { outcome.errors += try generator.generate(for: catalog).errors }
     }
@@ -195,21 +205,22 @@ extension SiteBuilder {
     private var hasPackage: Bool { FileManager.default.fileExists(atPath: root.appendingPathComponent("Package.swift").path) }
 
     /// The modules that `@Snippet` finds code in: their directories, and their files if those are known.
-    private func modules(
-        for catalogs: [URL], targets: [PackageDescription.Target]
-    ) throws -> (directories: [String: String], sources: [String: [String]]) {
+    private func modules(in targets: [PackageDescription.Target]) -> (directories: [String: String], sources: [String: [String]]) {
         if let modules = configuration.modules { return (modules, [:]) }
         if !hasPackage { return (Generator.packageModules(root: root), [:]) }
-        // SwiftPM may have to download the dependencies before it describes a package, so this asks only if necessary.
-        let usesSnippets = catalogs.flatMap { contents(of: $0).files }.contains { file in
-            ["md", "tutorial"].contains(file.pathExtension) && (try? String(contentsOf: file, encoding: .utf8))?.contains("@Snippet") == true
-        }
-        guard usesSnippets else { return ([:], [:]) }
-        let modules = try (targets.isEmpty ? packageTargets() : targets).filter { $0.moduleType == "SwiftTarget" && !["test", "snippet"].contains($0.type) }
+        let modules = targets.filter { $0.moduleType == "SwiftTarget" && !["test", "snippet"].contains($0.type) }
         return (
             Dictionary(uniqueKeysWithValues: modules.map { ($0.c99name, $0.path) }),
             Dictionary(uniqueKeysWithValues: modules.map { module in (module.c99name, module.sources.map { "\(module.path)/\($0)" }) })
         )
+    }
+
+    /// The catalogs in the directory of `target`, except those that it excludes or that belong to a target further down.
+    private func catalogs(of target: PackageDescription.Target, among targets: [PackageDescription.Target]) -> [URL] {
+        let directory = root.appending(target.path)
+        let inner = targets.map { root.appending($0.path) }.filter { directory.contains($0) && !$0.contains(directory) }
+        let others = inner + target.excluded.map(directory.appending)
+        return contents(of: directory).catalogs.filter { catalog in !others.contains { $0.contains(catalog) } }
     }
 
     private func convert(_ arguments: [String], to archive: URL, strict: Bool) throws {
@@ -222,9 +233,52 @@ extension SiteBuilder {
         try run(docc + ["convert"] + arguments + options, in: root)
     }
 
+    /// The targets in `Package.swift`. Empty if the configuration does not need them, because SwiftPM may have to download the
+    /// dependencies before it describes a package.
     private func packageTargets() throws -> [PackageDescription.Target] {
-        let json = try output(of: ["swift", "package", "describe", "--type", "json"], in: root)
-        return try JSONDecoder().decode(PackageDescription.self, from: Data(json.utf8)).targets
+        let needsTarget = configuration.sources.contains { if case .target = $0 { true } else { false } }
+        // SwiftPM would look for one further up, but the paths in it are relative to that directory.
+        if needsTarget, !hasPackage { throw DoxieDocsError("there is no Package.swift in \(root.path); 'target' only works next to it") }
+        guard needsTarget || hasPackage && configuration.modules == nil && usesSnippets else { return [] }
+
+        func decode<Value: Decodable>(_ type: Value.Type, _ command: String...) throws -> Value {
+            try JSONDecoder().decode(type, from: Data(output(of: ["swift", "package"] + command, in: root).utf8))
+        }
+        let manifest = try decode(PackageManifest.self, "dump-package")
+        let excluded = Dictionary(uniqueKeysWithValues: manifest.targets.map { ($0.name, $0.exclude ?? []) })
+        return try decode(PackageDescription.self, "describe", "--type", "json").targets.map { target in
+            var target = target
+            target.excluded = excluded[target.name] ?? []
+            return target
+        }
+    }
+
+    /// Whether an article in a catalog that the configuration names shows code.
+    private var usesSnippets: Bool {
+        configuration.sources.contains { source in
+            guard case .catalog(let path) = source else { return false }
+            return contents(of: root.appending(path)).files.contains { file in
+                ["md", "tutorial"].contains(file.pathExtension) && (try? String(contentsOf: file, encoding: .utf8))?.contains("@Snippet") == true
+            }
+        }
+    }
+
+    /// Runs `body` while no other process does the same for this package.
+    private func locked(_ body: () throws -> Void) throws {
+        // Not inside the directory that gets deleted.
+        let file = URL(fileURLWithPath: scratch.path + ".lock")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let descriptor = open(file.path, O_CREAT | O_RDWR | O_CLOEXEC, 0o644)
+        guard descriptor >= 0 else { throw DoxieDocsError("cannot write \(file.path)") }
+        // This also ends the lock.
+        defer { close(descriptor) }
+        if flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+            FileHandle.standardError.write(Data("waiting for another dxd to compile this package\n".utf8))
+            while flock(descriptor, LOCK_EX) != 0 {
+                if errno != EINTR { throw DoxieDocsError("cannot lock \(file.path)") }
+            }
+        }
+        try body()
     }
 
     /// Compiles a target and copies the descriptions of its public symbols, and of those that it adds to other modules.

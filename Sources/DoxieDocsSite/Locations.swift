@@ -37,6 +37,36 @@ struct Locations {
         return up.isEmpty && down.isEmpty ? "./" : up + down
     }
 
+    /// A link that an author wrote as a path or an anchor, rather than with `doc:`.
+    struct LocalLink {
+        /// As the author wrote it.
+        var url: String
+        /// Where it leads, relative to the site. This can be a page without the `index.html`.
+        var file: String
+        var anchor: String?
+    }
+
+    /// Finds out where a browser goes from `page`.
+    ///
+    /// - Returns: `nil` if `url` leads to another site.
+    func localLink(_ url: String, from page: String) -> LocalLink? {
+        if url.hasPrefix("//") || url.prefixMatch(of: /[A-Za-z][A-Za-z0-9+.\-]*:/) != nil { return nil }
+        let parts = url.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        let anchor = parts.count > 1 ? parts[1].removingPercentEncoding ?? parts[1] : nil
+        let location = parts[0].prefix { $0 != "?" }
+        if location.isEmpty { return LocalLink(url: url, file: file(of: page), anchor: anchor) }
+        var components = location.hasPrefix("/") ? [] : file(of: page).split(separator: "/").dropLast().map(String.init)
+        for component in location.split(separator: "/") where component != "." {
+            // Too many of them leave the site. They stay in the path, where they match no file.
+            if component == "..", let last = components.last, last != ".." {
+                components.removeLast()
+            } else {
+                components.append(component.removingPercentEncoding ?? String(component))
+            }
+        }
+        return LocalLink(url: url, file: components.joined(separator: "/"), anchor: anchor)
+    }
+
     private func encode(_ text: String, allowed: CharacterSet) -> String {
         text.addingPercentEncoding(withAllowedCharacters: allowed) ?? text
     }

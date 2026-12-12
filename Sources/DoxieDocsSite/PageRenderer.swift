@@ -12,6 +12,7 @@ final class PageRenderer {
     private(set) var anchors: Set<String> = []
     /// The links to anchors, on this or other pages.
     private(set) var anchorLinks: [AnchorLink] = []
+    private(set) var localLinks: [Locations.LocalLink] = []
     /// The images, videos, and downloads of the archive that this page refers to, relative to the site.
     private(set) var files: Set<String> = []
     private(set) var warnings: [String] = []
@@ -114,7 +115,12 @@ extension PageRenderer {
     private func section(_ section: Section) -> HTML {
         switch section {
         case .declarations(let declarations):
-            return declarations.map { "<pre class=\"declaration\"><code>\(tokens($0.tokens))</code></pre>\n" }.joined()
+            return declarations.map { declaration in
+                // There are several if the signature depends on the platform.
+                let platforms = declarations.count > 1 ? declaration.platforms?.compactMap { $0 } ?? [] : []
+                let label: HTML = platforms.isEmpty ? "" : "<p class=\"condition\">\(platforms.joined(separator: ", "))</p>\n"
+                return "\(label)<pre class=\"declaration\"><code>\(tokens(declaration.tokens))</code></pre>\n"
+            }.joined()
         case .parameters(let parameters):
             let items = parameters.map { "<dt><code>\($0.name)</code></dt>\n<dd>\(item($0.content))</dd>\n" as HTML }
             return "<h2 id=\"\(id("parameters"))\">Parameters</h2>\n<dl class=\"parameters\">\n\(items.joined())</dl>\n"
@@ -423,15 +429,37 @@ extension PageRenderer {
             return "<a href=\"\(locations.link(from: path, toPage: target, fragment: anchor))\">\(text)</a>"
         case .link(let url, let title, let content):
             let text = text ?? content.map(inline) ?? "\(title ?? url)"
-            return isActive && isSafe(url) ? "<a href=\"\(url)\">\(text)</a>" : text
+            guard isActive, isSafe(url), let address = address(url) else { return text }
+            return "<a href=\"\(address)\">\(text)</a>"
         case .download(let url):
-            return isSafe(url) ? "<a href=\"\(asset(url))\">\(text ?? "\(url)")</a>" : text ?? "\(url)"
+            return "<a href=\"\(asset(url))\">\(text ?? "\(url)")</a>"
         case .unresolvable(let title):
             return text ?? "<code>\(title)</code>"
         case .image, .video, .unsupported, nil:
             warn("the target of the link '\(identifier)' is missing")
             return text ?? ""
         }
+    }
+
+    /// The address for a link that an author wrote without `doc:`, or `nil` if it does not work on this page.
+    private func address(_ url: String) -> String? {
+        guard var link = locations.localLink(url, from: path) else { return url }
+        guard url.hasPrefix("/") else {
+            // Relative to the page that the summary belongs to.
+            if isQuoting { return nil }
+            localLinks.append(link)
+            return url
+        }
+        // The site is not necessarily at the root of its domain.
+        let suffix = url.drop { $0 != "?" && $0 != "#" }
+        let target = "/" + link.file
+        if link.file.isEmpty || hasPage(target) {
+            link.file = locations.file(of: target)
+            localLinks.append(link)
+            return locations.link(from: path, toPage: target) + suffix
+        }
+        localLinks.append(link)
+        return locations.link(from: path, toFile: link.file) + suffix
     }
 
     /// An archive can come from somebody else, whose links should not run code on this site.

@@ -73,7 +73,10 @@ enum Section: Decodable {
     case mentions([String])
     case unsupported(String)
 
-    struct Declaration: Decodable { var tokens: [Token] }
+    struct Declaration: Decodable {
+        var tokens: [Token]
+        var platforms: [String?]?
+    }
     struct Parameter: Decodable {
         var name: String
         var content: [Block]
@@ -323,7 +326,8 @@ enum Reference: Decodable {
                          content: try container.decodeIfPresent([Inline].self, forKey: .titleInlineContent))
         case "image": self = .image(try Media(from: decoder))
         case "video": self = .video(try Media(from: decoder))
-        case "download", "externalLocation": self = .download(url: try container.decode(String.self, forKey: .url))
+        case "externalLocation": self = .link(url: try container.decode(String.self, forKey: .url), title: nil, content: nil)
+        case "download": self = .download(url: try container.decode(String.self, forKey: .url))
         case "unresolvable": self = .unresolvable(title: try container.decode(String.self, forKey: .title))
         case let type: self = .unsupported(type)
         }

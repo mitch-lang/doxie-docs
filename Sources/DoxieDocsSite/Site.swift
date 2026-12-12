@@ -42,6 +42,7 @@ struct Site {
         var warnings = archives.flatMap(\.tutorials).map { "\($0): tutorials are not supported" }
         var anchors: [String: Set<String>] = [:]
         var links: [(page: String, link: PageRenderer.AnchorLink)] = []
+        var localLinks: [(page: String, link: Locations.LocalLink)] = []
         var files: [(page: String, file: String)] = []
         var summaries: [String: String] = [:]
 
@@ -61,21 +62,35 @@ struct Site {
             warnings += renderer.warnings.map { "\(path): \($0)" }
             anchors[path] = renderer.anchors
             links += renderer.anchorLinks.map { (path, $0) }
+            localLinks += renderer.localLinks.map { (path, $0) }
             files += renderer.files.sorted().map { (path, $0) }
         }
-        for (page, link) in links where anchors[link.path]?.contains(link.anchor) != true {
-            warnings.append("\(page): there is no heading '\(link.anchor)' on \(link.path)")
-        }
-
         try write(home(summaries), to: directory.appendingPathComponent(locations.file(of: "/")))
         try write(String(decoding: PackageResources.doxiedocs_css, as: UTF8.self), to: directory.appendingPathComponent(Self.styleSheet))
         for archive in archives {
             for folder in ["images", "videos", "downloads"] {
-                try copy(archive.url.appendingPathComponent(folder), to: directory.appendingPathComponent(folder))
+                warnings += try copy(archive.url.appendingPathComponent(folder), to: directory.appendingPathComponent(folder)).map {
+                    "\(folder)/\($0) is a symbolic link, which is left out; replace it with the file itself"
+                }
             }
         }
-        for (page, file) in files where !FileManager.default.fileExists(atPath: directory.appendingPathComponent(file).path) {
-            warnings.append("\(page): the file \(file) is missing")
+
+        // Not 'fileExists', which ignores the case on a Mac, but not where the site will be.
+        let written = Set(contents(of: directory).files.map { DoxieDocsCore.path(of: $0, in: directory) })
+        for (page, file) in files where !written.contains(file) { warnings.append("\(page): the file \(file) is missing") }
+        let pages = Dictionary(uniqueKeysWithValues: owners.keys.map { (locations.file(of: $0), $0) })
+        for (page, link) in localLinks {
+            guard let file = [link.file, link.file + "/index.html"].first(where: written.contains) else {
+                warnings.append("\(page): the link '\(link.url)' leads to nothing on this site")
+                continue
+            }
+            // Without a name, or with this one, a browser goes to the top of the page.
+            if let anchor = link.anchor, !anchor.isEmpty, anchor.lowercased() != "top", let target = pages[file] {
+                links.append((page, PageRenderer.AnchorLink(path: target, anchor: anchor)))
+            }
+        }
+        for (page, link) in links where anchors[link.path]?.contains(link.anchor) != true {
+            warnings.append("\(page): there is no heading '\(link.anchor)' on \(link.path)")
         }
         return (owners.count, warnings)
     }
@@ -98,9 +113,15 @@ struct Site {
         try Data(text.utf8).write(to: file)
     }
 
-    private func copy(_ source: URL, to target: URL) throws {
-        guard isDirectory(source) else { return }
+    /// - Returns: The symbolic links in `source`. They could lead to private files, if the archive is from somebody else.
+    private func copy(_ source: URL, to target: URL) throws -> [String] {
+        guard isDirectory(source) else { return [] }
+        var links: [String] = []
         for file in contents(of: source).files {
+            if (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) != nil {
+                links.append(path(of: file, in: source))
+                continue
+            }
             let copy = target.appendingPathComponent(path(of: file, in: source))
             if FileManager.default.fileExists(atPath: copy.path) {
                 if FileManager.default.contentsEqual(atPath: file.path, andPath: copy.path) { continue }
@@ -109,6 +130,7 @@ struct Site {
             try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
             try FileManager.default.copyItem(at: file, to: copy)
         }
+        return links
     }
 }
 

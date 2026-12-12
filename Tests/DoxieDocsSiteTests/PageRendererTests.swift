@@ -227,6 +227,34 @@ func otherLinks(url: String) throws {
     #expect(try html(link("x"), references: #""x": {"type": "link", "identifier": "x", "title": "x", "url": "\#(url)"}"#) == "<p><a href=\"\(url)\">x</a></p>\n")
 }
 
+/// A path from the root of the site becomes relative, like all links. In the summary of another page, a relative one would
+/// lead to the wrong place.
+@Test func linksWithoutAScheme() throws {
+    func web(_ url: String) -> String { #""\#(url)": {"type": "link", "identifier": "\#(url)", "title": "x", "url": "\#(url)"}"# }
+    for (url, expected) in [
+        ("#A", "#A"), ("../other/?a#b", "../other/?a#b"), ("/documentation/kit/other", "../other/"), ("/documentation/kit/other/#A%20b", "../other/#A%20b"),
+        ("/images/a.png?b", "../../../images/a.png?b"), ("/", "../../../"), ("//example.org/a", "//example.org/a"),
+    ] {
+        #expect(try html(link(url), references: web(url)) == "<p><a href=\"\(expected)\">x</a></p>\n")
+    }
+    let abstract = ##"[{"type": "reference", "identifier": "#A", "isActive": true}, {"type": "reference", "identifier": "/documentation/kit", "isActive": true}]"##
+    let (html, _) = try page(#""seeAlsoSections": [{"title": "G", "identifiers": ["o"]}]"#, references: [
+        topic("o", "/documentation/kit/other", #", "abstract": \#(abstract)"#), web("#A"), web("/documentation/kit"),
+    ].joined(separator: ","))
+    #expect(html.contains("<p>x<a href=\"../\">x</a></p>"))
+}
+
+@Test func declarationsOfSeveralPlatforms() throws {
+    func declarations(_ platforms: [String]) throws -> String {
+        let list = platforms.map { #"{"platforms": [\#($0)], "languages": ["swift"], "tokens": [{"kind": "text", "text": "f"}]}"# }
+        return try page(#""primaryContentSections": [{"kind": "declarations", "declarations": [\#(list.joined(separator: ","))]}]"#).html
+    }
+    let code = "<pre class=\"declaration\"><code>f</code></pre>\n"
+    #expect(try declarations([#""iOS", "iPadOS""#, #""macOS""#]) == "<h1></h1>\n<p class=\"condition\">iOS, iPadOS</p>\n\(code)<p class=\"condition\">macOS</p>\n\(code)")
+    #expect(try declarations([#""macOS""#]) == "<h1></h1>\n" + code)
+    #expect(try declarations(["null", ""]) == "<h1></h1>\n" + code + code)
+}
+
 /// DocC does not repeat these in the declaration.
 @Test func conditionsAndRequirements() throws {
     let conformance = #""conformance": {"availabilityPrefix": [{"type": "text", "text": "Available when"}], "conformancePrefix": [{"type": "text", "text": "Conforms when"}], "constraints": [{"type": "codeVoice", "code": "T"}, {"type": "text", "text": " conforms to "}, {"type": "codeVoice", "code": "P"}, {"type": "text", "text": "."}]}"#

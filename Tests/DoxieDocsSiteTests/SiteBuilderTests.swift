@@ -217,6 +217,36 @@ func aPageNamedIndex(directoryURLs: Bool) throws {
     #expect(try brokenLinks(in: site) == [])
 }
 
+/// DocC takes a link without 'doc:' for one to another website, and does not check it.
+@Test(arguments: [true, false])
+func linksWithoutDoc(directoryURLs: Bool) throws {
+    let middle = directoryURLs ? "../middle/" : "middle.html"
+    let good = ["#Größe-C++", "#", "#top", middle, middle + "#A-heading", "/documentation/guide/middle#A-heading", "/documentation/guide", "/", "/images/Guide/picture.svg", "//example.org/x", "mailto:a@example.org"]
+    let bad = ["#Nothing", "missing.html", "/missing", "../../../../missing", "Middle", "/images", "/documentation/Guide/Middle"]
+    func links(_ urls: [String]) -> String { urls.map { "[x](\($0))" }.joined(separator: " ") }
+    let root = try directory(guide([
+        "Guide.docc/Deep.md": "# Deep\n\nFar down.\n\n## Größe C++\n\n![a picture](picture) \(links(good))\n\n\(links(bad)) [y](\(middle)#Nothing)\n",
+    ]))
+    let outcome = try build(root, "directory_urls: \(directoryURLs)\ndocs:\n  - catalog: Guide.docc\n", strict: false)
+    let page = "/documentation/guide/deep: "
+    #expect(Set(outcome.warnings) == Set(bad.dropFirst().map { page + "the link '\($0)' leads to nothing on this site" } + [
+        page + "there is no heading 'Nothing' on /documentation/guide/deep", page + "there is no heading 'Nothing' on /documentation/guide/middle",
+    ]))
+}
+
+/// DocC copies a symbolic link as it is. It can lead anywhere, even to private files if the archive is from somebody else.
+@Test func symbolicLinks() throws {
+    let root = try directory(guide(["secret.svg": image]))
+    try FileManager.default.removeItem(at: root.appendingPathComponent("Guide.docc/picture.svg"))
+    try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("Guide.docc/picture.svg"), withDestinationURL: root.appendingPathComponent("secret.svg"))
+    let outcome = try build(root, "docs:\n  - catalog: Guide.docc\n", strict: false)
+    #expect(outcome.warnings == [
+        "images/Guide/picture.svg is a symbolic link, which is left out; replace it with the file itself",
+        "/documentation/guide/deep: the file images/Guide/picture.svg is missing",
+    ])
+    #expect(try !FileManager.default.subpathsOfDirectory(atPath: root.appendingPathComponent("site").path).contains("images/Guide/picture.svg"))
+}
+
 @Test func missingFiles() throws {
     let root = try directory(guide())
     try convert("Guide", in: root)
@@ -415,6 +445,53 @@ func markersFromElsewhere(path: String) throws {
     let error = #expect(throws: (any Error).self) { try build(root, "docs:\n  - catalog: site/Guide.docc\n") }
     #expect("\(try #require(error))".contains("would delete"))
     #expect(try files(in: root).contains("site/Guide.docc/Guide.md"))
+}
+
+@Test(arguments: ["target: Kit", "catalog: Guide.docc\nmodules:\n  Kit: site/Kit"])
+func sitesDoNotReplaceCode(docs: String) throws {
+    let root = try directory(guide(["Sources/Kit/Kit.swift": "public struct Box {}\n"]))
+    _ = try build(root, "docs:\n  - catalog: Guide.docc\n")
+    try FileManager.default.moveItem(at: root.appendingPathComponent("Sources/Kit"), to: root.appendingPathComponent("site/Kit"))
+    try write("// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [.target(name: \"Kit\", path: \"site/Kit\")])\n", to: root.appendingPathComponent("Package.swift"))
+    let error = #expect(throws: (any Error).self) { try build(root, "docs:\n  - \(docs)\n") }
+    #expect("\(try #require(error))".contains("would delete"))
+    #expect(try files(in: root).contains("site/Kit/Kit.swift"))
+}
+
+/// A directory can also contain the catalogs of other targets, and some that the target excludes.
+@Test func catalogsOfOtherTargets() throws {
+    let root = try directory(guide([
+        "Package.swift": """
+        // swift-tools-version: 6.0
+        import PackageDescription
+        let package = Package(name: "P", targets: [
+            .target(name: "Kit", path: ".", exclude: ["Guide.docc", "./Docs"], sources: ["Kit.swift"]), .target(name: "Sub"), .target(name: "Plain", path: "Plain", exclude: ["Old"]),
+        ])
+        """,
+        "Kit.swift": "public struct Box {}\n", "Kit.docc/Kit.md": "# ``Kit``\n\nText.\n", "Docs/Other.docc/Other.md": "# Other\n\nText.\n",
+        "Sources/Sub/Sub.swift": "public struct Sub {}\n", "Sources/Sub/Sub.docc/Sub.md": "# ``Sub``\n\nText.\n",
+        "Plain/Plain.swift": "public struct Plain {}\n", "Plain/Old/Old.docc/Old.md": "# Old\n\nText.\n",
+    ]))
+    let outcome = try build(root, "docs:\n  - target: Kit\n  - target: Sub\n  - target: Plain\n")
+    #expect(outcome.errors + outcome.warnings == [])
+    #expect(try files(in: root.appendingPathComponent("site/documentation")) == [
+        "kit/index.html", "kit/box/index.html", "sub/index.html", "sub/sub/index.html", "plain/index.html", "plain/plain/index.html",
+    ])
+}
+
+/// Both would delete and create the same intermediate files.
+@Test func buildsOfOnePackageWaitForEachOther() async throws {
+    let root = try directory([
+        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [.target(name: \"A\")])\n",
+        "Sources/A/A.swift": "public struct A {}\n", ".build/doxiedocs.lock": "",
+    ])
+    let descriptor = open(root.appendingPathComponent(".build/doxiedocs.lock").path, O_RDWR)
+    #expect(flock(descriptor, LOCK_EX) == 0)
+    let other = Task.detached { try build(root, "docs:\n  - target: A\n").pages }
+    try await Task.sleep(for: .seconds(4))
+    #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("site").path))
+    close(descriptor)
+    #expect(try await other.value == 2)
 }
 
 /// 'dxd' deletes its intermediate files, possibly while it builds another site.

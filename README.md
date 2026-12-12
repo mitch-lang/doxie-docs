@@ -156,7 +156,7 @@ place.
 
 - A `target` has to compile with `swift build`, and `doxie.yml` has to be next to `Package.swift`. For code that needs iOS,
   build the documentation in Xcode or with `xcodebuild docbuild`, and use `archive`.
-- Tutorials are left out, with a warning for each one.
+- Tutorials are left out, with a warning for each one. So are images and downloads that are symbolic links.
 - The pages open over HTTP, not from the Finder, because their addresses are directories. To look at a site, run
   `python3 -m http.server --directory site`.
 - `swift package dxd` only generates snippets. A plugin cannot compile the package it belongs to.
