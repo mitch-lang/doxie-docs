@@ -214,7 +214,7 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
 /// A browser ignores the case, and spaces and line breaks around and inside the scheme.
 @Test(arguments: ["javascript:alert(1)", "JavaScript:alert(1)", " java\\nscript:alert(1)", "\\u0001javascript:alert(1)", "data:text/html,x", "vbscript:x"])
 func linksThatRunCode(url: String) throws {
-    for type in ["link", "externalLocation"] {
+    for type in ["link", "externalLocation", "download"] {
         let (html, renderer) = try page(#""primaryContentSections": [{"kind": "content", "content": [\#(link("x", #", "overridingTitle": "text""#))]}]"#,
                                         references: #""x": {"type": "\#(type)", "identifier": "x", "title": "x", "url": "\#(url)"}"#)
         #expect(html.hasSuffix("<p>text</p>\n"))

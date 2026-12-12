@@ -221,8 +221,9 @@ func aPageNamedIndex(directoryURLs: Bool) throws {
 @Test(arguments: [true, false])
 func linksWithoutDoc(directoryURLs: Bool) throws {
     let middle = directoryURLs ? "../middle/" : "middle.html"
-    let good = ["#Größe-C++", "#", "#top", middle, middle + "#A-heading", "/documentation/guide/middle#A-heading", "/documentation/guide", "/", "/images/Guide/picture.svg", "//example.org/x", "mailto:a@example.org"]
-    let bad = ["#Nothing", "missing.html", "/missing", "../../../../missing", "Middle", "/images", "/documentation/Guide/Middle"]
+    let home = directoryURLs ? "../../.." : "../.."
+    let good = [home, home + "/", home + "/index.html", "/index.html", "/documentation/guide/", ".", "#Größe-C++", "#", "#top", middle, middle + "#A-heading", "/documentation/guide/middle#A-heading", "/documentation/guide", "/", "/images/Guide/picture.svg", "//example.org/x", "mailto:a@example.org"]
+    let bad = ["#Nothing", "missing.html", "/missing", "../../../../missing", "Middle", "/images", "/images/", "/documentation/Guide/Middle", directoryURLs ? "../middle/index.html/" : "middle.html/", home + "/../"]
     func links(_ urls: [String]) -> String { urls.map { "[x](\($0))" }.joined(separator: " ") }
     let root = try directory(guide([
         "Guide.docc/Deep.md": "# Deep\n\nFar down.\n\n## Größe C++\n\n![a picture](picture) \(links(good))\n\n\(links(bad)) [y](\(middle)#Nothing)\n",
@@ -232,6 +233,15 @@ func linksWithoutDoc(directoryURLs: Bool) throws {
     #expect(Set(outcome.warnings) == Set(bad.dropFirst().map { page + "the link '\($0)' leads to nothing on this site" } + [
         page + "there is no heading 'Nothing' on /documentation/guide/deep", page + "there is no heading 'Nothing' on /documentation/guide/middle",
     ]))
+}
+
+/// Foundation lists the files of a directory without the symbolic links in its path.
+@Test func sitesBelowASymbolicLink() throws {
+    let root = try directory(guide(["real/file": ""]))
+    try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link"), withDestinationURL: root.appendingPathComponent("real"))
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: A\ndocs:\n  - catalog: Guide.docc\n"))
+    #expect(try builder.build(to: root.appendingPathComponent("link/site"), strict: true).warnings == [])
+    #expect(try files(in: root.appendingPathComponent("real/site")).contains("images/Guide/picture.svg"))
 }
 
 /// DocC copies a symbolic link as it is. It can lead anywhere, even to private files if the archive is from somebody else.

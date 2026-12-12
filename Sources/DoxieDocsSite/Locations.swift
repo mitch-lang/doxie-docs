@@ -41,7 +41,7 @@ struct Locations {
     struct LocalLink {
         /// As the author wrote it.
         var url: String
-        /// Where it leads, relative to the site. This can be a page without the `index.html`.
+        /// Where it leads, relative to the site. Without a slash at the end of the link, this can also be a directory.
         var file: String
         var anchor: String?
     }
@@ -63,6 +63,9 @@ struct Locations {
             } else {
                 components.append(component.removingPercentEncoding ?? String(component))
             }
+        }
+        if location.hasSuffix("/") || location.hasSuffix(".") && [".", ".."].contains(location.split(separator: "/").last) || components.isEmpty {
+            components.append("index.html")
         }
         return LocalLink(url: url, file: components.joined(separator: "/"), anchor: anchor)
     }

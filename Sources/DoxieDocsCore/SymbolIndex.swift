@@ -59,8 +59,13 @@ package func contents(of directory: URL) -> (files: [URL], catalogs: [URL]) {
 
 /// The path of `url` relative to `root`, or its full path if it lies elsewhere.
 package func path(of url: URL, in root: URL) -> String {
-    let (path, base) = (url.standardizedFileURL.path, root.standardizedFileURL.path + "/")
-    return path.hasPrefix(base) ? String(path.dropFirst(base.count)) : path
+    func relative(_ url: URL, _ root: URL) -> String? {
+        url.path.hasPrefix(root.path + "/") ? String(url.path.dropFirst(root.path.count + 1)) : nil
+    }
+    // Foundation lists the files of a directory without the symbolic links in its path. The file itself can still be one.
+    let resolved = url.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(url.lastPathComponent)
+    return relative(url.standardizedFileURL, root.standardizedFileURL) ?? relative(resolved, root.resolvingSymlinksInPath())
+        ?? url.standardizedFileURL.path
 }
 
 package func isDirectory(_ url: URL) -> Bool {

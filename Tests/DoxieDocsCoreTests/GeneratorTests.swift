@@ -110,6 +110,18 @@ private func snippets(_ paths: [String]) -> String { paths.map { "@Snippet(path:
 
 // MARK: Links
 
+@Test func pathsWithSymbolicLinks() throws {
+    let root = try makePackage("")
+    let link = root.appendingPathComponent("Link")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root.appendingPathComponent("Sources"))
+    let file = root.appendingPathComponent("Sources/M/S.swift")
+    #expect(path(of: file, in: root) == "Sources/M/S.swift")
+    #expect(path(of: file, in: link) == "M/S.swift")
+    #expect(path(of: link.appendingPathComponent("M/S.swift"), in: root) == "Link/M/S.swift")
+    #expect(path(of: link, in: root) == "Link")
+    #expect(path(of: root, in: link) == root.standardizedFileURL.path)
+}
+
 /// Targets can share a directory, and leave files out.
 @Test func onlyTheSourcesOfAModule() throws {
     let root = try makePackage(snippets(["A.f()", "B.f()"]), [

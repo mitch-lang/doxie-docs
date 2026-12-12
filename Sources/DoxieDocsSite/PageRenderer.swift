@@ -432,7 +432,9 @@ extension PageRenderer {
             guard isActive, isSafe(url), let address = address(url) else { return text }
             return "<a href=\"\(address)\">\(text)</a>"
         case .download(let url):
-            return "<a href=\"\(asset(url))\">\(text ?? "\(url)")</a>"
+            let text = text ?? "\(url)"
+            guard isSafe(url), let address = url.hasPrefix("/") ? asset(url) : address(url) else { return text }
+            return "<a href=\"\(address)\">\(text)</a>"
         case .unresolvable(let title):
             return text ?? "<code>\(title)</code>"
         case .image, .video, .unsupported, nil:
@@ -452,8 +454,8 @@ extension PageRenderer {
         }
         // The site is not necessarily at the root of its domain.
         let suffix = url.drop { $0 != "?" && $0 != "#" }
-        let target = "/" + link.file
-        if link.file.isEmpty || hasPage(target) {
+        let target = link.file == "index.html" ? "/" : "/" + link.file.replacing(/\/index\.html$/, with: "")
+        if target == "/" || hasPage(target) {
             link.file = locations.file(of: target)
             localLinks.append(link)
             return locations.link(from: path, toPage: target) + suffix
