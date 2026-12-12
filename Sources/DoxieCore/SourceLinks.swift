@@ -1,0 +1,76 @@
+import Foundation
+
+/// Links excerpts to the exact lines of the commit that is checked out.
+package final class SourceLinks {
+    package static let gitHubFormat = "https://github.com/{repository}/blob/{commit}/{path}#L{first}-L{last}"
+
+    private let format: String
+    private let repository: URL
+    private var isCommitted: [String: Bool] = [:]
+
+    /// - Parameter format: A URL with the placeholders `{commit}`, `{path}`, `{first}`, and `{last}`. By default, links
+    ///   lead to GitHub if that is where `origin` points.
+    package init(root: URL, format: String?) throws(DoxieError) {
+        guard let commit = git(["rev-parse", "HEAD"], in: root), let top = git(["rev-parse", "--show-toplevel"], in: root) else {
+            throw DoxieError("\(root.path) is not in a Git repository with a commit")
+        }
+        repository = URL(fileURLWithPath: top).resolvingSymlinksInPath()
+        if let format {
+            if let missing = ["{path}", "{first}"].first(where: { !format.contains($0) }) {
+                throw DoxieError("the link format has no \(missing)")
+            }
+            self.format = format.replacing("{commit}", with: commit)
+        } else {
+            let origin = git(["remote", "get-url", "origin"], in: root)
+            guard let origin, let name = gitHubRepository(origin) else {
+                throw DoxieError("'origin' is not on github.com; pass --link-format")
+            }
+            self.format = Self.gitHubFormat.replacing("{repository}", with: name).replacing("{commit}", with: commit)
+        }
+    }
+
+    /// A Markdown link, or `nil` if the commit does not contain exactly the code being shown.
+    func link(to excerpt: Excerpt) -> String? {
+        let file = excerpt.file.resolvingSymlinksInPath()
+        guard file.path.hasPrefix(repository.path + "/") else { return nil }
+        let path = String(file.path.dropFirst(repository.path.count + 1))
+        if isCommitted[path] == nil {
+            let committed = git(["cat-file", "blob", "HEAD:\(path)"], in: repository)
+            let current = try? String(contentsOf: file, encoding: .utf8)
+            isCommitted[path] = committed != nil && committed.map(splitLines) == current.map(splitLines)
+        }
+        guard isCommitted[path] == true else { return nil }
+
+        // Parentheses are valid in a URL but would end the Markdown link.
+        let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "()"))
+        let url = format
+            .replacing("{first}", with: "\(excerpt.lines.lowerBound)")
+            .replacing("{last}", with: "\(excerpt.lines.upperBound)")
+            .replacing("{path}", with: path.addingPercentEncoding(withAllowedCharacters: allowed) ?? path)
+        let name = file.lastPathComponent.replacing(/[\\`*_\[\]]/) { "\\\($0.0)" }
+        let lines = excerpt.lines.count == 1 ? "line \(excerpt.lines.lowerBound)" : "lines \(excerpt.lines.lowerBound)–\(excerpt.lines.upperBound)"
+        return "[\(name), \(lines)](\(url))"
+    }
+}
+
+/// `owner/name` from any spelling of a github.com remote. Credentials in the URL are dropped.
+func gitHubRepository(_ remote: String) -> String? {
+    remote.wholeMatch(of: /(?:https?:\/\/(?:[^@\/]+@)?|ssh:\/\/(?:[^@\/]+@)?|[^@\/]+@)github\.com(?::\d+)?[:\/]([^\/]+\/[^\/]+?)(?:\.git)?\/?/)
+        .map { String($0.1) }
+}
+
+/// Returns what Git prints, without the final line break, or `nil` if it fails.
+private func git(_ arguments: [String], in directory: URL) -> String? {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    process.arguments = ["git", "-C", directory.path] + arguments
+    let output = Pipe()
+    process.standardOutput = output
+    process.standardError = FileHandle.nullDevice
+    guard (try? process.run()) != nil else { return nil }
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    guard process.terminationStatus == 0 else { return nil }
+    let text = String(decoding: data, as: UTF8.self)
+    return arguments.first != "cat-file" && text.hasSuffix("\n") ? String(text.dropLast()) : text
+}

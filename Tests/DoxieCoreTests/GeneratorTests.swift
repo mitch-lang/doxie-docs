@@ -1,0 +1,167 @@
+@testable import DoxieCore
+import Foundation
+import Testing
+
+private let source = "struct S {\n    // snippet.f\n    func f() {\n        1\n    }\n    // snippet.end\n}\n"
+
+/// A package with one module `M`, whose catalog contains `article`.
+private func makePackage(_ article: String, _ others: [String: String] = [:]) throws -> URL {
+    try temporaryDirectory(["Sources/M/S.swift": source, "Sources/M/M.docc/A.md": article].merging(others) { $1 })
+}
+
+private func generate(_ root: URL, links: SourceLinks? = nil) throws -> (outcome: Generator.Outcome, code: [String: [String]]?, text: [String: String]) {
+    let generator = try Generator(root: root, modules: Generator.packageModules(root: root), links: links)
+    let catalog = try #require(generator.catalogs().first)
+    let outcome = try generator.generate(for: catalog)
+    guard let data = try? Data(contentsOf: catalog.appendingPathComponent("doxie.symbols.json")) else { return (outcome, nil, [:]) }
+    let graph = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    var code: [String: [String]] = [:]
+    var text: [String: String] = [:]
+    for symbol in try #require(graph["symbols"] as? [[String: Any]]) {
+        let path = try #require(symbol["pathComponents"] as? [String]).dropFirst().joined(separator: "/")
+        code[path] = try #require((symbol["snippet"] as? [String: Any])?["lines"] as? [String])
+        text[path] = ((symbol["docComment"] as? [String: Any])?["lines"] as? [[String: String]])?.first?["text"]
+    }
+    return (outcome, code, text)
+}
+
+private func snippets(_ paths: [String]) -> String { paths.map { "@Snippet(path: \"\($0)\")" }.joined(separator: "\n") }
+
+@Test func everyKindOfReference() throws {
+    let root = try makePackage(snippets(["Sources/M/S.swift", "Sources/M/S.swift#f", "Sources/M/S.swift#L3-L4", "S.f()", "S.f()#body", "M.S.f()#signature", "S.f()"]))
+    let result = try generate(root)
+    #expect(result.outcome.errors == [])
+    #expect(result.outcome.snippets == 6)
+    #expect(result.code == [
+        "Sources/M/S.swift": ["struct S {", "    func f() {", "        1", "    }", "}"],
+        "Sources/M/S.swift#f": ["func f() {", "    1", "}"],
+        "Sources/M/S.swift#L3-L4": ["func f() {", "    1"],
+        "S.f()": ["func f() {", "    1", "}"],
+        "S.f()#body": ["1"],
+        "M.S.f()#signature": ["func f()"],
+    ])
+}
+
+@Test func failuresAreReportedWithTheirLineAndRemoveOldCode() throws {
+    let root = try makePackage("@Snippet(path: \"S\")\n@Snippet(path: \"S.g()\")\n@Snippet(path: \"S.f()\", slice: \"body\")\n@Snippet(slice: \"f\")\n@Snippet(path: \"S\", lines: \"1\")")
+    try write("old", to: root.appendingPathComponent("Sources/M/M.docc/doxie.symbols.json"))
+    let result = try generate(root)
+    #expect(result.code == nil)
+    try #require(result.outcome.errors.count == 4)
+    #expect(result.outcome.errors[0].contains("/Sources/M/M.docc/A.md:2: error: no declaration matches 'S.g()'"))
+    #expect(result.outcome.errors[1].contains("A.md:3: error: write 'S.f()#body' instead"))
+    #expect(result.outcome.errors[2].contains("A.md:4: error: missing argument 'path'"))
+    #expect(result.outcome.errors[3].contains("A.md:5: error: unknown argument 'lines'"))
+}
+
+@Test func removingTheLastReferenceRemovesTheFile() throws {
+    let root = try makePackage(snippets(["S"]))
+    #expect(try generate(root).code != nil)
+    try write("no code", to: root.appendingPathComponent("Sources/M/M.docc/A.md"))
+    #expect(try generate(root).code == nil)
+}
+
+@Test func anUnchangedResultIsNotWrittenAgain() throws {
+    let root = try makePackage(snippets(["S"]))
+    let output = root.appendingPathComponent("Sources/M/M.docc/doxie.symbols.json")
+    let old = Date(timeIntervalSince1970: 1_000_000)
+    let modified = { try FileManager.default.attributesOfItem(atPath: output.path)[.modificationDate] as? Date }
+    _ = try generate(root)
+    try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: output.path)
+    _ = try generate(root)
+    #expect(try modified() == old)
+    try write("struct S { let new = 1 }", to: root.appendingPathComponent("Sources/M/S.swift"))
+    _ = try generate(root)
+    #expect(try modified() != old)
+}
+
+@Test func ordinaryPackageSnippetsAreLeftToThePlugin() throws {
+    let article = "@Snippet(path: \"Usage\")\n@Snippet(path: \"Pack/Snippets/Deep/Usage\", slice: \"a\")\n@Snippet(path: \"S\")"
+    let result = try generate(makePackage(article, ["Snippets/Usage.swift": "", "Snippets/Deep/Usage.swift": ""]))
+    #expect(result.outcome.errors == [])
+    #expect(result.code.map { Array($0.keys) } == ["S"])
+}
+
+@Test func aNameThatIsBothASnippetAndASymbolIsAnError() throws {
+    let result = try generate(makePackage(snippets(["S"]), ["Snippets/S.swift": ""]))
+    #expect(result.outcome.errors.first?.contains("both a file in 'Snippets' and a declaration; write 'M.S'") == true)
+}
+
+/// DocC drops a leading `Snippets/`, also if it is the name of a module.
+@Test func snippetsAsDirectoryName() throws {
+    #expect(snippetName("Package/Snippets/A") == "A")
+    #expect(snippetName("a//b/Snippets/c") == "a/b/Snippets/c")
+    #expect(snippetName("Snippets") == "Snippets")
+    let files = ["Sources/Snippets/A.swift": "let a = 1", "Tests/Snippets/A.swift": "let a = 2"]
+    #expect(try generate(makePackage(snippets(["Sources/Snippets/A.swift"]), files)).code == ["A.swift": ["let a = 1"]])
+    let clash = try generate(makePackage(snippets(["Sources/Snippets/A.swift", "Tests/Snippets/A.swift"]), files))
+    #expect(clash.outcome.errors.first?.contains("cannot tell") == true)
+}
+
+@Test func modules() throws {
+    let root = try makePackage(snippets(["App.S"]), ["Sources/main.swift": ""])
+    #expect(Generator.packageModules(root: root) == ["M": "Sources/M"])
+    let catalog = root.appendingPathComponent("Sources/M/M.docc")
+    #expect(try Generator(root: root, modules: ["App": "Sources/M"], links: nil).generate(for: catalog).errors == [])
+    #expect(try Generator(root: root, modules: ["App": root.path + "/Sources/M"], links: nil).generate(for: catalog).errors == [])
+    #expect(throws: DoxieError.self) { try Generator(root: root, modules: ["App": "Sources/Nope"], links: nil) }
+    #expect(throws: DoxieError.self) { try Generator(root: root, modules: [:], links: nil).generate(for: root) }
+}
+
+// MARK: Links
+
+@Test func gitHubRemotes() {
+    for remote in [
+        "https://github.com/o/r.git", "https://github.com/o/r", "https://github.com/o/r/", "https://user:secret@github.com/o/r.git",
+        "git@github.com:o/r.git", "ssh://git@github.com/o/r.git", "ssh://git@github.com:22/o/r",
+    ] { #expect(gitHubRepository(remote) == "o/r", "\(remote)") }
+    for remote in ["git@gitlab.com:o/r.git", "git@github.com-work:o/r.git", "https://github.com.example.org/o/r", "/srv/r.git", "https://github.com/o"] {
+        #expect(gitHubRepository(remote) == nil, "\(remote)")
+    }
+}
+
+/// A repository whose package lies in a subdirectory, as in a monorepo.
+private func makeRepository(_ files: [String: String], origin: String?) throws -> (package: URL, commit: String) {
+    let top = try temporaryDirectory(Dictionary(uniqueKeysWithValues: files.map { ("packages/my kit/\($0)", $1) }))
+    try run("git", "init", "-q", in: top)
+    if let origin { try run("git", "remote", "add", "origin", origin, in: top) }
+    try run("git", "add", "-A", in: top)
+    try run("git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "Fixture", in: top)
+    return (top.appendingPathComponent("packages/my kit"), try run("git", "rev-parse", "HEAD", in: top))
+}
+
+private let linked = [
+    "Sources/M/S.swift": source, "Sources/M/T (old).swift": "struct T {}\nstruct U {\n}\n",
+    "Sources/M/M.docc/A.md": snippets(["S.f()", "S.f()#body", "U"]),
+]
+
+@Test func linksPointAtTheCommitAndLines() throws {
+    let (root, commit) = try makeRepository(linked, origin: "git@github.com:o/r.git")
+    let result = try generate(root, links: SourceLinks(root: root, format: nil))
+    let base = "https://github.com/o/r/blob/\(commit)/packages/my%20kit/Sources/M"
+    #expect(result.outcome.notes == [])
+    #expect(result.text == [
+        "S.f()": "[S.swift, lines 3–5](\(base)/S.swift#L3-L5)",
+        "S.f()#body": "[S.swift, line 4](\(base)/S.swift#L4-L4)",
+        "U": "[T (old).swift, lines 2–3](\(base)/T%20%28old%29.swift#L2-L3)",
+    ])
+}
+
+@Test func changedFilesHaveNoLink() throws {
+    let (root, _) = try makeRepository(linked, origin: "git@github.com:o/r.git")
+    try write("\n" + source, to: root.appendingPathComponent("Sources/M/S.swift"))
+    let result = try generate(root, links: SourceLinks(root: root, format: nil))
+    #expect(result.outcome.errors == [])
+    #expect(Array(result.text.keys) == ["U"])
+    #expect(result.outcome.notes == ["no link to Sources/M/S.swift, because it differs from the last commit"])
+}
+
+@Test func customLinkFormat() throws {
+    let (root, commit) = try makeRepository(linked, origin: "git@gitlab.com:o/r.git")
+    let format = "https://gitlab.com/o/r/-/blob/{commit}/{path}#L{first}-{last}"
+    let result = try generate(root, links: SourceLinks(root: root, format: format))
+    #expect(result.text["S.f()"] == "[S.swift, lines 3–5](https://gitlab.com/o/r/-/blob/\(commit)/packages/my%20kit/Sources/M/S.swift#L3-5)")
+    #expect(throws: DoxieError("'origin' is not on github.com; pass --link-format")) { try SourceLinks(root: root, format: nil) }
+    #expect(throws: DoxieError("the link format has no {path}")) { try SourceLinks(root: root, format: "https://example.com") }
+    #expect(throws: DoxieError.self) { try SourceLinks(root: temporaryDirectory([:]), format: nil) }
+}
