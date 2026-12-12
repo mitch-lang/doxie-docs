@@ -184,6 +184,7 @@ The built-in [style sheet](Sources/DoxieDocsSite/Resources/doxiedocs.css) begins
 `extra_css` can change.
 
 Files in `custom_dir` are copied to the site, such as a logo, fonts, or `CNAME`. They replace generated files of the same name.
+Hidden files and symbolic links are not copied, and a template cannot be a symbolic link.
 Files that end in `.mustache` are templates, and replace the [built-in ones](Sources/DoxieDocsSite/Resources) of the same name:
 
 | Template | |

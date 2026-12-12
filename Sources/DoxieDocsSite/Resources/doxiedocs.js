@@ -21,6 +21,19 @@
   const current = sidebar?.querySelector("[aria-current]");
   if (current) sidebar.scrollTop = current.offsetTop - sidebar.clientHeight / 3;
 
+  // The search finds headings in all tabs, but a page shows only one tab.
+  const showTarget = () => {
+    let id = location.hash.slice(1);
+    try { id = decodeURIComponent(id); } catch {} // Not an address that this site made.
+    const target = document.getElementById(id);
+    let panel = target?.closest(".tabs > .panel");
+    if (!panel) return;
+    for (; panel; panel = panel.parentElement.closest(".tabs > .panel")) panel.previousElementSibling.control.checked = true;
+    target.scrollIntoView();
+  };
+  addEventListener("hashchange", showTarget);
+  showTarget();
+
   // Search
   const dialog = document.getElementById("dxd-search");
   if (dialog) {
@@ -30,11 +43,18 @@
     let engine;
     let shown = ""; // What the results in the list are for.
 
+    const load = () => engine ??= import(new URL("pagefind/pagefind.js", root));
     const open = () => {
       dialog.showModal();
       input.select();
-      engine ??= import(new URL("pagefind/pagefind.js", root));
-      engine.catch(() => { status.textContent = "The search index could not be loaded."; });
+      load().catch(fail);
+    };
+    const fail = (error) => {
+      console.error("The search does not work:", error);
+      status.textContent = "The search index could not be loaded.";
+      list.replaceChildren();
+      shown = "";
+      engine = undefined; // The next attempt starts again.
     };
 
     const element = (name, className, text) => {
@@ -72,9 +92,15 @@
 
     const search = async () => {
       const query = input.value.trim();
-      const found = query ? await (await engine).debouncedSearch(query, {}, 120) : { results: [] };
-      if (!found) return; // The next letter came first.
-      const results = await Promise.all(found.results.slice(0, 12).map((result) => result.data()));
+      let found, results;
+      try {
+        found = query ? await (await load()).debouncedSearch(query, {}, 120) : { results: [] };
+        if (!found) return; // The next letter came first.
+        results = await Promise.all(found.results.slice(0, 12).map((result) => result.data()));
+      } catch (error) {
+        if (query === input.value.trim()) fail(error);
+        return;
+      }
       if (query !== input.value.trim()) return;
       const count = found.results.length;
       status.textContent = !query ? "" : count ? `${count} page${count === 1 ? "" : "s"}` : `Nothing found for “${query}”`;
@@ -106,7 +132,11 @@
       stops[(stops.indexOf(document.activeElement) + step + stops.length) % stops.length].focus();
     });
     // A click on the backdrop, or on a result that is on the current page.
-    dialog.addEventListener("click", (event) => { if (event.target === dialog || event.target.closest("a")) dialog.close(); });
+    dialog.addEventListener("click", (event) => {
+      const link = event.target.closest("a");
+      if (link || event.target === dialog) dialog.close();
+      if (link?.href === location.href) showTarget(); // The address does not change, so there is no event for it.
+    });
   }
 
   // Diagrams. There is one drawing for each color scheme, so that a switch or a printout needs no new one.

@@ -7,6 +7,8 @@ struct Site {
     private let locations: Locations
     private let templates: Templates
     private let customDirectory: URL?
+    /// The files of the custom directory that are copied to the site, with their place there.
+    private let ownFiles: [(file: URL, path: String)]
     /// The files of `extra_css`, with their place on the site.
     private let styleSheets: [(file: URL, path: String)]
     private let sections: [Section]
@@ -29,12 +31,20 @@ struct Site {
         let customDirectory = configuration.theme.customDirectory.map(root.appending)
         if let customDirectory, !isDirectory(customDirectory) { throw DoxieDocsError("'custom_dir': there is no directory \(customDirectory.path)") }
         self.customDirectory = customDirectory
+        let ownFiles = customDirectory.map(Self.ownFiles) ?? []
+        self.ownFiles = ownFiles
         templates = try Templates(customDirectory: customDirectory)
         styleSheets = try configuration.extraCSS.map { path in
             let file = root.appending(path)
             guard FileManager.default.fileExists(atPath: file.path), !isDirectory(file) else { throw DoxieDocsError("'extra_css': there is no file \(file.path)") }
             // It stays next to the files that it refers to, such as fonts.
-            if let customDirectory, customDirectory.contains(file) { return (file, DoxieDocsCore.path(of: file, in: customDirectory)) }
+            if let customDirectory, customDirectory.contains(file) {
+                let path = DoxieDocsCore.path(of: file, in: customDirectory)
+                guard ownFiles.contains(where: { $0.path == path }) else {
+                    throw DoxieDocsError("'extra_css': \(path) is not copied to the site with the other files of 'custom_dir'; its path must not contain names that start with a dot, and has to match in upper and lower case")
+                }
+                return (file, path)
+            }
             return (file, "assets/\(file.lastPathComponent)")
         }
         var owners: [String: Archive] = [:]
@@ -55,8 +65,6 @@ struct Site {
     /// - Returns: What is missing or broken on the site.
     func write(to directory: URL, search: Bool) throws -> (pages: Int, warnings: [String]) {
         var warnings = archives.flatMap(\.tutorials).map { "\($0): tutorials are not supported" }
-        var anchors: [String: Set<String>] = [:]
-        var links: [(page: String, link: PageRenderer.AnchorLink)] = []
         var localLinks: [(page: String, link: Locations.LocalLink)] = []
         var files: [(page: String, file: String)] = []
         var summaries: [String: String] = [:]
@@ -88,8 +96,6 @@ struct Site {
             summaries[path] = page.description
             try write(templates.render(page), to: directory.appendingPathComponent(locations.file(of: path)))
             warnings += renderer.warnings.map { "\(path): \($0)" }
-            anchors[path] = renderer.anchors
-            links += renderer.anchorLinks.map { (path, $0) }
             localLinks += renderer.localLinks.map { (path, $0) }
             files += renderer.files.sorted().map { (path, $0) }
         }
@@ -105,11 +111,7 @@ struct Site {
                 }
             }
         }
-        if let customDirectory {
-            for file in contents(of: customDirectory).files where file.pathExtension != Templates.fileExtension {
-                warnings += try copy(file, to: path(of: file, in: customDirectory), in: directory, replace: true)
-            }
-        }
+        for (file, path) in ownFiles { warnings += try copy(file, to: path, in: directory, replace: true) }
         for (file, path) in styleSheets where customDirectory?.contains(file) != true {
             warnings += try copy(file, to: path, in: directory)
         }
@@ -117,21 +119,39 @@ struct Site {
         // Not 'fileExists', which ignores the case on a Mac, but not where the site will be.
         let written = Set(contents(of: directory).files.map { DoxieDocsCore.path(of: $0, in: directory) })
         for (page, file) in files where !written.contains(file) { warnings.append("\(page): the file \(file) is missing") }
-        let pages = Dictionary(uniqueKeysWithValues: owners.keys.map { (locations.file(of: $0), $0) })
-        for (page, link) in localLinks {
-            guard let file = [link.file, link.file + "/index.html"].first(where: written.contains) else {
-                warnings.append("\(page): the link '\(link.url)' leads to nothing on this site")
-                continue
-            }
-            // Without a name, or with this one, a browser goes to the top of the page.
-            if let anchor = link.anchor, !anchor.isEmpty, anchor.lowercased() != "top", let target = pages[file] {
-                links.append((page, PageRenderer.AnchorLink(path: target, anchor: anchor)))
-            }
+        for (page, link) in localLinks where !written.contains(link.file) && !written.contains(link.file + "/index.html") {
+            warnings.append("\(page): the link '\(link.url)' leads to nothing on this site")
         }
-        for (page, link) in links where anchors[link.path]?.contains(link.anchor) != true {
-            warnings.append("\(page): there is no heading '\(link.anchor)' on \(link.path)")
-        }
+        warnings += try linksToMissingHeadings(in: directory)
         return (owners.count, warnings)
+    }
+
+    /// Looks at the finished pages, because a template can leave out parts of a page, and a file of the theme can replace it.
+    private func linksToMissingHeadings(in directory: URL) throws -> [String] {
+        let pages = owners.keys.sorted()
+        let files = Dictionary(uniqueKeysWithValues: pages.map { (locations.file(of: $0), $0) })
+        var anchors: [String: Set<String>] = [:]
+        var links: [(page: String, target: String, anchor: String)] = []
+        for page in pages {
+            let html = HTMLScanner(try Data(contentsOf: directory.appendingPathComponent(locations.file(of: page))))
+            anchors[page] = html.ids
+            for url in html.linksToAnchors {
+                // Without a name, or with this one, a browser goes to the top of the page.
+                guard let link = locations.localLink(url, from: page), let anchor = link.anchor, !anchor.isEmpty, anchor.lowercased() != "top",
+                      let target = files[link.file] ?? files[link.file + "/index.html"] else { continue }
+                links.append((page, target, anchor))
+            }
+        }
+        var warnings: [String] = []
+        for (page, target, anchor) in links where anchors[target]?.contains(anchor) != true {
+            let warning = "\(page): there is no heading '\(anchor)' on \(target)"
+            if !warnings.contains(warning) { warnings.append(warning) }
+        }
+        return warnings
+    }
+
+    private static func ownFiles(of directory: URL) -> [(file: URL, path: String)] {
+        contents(of: directory).files.filter { $0.pathExtension != Templates.fileExtension }.map { ($0, path(of: $0, in: directory)) }
     }
 
     private func externalLinks() -> [String: Reference] {
@@ -152,7 +172,7 @@ struct Site {
 
     /// - Returns: A warning if `file` is a symbolic link. It could lead to private files, if the archive is from somebody else.
     private func copy(_ file: URL, to path: String, in directory: URL, replace: Bool = false) throws -> [String] {
-        if (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) != nil {
+        if file.isSymbolicLink {
             return ["\(path) is a symbolic link, which is left out; replace it with the file itself"]
         }
         let copy = directory.appendingPathComponent(path)

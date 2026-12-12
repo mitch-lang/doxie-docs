@@ -65,6 +65,15 @@ func mistakesInTemplates(template: String, line: Int, message: String) throws {
     #expect(try templates(["a.mustache": "{{> b}}{{> c}}", "b.mustache": "{{> c}}", "c.mustache": "x"]).render(page("a")) == "xx")
 }
 
+@Test func templatesAreNotSymbolicLinks() throws {
+    let directory = try directory(["private.txt": "secret", "theme/a.mustache": "a"])
+    let theme = directory.appendingPathComponent("theme")
+    #expect(try Templates(customDirectory: theme).render(page("a")) == "a")
+    try FileManager.default.createSymbolicLink(at: theme.appendingPathComponent("footer.mustache"), withDestinationURL: directory.appendingPathComponent("private.txt"))
+    let error = #expect(throws: (any Error).self) { try Templates(customDirectory: theme) }
+    #expect("\(try #require(error))".hasSuffix("/theme/footer.mustache is a symbolic link; replace it with the file itself"))
+}
+
 @Test func functionsInTemplates() throws {
     #expect(try templates(["a.mustache": "{{uppercased(title)}}"]).render(page("a") { $0.title = "t" }) == "T")
     #expect(throws: (any Error).self) { try templates(["a.mustache": "{{uppercased(titel)}}"]) }

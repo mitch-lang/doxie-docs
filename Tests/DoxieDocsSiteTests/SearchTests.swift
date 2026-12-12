@@ -47,7 +47,7 @@ func searchIndex() throws {
     try build("")
     #expect(try files(in: site).isSuperset(of: ["pagefind/pagefind.js", "pagefind/pagefind-entry.json"]))
     #expect(try text(site.appendingPathComponent("pagefind/pagefind-entry.json")).contains(#""page_count":1"#))
-    #expect(try text(site.appendingPathComponent("documentation/guide/index.html")).contains("data-action=\"search\""))
+    #expect(try text(site.appendingPathComponent("documentation/guide/index.html")).contains("data-action=\"search\" aria-label=\"Search\""))
 
     try build("search: false\n")
     #expect(try !files(in: site).contains("pagefind/pagefind.js"))

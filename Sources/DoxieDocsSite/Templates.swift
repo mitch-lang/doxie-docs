@@ -66,6 +66,8 @@ struct Templates {
         ]
         var sources = builtIn.mapValues { (text: String(decoding: $0, as: UTF8.self), file: "the built-in template") }
         for file in directory.map({ contents(of: $0).files }) ?? [] where file.pathExtension == Self.fileExtension {
+            // It could lead to a private file, which would become a part of every page.
+            if file.isSymbolicLink { throw DoxieDocsError("\(file.path) is a symbolic link; replace it with the file itself") }
             guard let text = try? String(contentsOf: file, encoding: .utf8) else { throw DoxieDocsError("cannot read \(file.path)") }
             sources[String(path(of: file, in: directory!).dropLast(Self.fileExtension.count + 1))] = (text, file.path)
         }

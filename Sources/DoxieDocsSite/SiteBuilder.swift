@@ -330,6 +330,8 @@ extension URL {
     /// - Parameter path: A relative or absolute path.
     func appending(_ path: String) -> URL { path.hasPrefix("/") ? URL(fileURLWithPath: path) : appendingPathComponent(path) }
 
+    var isSymbolicLink: Bool { (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) != nil }
+
     /// Whether `other` is this directory, or somewhere inside.
     func contains(_ other: URL) -> Bool {
         other.standardizedFileURL.resolvedComponents.starts(with: standardizedFileURL.resolvedComponents)

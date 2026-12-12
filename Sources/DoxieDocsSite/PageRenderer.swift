@@ -8,10 +8,8 @@ final class PageRenderer {
     private let hasPage: (String) -> Bool
     private let findLink: (String) -> Reference?
 
-    /// The anchors on this page.
-    private(set) var anchors: Set<String> = []
-    /// The links to anchors, on this or other pages.
-    private(set) var anchorLinks: [AnchorLink] = []
+    /// The IDs on this page.
+    private var anchors: Set<String> = []
     private(set) var localLinks: [Locations.LocalLink] = []
     /// The images, videos, and downloads of the archive that this page refers to, relative to the site.
     private(set) var files: Set<String> = []
@@ -23,8 +21,6 @@ final class PageRenderer {
     private var isInTabs = false
     /// Whether the content is the abstract of another page. DocC does not say where the images of that page are.
     private var isQuoting = false
-
-    struct AnchorLink { var path: String, anchor: String }
 
     /// - Parameter findLink: Looks for a link to another website on the other pages. DocC leaves out the URL and the text of
     ///   a link in the first paragraph of an article, but includes them in the pages that show this paragraph as a summary.
@@ -477,7 +473,6 @@ extension PageRenderer {
                 return text
             }
             let anchor = parts.count > 1 ? parts[1].removingPercentEncoding ?? parts[1] : nil
-            if let anchor { anchorLinks.append(AnchorLink(path: target, anchor: anchor)) }
             return "<a href=\"\(locations.link(from: path, toPage: target, fragment: anchor))\">\(text)</a>"
         case .link(let url, let title, let content):
             let text = text ?? content.map(inline) ?? "\(title ?? url)"

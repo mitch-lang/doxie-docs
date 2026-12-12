@@ -193,6 +193,23 @@ private func convert(_ catalog: String, in root: URL) throws {
     #expect(try text(deep) != before)
 }
 
+/// What counts is the finished page, not what it would be without the theme.
+@Test func headingsThatAThemeLeavesOut() throws {
+    let root = try directory(guide([
+        "Guide.docc/Deep.md": landing.replacing("landing", with: "short") + "\n[here](#Größe-C++)\n",
+        "theme/short.mustache": "{{<base}}{{$main}}{{{intro}}}{{/main}}{{/base}}",
+    ]))
+    let yaml = "docs:\n  - catalog: Guide.docc\ntheme:\n  custom_dir: theme\n"
+    // Not the link from the page to itself, which is gone as well.
+    let warnings = ["/documentation/guide/middle: there is no heading 'Größe-C++' on /documentation/guide/deep"]
+    #expect(try build(root, yaml, strict: false).warnings == warnings)
+    // The theme can also have the heading, or the whole page.
+    try write("{{<base}}{{$main}}<h2 id='Größe-C++'>{{title}}</h2>{{/main}}{{/base}}", to: root.appendingPathComponent("theme/short.mustache"))
+    #expect(try build(root, yaml).warnings == [])
+    try write("<a href='../middle/#Nothing'>x</a>", to: root.appendingPathComponent("theme/documentation/guide/deep/index.html"))
+    #expect(try build(root, yaml, strict: false).warnings == ["/documentation/guide/deep: there is no heading 'Nothing' on /documentation/guide/middle"] + warnings)
+}
+
 @Test func filesOfSeveralDocumentationSets() throws {
     let root = try directory(guide(["Other.docc/Other.md": "# Other\n\n@Metadata {\n   @TechnologyRoot\n}\n\nText.\n"]))
     try convert("Guide", in: root)
@@ -306,6 +323,8 @@ func whatOtherSitesShow(directoryURLs: Bool) throws {
     func message(_ yaml: String) throws -> String { "\(try #require(#expect(throws: (any Error).self) { try build(root, yaml) }))" }
     #expect(try message(yaml + "  - nothing.css\n").contains("'extra_css': there is no file "))
     #expect(try message(yaml + "  - styles\n").contains("'extra_css': there is no file "))
+    try write("d {}", to: root.appendingPathComponent("theme/.css/hidden.css"))
+    #expect(try message(yaml + "  - theme/.css/hidden.css\n").contains("'extra_css': .css/hidden.css is not copied to the site"))
     #expect(try message("docs:\n  - catalog: Guide.docc\ntheme:\n  custom_dir: nothing\n").contains("'custom_dir': there is no directory "))
     try write("c {}", to: root.appendingPathComponent("doxiedocs.css"))
     #expect(try message(yaml + "  - doxiedocs.css\n").contains("there are different files for assets/doxiedocs.css"))
