@@ -1,0 +1,53 @@
+{
+ "lines_of_code": {
+  "option2": {
+   "sources": 237,
+   "tests": 105
+  },
+  "option3": {
+   "sources": 260,
+   "tests": 124
+  },
+  "hybrid": {
+   "sources": 92,
+   "tests": 37
+  },
+  "option1b (script only)": 9
+ },
+ "clean_build_seconds": {
+  "option2": {
+   "debug": 4.0,
+   "release": 3.4
+  },
+  "option3": {
+   "debug": 12.9,
+   "release": 153.0
+  },
+  "hybrid": {
+   "debug": 14.8,
+   "release": 155.0
+  }
+ },
+ "dependencies": {
+  "option2": [],
+  "option3": [
+   "swift-syntax 603.0.2"
+  ],
+  "hybrid": [
+   "swift-syntax 603.0.2"
+  ]
+ },
+ "run_seconds": {
+  "option2, AcmeKit": 0.033,
+  "option3, AcmeKit": 0.028,
+  "hybrid, AcmeKit": 0.025,
+  "docc convert alone, AcmeKit": 0.079,
+  "option2, 461 files": 0.009,
+  "option3, 461 files": 0.154
+ },
+ "corpus": {
+  "name": "SwiftDocC",
+  "files": 461,
+  "lines": 67889
+ }
+}

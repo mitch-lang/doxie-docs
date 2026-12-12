@@ -1,0 +1,642 @@
+[
+ {
+  "approach": "option2",
+  "requirement": "unit",
+  "title": "swift test in Options/Option2-Preprocessor",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "Test run with 14 tests in 0 suites passed after 0.013 seconds."
+ },
+ {
+  "approach": "option3",
+  "requirement": "unit",
+  "title": "swift test in Options/Option3-SwiftSyntax",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "Test run with 11 tests in 0 suites passed after 0.143 seconds."
+ },
+ {
+  "approach": "hybrid",
+  "requirement": "unit",
+  "title": "swift test in Options/Hybrid-SnippetGraph",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "Test run with 2 tests in 0 suites passed after 0.011 seconds."
+ },
+ {
+  "approach": "scanner vs swift-markdown",
+  "requirement": "unit",
+  "title": "swift test in validation/directive-oracle",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "Test run with 2 tests in 0 suites passed after 0.436 seconds with 3 known issues."
+ },
+ {
+  "approach": "option1",
+  "requirement": 1,
+  "title": "swift build succeeds",
+  "passed": false,
+  "unexpected": false,
+  "evidence": "exit 1, 19 errors"
+ },
+ {
+  "approach": "option1",
+  "requirement": 2,
+  "title": "swift test succeeds",
+  "passed": false,
+  "unexpected": false,
+  "evidence": "exit 1; tests did not run"
+ },
+ {
+  "approach": "option1",
+  "requirement": 3,
+  "title": "documentation builds with --warnings-as-errors",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 0"
+ },
+ {
+  "approach": "option1",
+  "requirement": 4,
+  "title": "render JSON contains the production code",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "4 code blocks; restoreSession() and a second declaration match the source"
+ },
+ {
+  "approach": "option1",
+  "requirement": 5,
+  "title": "markers are not rendered",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "0 marker lines"
+ },
+ {
+  "approach": "option1",
+  "requirement": 6,
+  "title": "a production edit reaches the documentation",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 0"
+ },
+ {
+  "approach": "option1",
+  "requirement": 7,
+  "title": "a broken reference fails the build by default",
+  "passed": false,
+  "unexpected": false,
+  "evidence": "exit 0; exit 1 with --warnings-as-errors"
+ },
+ {
+  "approach": "option1",
+  "requirement": 8,
+  "title": "package targets and tracked files are unchanged",
+  "passed": false,
+  "unexpected": false,
+  "evidence": "3 extra targets"
+ },
+ {
+  "approach": "option1",
+  "requirement": 9,
+  "title": "Xcode docbuild of the authored catalog renders the code",
+  "passed": false,
+  "unexpected": false,
+  "evidence": "exit 0, 0 code blocks"
+ },
+ {
+  "approach": "option1",
+  "requirement": 10,
+  "title": "every snippet has a link to its exact lines at a commit",
+  "passed": false,
+  "unexpected": false,
+  "evidence": "0 of 0 links verified with git show"
+ },
+ {
+  "approach": "option1 variants",
+  "requirement": "1a",
+  "title": "a file without module dependencies builds and renders",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "build exit 0"
+ },
+ {
+  "approach": "option1 variants",
+  "requirement": "1b",
+  "title": "a symbolic link to a directory is followed",
+  "passed": false,
+  "unexpected": false,
+  "evidence": "ignored without a diagnostic about the link"
+ },
+ {
+  "approach": "option1 variants",
+  "requirement": "1c",
+  "title": "equal file names in two modules both render",
+  "passed": false,
+  "unexpected": false,
+  "evidence": "1 blocks, 1 distinct"
+ },
+ {
+  "approach": "option1 variants",
+  "requirement": "1d",
+  "title": "slice names may start with end, show, or hide",
+  "passed": false,
+  "unexpected": false,
+  "evidence": "'end-session' reads as 'end'; 'hide-token' hides the rest of the file"
+ },
+ {
+  "approach": "option1 variants",
+  "requirement": "1e",
+  "title": "a file header comment is not rendered as prose",
+  "passed": false,
+  "unexpected": false,
+  "evidence": "the header becomes a paragraph above the code"
+ },
+ {
+  "approach": "option1 variants",
+  "requirement": "1f",
+  "title": "workaround: a '.SWIFT' link escapes SwiftPM but not the extractor",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "undocumented"
+ },
+ {
+  "approach": "option1 variants",
+  "requirement": "1g",
+  "title": "a dangling link fails the documentation build",
+  "passed": false,
+  "unexpected": false,
+  "evidence": "exit 0; 1 stale block(s) from the previous run"
+ },
+ {
+  "approach": "option1 variants",
+  "requirement": "1h",
+  "title": "relative links survive a clone to another location",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "3 links resolve"
+ },
+ {
+  "approach": "option1 variants",
+  "requirement": "1i",
+  "title": "links survive a clone with core.symlinks=false (Windows default)",
+  "passed": false,
+  "unexpected": false,
+  "evidence": "file contains '../../Sources/AcmeAuth/SessionManager.swift'"
+ },
+ {
+  "approach": "option1 variants",
+  "requirement": "1j",
+  "title": "Xcode renders an ordinary snippet, without any link",
+  "passed": false,
+  "unexpected": false,
+  "evidence": "Xcode does not extract snippets"
+ },
+ {
+  "approach": "option1b",
+  "requirement": 1,
+  "title": "swift build succeeds",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 0, 0 errors"
+ },
+ {
+  "approach": "option1b",
+  "requirement": 2,
+  "title": "swift test succeeds",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 0; Test run with 8 tests in 0 suites passed after 0.017 seconds."
+ },
+ {
+  "approach": "option1b",
+  "requirement": 3,
+  "title": "documentation builds with --warnings-as-errors",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 0"
+ },
+ {
+  "approach": "option1b",
+  "requirement": 4,
+  "title": "render JSON contains the production code",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "4 code blocks; restoreSession() and a second declaration match the source"
+ },
+ {
+  "approach": "option1b",
+  "requirement": 5,
+  "title": "markers are not rendered",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "0 marker lines"
+ },
+ {
+  "approach": "option1b",
+  "requirement": 6,
+  "title": "a production edit reaches the documentation",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 0"
+ },
+ {
+  "approach": "option1b",
+  "requirement": 7,
+  "title": "a broken reference fails the build by default",
+  "passed": false,
+  "unexpected": false,
+  "evidence": "exit 0; exit 1 with --warnings-as-errors"
+ },
+ {
+  "approach": "option1b",
+  "requirement": 8,
+  "title": "package targets and tracked files are unchanged",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "0 extra targets"
+ },
+ {
+  "approach": "option1b",
+  "requirement": 9,
+  "title": "Xcode docbuild of the authored catalog renders the code (after the generate step)",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 0, 4 code blocks"
+ },
+ {
+  "approach": "option1b",
+  "requirement": 10,
+  "title": "every snippet has a link to its exact lines at a commit",
+  "passed": false,
+  "unexpected": false,
+  "evidence": "0 of 0 links verified with git show"
+ },
+ {
+  "approach": "option2",
+  "requirement": 1,
+  "title": "swift build succeeds",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 0, 0 errors"
+ },
+ {
+  "approach": "option2",
+  "requirement": 2,
+  "title": "swift test succeeds",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 0; Test run with 8 tests in 0 suites passed after 0.004 seconds."
+ },
+ {
+  "approach": "option2",
+  "requirement": 3,
+  "title": "documentation builds with --warnings-as-errors",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 0"
+ },
+ {
+  "approach": "option2",
+  "requirement": 4,
+  "title": "render JSON contains the production code",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "9 code blocks; restoreSession() and a second declaration match the source"
+ },
+ {
+  "approach": "option2",
+  "requirement": 5,
+  "title": "markers are not rendered",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "0 marker lines"
+ },
+ {
+  "approach": "option2",
+  "requirement": 6,
+  "title": "a production edit reaches the documentation",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 0"
+ },
+ {
+  "approach": "option2",
+  "requirement": 7,
+  "title": "a broken reference fails the build by default",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 1; exit 1 with --warnings-as-errors"
+ },
+ {
+  "approach": "option2",
+  "requirement": 8,
+  "title": "package targets and tracked files are unchanged",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "0 extra targets"
+ },
+ {
+  "approach": "option2",
+  "requirement": 9,
+  "title": "Xcode docbuild of the authored catalog renders the code",
+  "passed": false,
+  "unexpected": false,
+  "evidence": "exit 0, 1 code blocks"
+ },
+ {
+  "approach": "option2",
+  "requirement": 10,
+  "title": "every snippet has a link to its exact lines at a commit",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "8 of 8 links verified with git show"
+ },
+ {
+  "approach": "option2",
+  "requirement": "7+",
+  "title": "missing file",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 1"
+ },
+ {
+  "approach": "option2",
+  "requirement": "7+",
+  "title": "missing region",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 1"
+ },
+ {
+  "approach": "option2",
+  "requirement": "7+",
+  "title": "invalid line range",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 1"
+ },
+ {
+  "approach": "option2",
+  "requirement": "7+",
+  "title": "malformed directive",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 1"
+ },
+ {
+  "approach": "option2",
+  "requirement": "7+",
+  "title": "duplicate region",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 1"
+ },
+ {
+  "approach": "option3",
+  "requirement": 1,
+  "title": "swift build succeeds",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 0, 0 errors"
+ },
+ {
+  "approach": "option3",
+  "requirement": 2,
+  "title": "swift test succeeds",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 0; Test run with 8 tests in 0 suites passed after 0.006 seconds."
+ },
+ {
+  "approach": "option3",
+  "requirement": 3,
+  "title": "documentation builds with --warnings-as-errors",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 0"
+ },
+ {
+  "approach": "option3",
+  "requirement": 4,
+  "title": "render JSON contains the production code",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "16 code blocks; restoreSession() and a second declaration match the source"
+ },
+ {
+  "approach": "option3",
+  "requirement": 5,
+  "title": "markers are not rendered",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "0 marker lines"
+ },
+ {
+  "approach": "option3",
+  "requirement": 6,
+  "title": "a production edit reaches the documentation",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 0"
+ },
+ {
+  "approach": "option3",
+  "requirement": 7,
+  "title": "a broken reference fails the build by default",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 1; exit 1 with --warnings-as-errors"
+ },
+ {
+  "approach": "option3",
+  "requirement": 8,
+  "title": "package targets and tracked files are unchanged",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "0 extra targets"
+ },
+ {
+  "approach": "option3",
+  "requirement": 9,
+  "title": "Xcode docbuild of the authored catalog renders the code",
+  "passed": false,
+  "unexpected": false,
+  "evidence": "exit 0, 0 code blocks"
+ },
+ {
+  "approach": "option3",
+  "requirement": 10,
+  "title": "every snippet has a link to its exact lines at a commit",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "16 of 16 links verified with git show"
+ },
+ {
+  "approach": "option3",
+  "requirement": "7+",
+  "title": "missing symbol",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 1"
+ },
+ {
+  "approach": "option3",
+  "requirement": "7+",
+  "title": "ambiguous overload",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 1"
+ },
+ {
+  "approach": "option3",
+  "requirement": "7+",
+  "title": "same name in two modules",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 1"
+ },
+ {
+  "approach": "option3",
+  "requirement": "7+",
+  "title": "body of a requirement",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 1"
+ },
+ {
+  "approach": "option3",
+  "requirement": "6+",
+  "title": "a declaration moved to another file still resolves",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 0"
+ },
+ {
+  "approach": "option3",
+  "requirement": "+",
+  "title": "sources outside any Swift package",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 0"
+ },
+ {
+  "approach": "option3",
+  "requirement": "9+",
+  "title": "Xcode renders a catalog that was generated into the target",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "16 code blocks; the authored catalog moves out of the target"
+ },
+ {
+  "approach": "option3",
+  "requirement": "+",
+  "title": "an extension of a type alias resolves to the real type",
+  "passed": false,
+  "unexpected": false,
+  "evidence": "needs semantic information"
+ },
+ {
+  "approach": "symbol graph",
+  "requirement": "+",
+  "title": "the compiler's symbol graph resolves the same extension",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "{\"path\": [\"SessionManager\", \"throughAlias()\"], \"line\": {\"line\": 1, \"character\": 32}}"
+ },
+ {
+  "approach": "hybrid",
+  "requirement": 1,
+  "title": "swift build succeeds",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 0, 0 errors"
+ },
+ {
+  "approach": "hybrid",
+  "requirement": 2,
+  "title": "swift test succeeds",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 0; Test run with 8 tests in 0 suites passed after 0.003 seconds."
+ },
+ {
+  "approach": "hybrid",
+  "requirement": 3,
+  "title": "documentation builds with --warnings-as-errors",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 0"
+ },
+ {
+  "approach": "hybrid",
+  "requirement": 4,
+  "title": "render JSON contains the production code",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "8 code blocks; restoreSession() and a second declaration match the source"
+ },
+ {
+  "approach": "hybrid",
+  "requirement": 5,
+  "title": "markers are not rendered",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "0 marker lines"
+ },
+ {
+  "approach": "hybrid",
+  "requirement": 6,
+  "title": "a production edit reaches the documentation",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 0"
+ },
+ {
+  "approach": "hybrid",
+  "requirement": 7,
+  "title": "a broken reference fails the build by default",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 1; exit 1 with --warnings-as-errors"
+ },
+ {
+  "approach": "hybrid",
+  "requirement": 8,
+  "title": "package targets and tracked files are unchanged",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "0 extra targets"
+ },
+ {
+  "approach": "hybrid",
+  "requirement": 9,
+  "title": "Xcode docbuild of the authored catalog renders the code (after the generate step)",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 0, 8 code blocks"
+ },
+ {
+  "approach": "hybrid",
+  "requirement": 10,
+  "title": "every snippet has a link to its exact lines at a commit",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "8 of 8 links verified with git show"
+ },
+ {
+  "approach": "hybrid",
+  "requirement": "9+",
+  "title": "Xcode docbuild alone regenerates through the scheme pre-action and shows an edit",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 0, 8 code blocks"
+ },
+ {
+  "approach": "hybrid",
+  "requirement": "9+",
+  "title": "a broken reference fails the Xcode docbuild with file and line",
+  "passed": true,
+  "unexpected": false,
+  "evidence": "exit 65"
+ }
+]
