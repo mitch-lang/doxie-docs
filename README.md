@@ -1,6 +1,7 @@
 # DoxieDocs
 
-Shows live production Swift code in DocC articles, without copying it.
+Shows live production Swift code in DocC articles, without copying it. It can also
+[build a website](#build-a-website) from DocC documentation.
 
 ```markdown
 @Snippet(path: "SessionManager.restoreSession()")
@@ -86,7 +87,7 @@ Tell it where each module is, because there is no package manifest:
 dxd --module Shop=Shop --module ShopKit=Frameworks/ShopKit
 ```
 
-`dxd --help` lists all options.
+`dxd snippets --help` lists all options.
 
 ## Run it whenever Xcode builds documentation
 
@@ -124,6 +125,43 @@ dxd --link-format 'https://gitlab.com/acme/kit/-/blob/{commit}/{path}#L{first}-{
 
 Pass `--no-links` to leave links out.
 
+## Build a website
+
+`dxd build` turns DocC documentation into plain HTML pages that work on any web server, at any address. It is new and not part
+of a release yet. Install the `dxd` command as described [above](#use-it-in-an-xcode-project), and describe the site in
+`doxie.yml`:
+
+```yaml
+site_name: Acme
+site_url: https://acme.github.io/kit
+docs:
+  - catalog: Docs/Guide.docc          # articles only
+  - target: AcmeAuth                  # articles and symbols of a target in Package.swift
+  - archive: build/App.doccarchive    # already built, for example by Xcode
+```
+
+```bash
+dxd build
+```
+
+This generates the snippets, runs DocC, and writes the pages to `site`. Add that directory to `.gitignore`. Broken links are
+reported with the page that they are on, and `--strict` makes them fail the build. A failed build leaves the previous site in
+place.
+
+| Other settings | |
+|---|---|
+| `directory_urls: false` | Addresses end in `page.html` instead of `page/` |
+| `modules` | Where each module is, such as `Shop: Sources/Shop`. Only needed if there is no `Package.swift` |
+| `link_format` | The same as `--link-format` |
+
+- A `target` has to compile with `swift build`, and `doxie.yml` has to be next to `Package.swift`. For code that needs iOS,
+  build the documentation in Xcode or with `xcodebuild docbuild`, and use `archive`.
+- Tutorials are left out, with a warning for each one. So are images and downloads that are symbolic links.
+- The pages open over HTTP, not from the Finder, because their addresses are directories. To look at a site, run
+  `python3 -m http.server --directory site`.
+- `swift package dxd` only generates snippets. A plugin cannot compile the package it belongs to.
+- DocC drops HTML in articles, so `Array<Int>` loses `<Int>` unless it is in backticks.
+
 ## Limits
 
 - **The data format is not a published specification.** DocC documents that it reads symbol graph files from a catalog, but
@@ -132,9 +170,11 @@ Pass `--no-links` to leave links out.
 - DoxieDocs parses code but does not compile it. It does not resolve type aliases, so `extension Alias` is not found under the
   original type. It sees every branch of `#if`, and cannot tell apart overloads that differ only in generic constraints. In
   these cases it reports an error; use a region instead.
+- The package plugin and `dxd build` know which files a target leaves out. With `--module`, `dxd` reads every Swift file in the
+  directory.
 - It only reads articles and tutorials in a catalog, not `@Snippet` in documentation comments.
 - Ordinary files in `Snippets` still work next to it, but only with swift-docc-plugin, not in Xcode.
-- On Linux, everything but the documentation build has been tested, with Swift 6.1.
+- On Linux, everything but snippets in built documentation has been tested, with Swift 6.1.
 
 ## Background
 

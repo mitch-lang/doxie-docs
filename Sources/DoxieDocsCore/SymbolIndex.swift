@@ -5,11 +5,13 @@ struct SymbolIndex {
     private(set) var declarations: [Declaration] = []
     private let root: URL
 
-    /// - Parameter root: Files in messages are relative to this directory.
-    init(modules: [String: URL], root: URL) throws(DoxieDocsError) {
+    /// - Parameters:
+    ///   - sources: The files of a module. By default, all files in its directory.
+    ///   - root: Files in messages are relative to this directory.
+    init(modules: [String: URL], sources: [String: [URL]] = [:], root: URL) throws(DoxieDocsError) {
         self.root = root
         for (module, directory) in modules.sorted(by: { $0.key < $1.key }) {
-            for url in contents(of: directory).files where url.pathExtension == "swift" {
+            for url in sources[module] ?? contents(of: directory).files where url.pathExtension == "swift" {
                 guard let text = try? String(contentsOf: url, encoding: .utf8) else { throw DoxieDocsError("cannot read \(url.path)") }
                 let file = SourceFile(url: url, text: text)
                 declarations += DeclarationCollector(module: module, modules: Set(modules.keys), file: file).declarations
@@ -41,7 +43,7 @@ struct SymbolIndex {
 /// The files below `directory` in a stable order, and the documentation catalogs among them. Skips hidden files.
 ///
 /// The content of a catalog is not listed: code in there belongs to a tutorial, not to the module.
-func contents(of directory: URL) -> (files: [URL], catalogs: [URL]) {
+package func contents(of directory: URL) -> (files: [URL], catalogs: [URL]) {
     let enumerator = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
     var found: (files: [URL], catalogs: [URL]) = ([], [])
     while let url = enumerator?.nextObject() as? URL {
@@ -56,12 +58,17 @@ func contents(of directory: URL) -> (files: [URL], catalogs: [URL]) {
 }
 
 /// The path of `url` relative to `root`, or its full path if it lies elsewhere.
-func path(of url: URL, in root: URL) -> String {
-    let (path, base) = (url.standardizedFileURL.path, root.standardizedFileURL.path + "/")
-    return path.hasPrefix(base) ? String(path.dropFirst(base.count)) : path
+package func path(of url: URL, in root: URL) -> String {
+    func relative(_ url: URL, _ root: URL) -> String? {
+        url.path.hasPrefix(root.path + "/") ? String(url.path.dropFirst(root.path.count + 1)) : nil
+    }
+    // Foundation lists the files of a directory without the symbolic links in its path. The file itself can still be one.
+    let resolved = url.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(url.lastPathComponent)
+    return relative(url.standardizedFileURL, root.standardizedFileURL) ?? relative(resolved, root.resolvingSymlinksInPath())
+        ?? url.standardizedFileURL.path
 }
 
-func isDirectory(_ url: URL) -> Bool {
+package func isDirectory(_ url: URL) -> Bool {
     var result: ObjCBool = false
     return FileManager.default.fileExists(atPath: url.path, isDirectory: &result) && result.boolValue
 }

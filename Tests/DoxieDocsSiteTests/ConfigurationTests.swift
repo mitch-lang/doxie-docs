@@ -1,0 +1,56 @@
+@testable import DoxieDocsSite
+import Foundation
+import Testing
+
+@Test func allSettings() throws {
+    let configuration = try Configuration(yaml: """
+    # A comment
+    site_name: "Acme: Docs"
+    site_url: https://acme.github.io/kit
+    docs:
+      - catalog: Docs/Guide.docc
+      - target: AcmeAuth
+      - archive: build/App.doccarchive
+    modules:
+      Shop: App/Shop
+    link_format: https://gitlab.com/a/b/-/blob/{commit}/{path}#L{first}-{last}
+    directory_urls: false
+    """)
+    #expect(configuration.siteName == "Acme: Docs")
+    #expect(configuration.siteURL == "https://acme.github.io/kit/")
+    #expect(configuration.sources == [.catalog("Docs/Guide.docc"), .target("AcmeAuth"), .archive("build/App.doccarchive")])
+    #expect(configuration.modules == ["Shop": "App/Shop"])
+    #expect(configuration.linkFormat == "https://gitlab.com/a/b/-/blob/{commit}/{path}#L{first}-{last}")
+    #expect(!configuration.directoryURLs)
+    #expect(try Configuration(yaml: "site_name: A\ndocs: [target: B]").directoryURLs)
+}
+
+@Test(arguments: [
+    ("", 1, "expected settings such as 'site_name: My Docs'"),
+    ("just text", 1, "expected settings such as 'site_name: My Docs'"),
+    ("docs:\n  - target: A", 1, "'site_name' is missing"),
+    ("site_name: A", 1, "'docs' is missing"),
+    ("site_name: A\nsite_nam: B", 2, "unknown setting 'site_nam'"),
+    ("site_name: [A]", 1, "'site_name' has to be a text"),
+    ("site_name:\ndocs:\n  - target: A", 1, "'site_name' has to be a text"),
+    ("site_name: A\nsite_url: acme.com", 2, "'site_url' has to be an address such as https://example.org/docs"),
+    ("site_name: A\nsite_url: 'https:acme.com'", 2, "'site_url' has to be an address such as https://example.org/docs"),
+    ("site_name: A\nsite_url: 'https://acme.com/?a=b'", 2, "'site_url' has to be an address such as https://example.org/docs"),
+    ("site_name: A\nsite_url: 'https://acme.com/#a'", 2, "'site_url' has to be an address such as https://example.org/docs"),
+    ("site_name: A\nsite_url: 'ftp://acme.com'", 2, "'site_url' has to be an address such as https://example.org/docs"),
+    ("site_name: A\ndocs: B", 2, "'docs' has to be a list"),
+    ("site_name: A\ndocs: []", 2, "'docs' has to be a list"),
+    ("site_name: A\ndocs:\n  - target: B\n  - C", 4, "expected one of 'catalog: …', 'target: …', or 'archive: …'"),
+    ("site_name: A\ndocs:\n  - folder: B", 3, "unknown kind of documentation 'folder'; use 'catalog', 'target', or 'archive'"),
+    ("site_name: A\ndirectory_urls: maybe", 2, "'directory_urls' has to be true or false"),
+    ("site_name: A\nmodules: Sources", 2, "'modules' has to contain lines such as 'Shop: Sources/Shop'"),
+])
+func mistakesInTheConfiguration(yaml: String, line: Int, message: String) {
+    #expect(throws: Configuration.Problem(line: line, message: message)) { try Configuration(yaml: yaml) }
+}
+
+@Test func invalidYAMLNamesTheLine() throws {
+    let root = try directory(["doxie.yml": "site_name: A\ndocs:\n  - target: [B\n"])
+    let error = #expect(throws: (any Error).self) { try Configuration(contentsOf: root.appendingPathComponent("doxie.yml")) }
+    #expect("\(try #require(error))".contains("doxie.yml:4: error: "))
+}

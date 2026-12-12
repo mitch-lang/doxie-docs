@@ -12,14 +12,22 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.5.0"),
         // A wide range, so that packages with macros can share whichever version they already use.
         .package(url: "https://github.com/swiftlang/swift-syntax", "600.0.0"..<"605.0.0"),
+        .package(url: "https://github.com/jpsim/Yams", from: "6.0.0"),
     ],
     targets: [
         .target(name: "DoxieDocsCore", dependencies: [
             .product(name: "SwiftParser", package: "swift-syntax"),
             .product(name: "SwiftSyntax", package: "swift-syntax"),
         ]),
+        .target(
+            name: "DoxieDocsSite",
+            dependencies: ["DoxieDocsCore", .product(name: "Yams", package: "Yams")],
+            // Part of the executable, so that 'dxd' is a single file.
+            resources: [.embedInCode("Resources/doxiedocs.css")]
+        ),
         .executableTarget(name: "dxd", dependencies: [
             "DoxieDocsCore",
+            "DoxieDocsSite",
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
         ]),
         .plugin(
@@ -31,5 +39,6 @@ let package = Package(
             dependencies: ["dxd"]
         ),
         .testTarget(name: "DoxieDocsCoreTests", dependencies: ["DoxieDocsCore"]),
+        .testTarget(name: "DoxieDocsSiteTests", dependencies: ["DoxieDocsSite"]),
     ]
 )

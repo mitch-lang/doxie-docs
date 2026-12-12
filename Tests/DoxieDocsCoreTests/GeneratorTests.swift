@@ -110,6 +110,31 @@ private func snippets(_ paths: [String]) -> String { paths.map { "@Snippet(path:
 
 // MARK: Links
 
+@Test func pathsWithSymbolicLinks() throws {
+    let root = try makePackage("")
+    let link = root.appendingPathComponent("Link")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root.appendingPathComponent("Sources"))
+    let file = root.appendingPathComponent("Sources/M/S.swift")
+    #expect(path(of: file, in: root) == "Sources/M/S.swift")
+    #expect(path(of: file, in: link) == "M/S.swift")
+    #expect(path(of: link.appendingPathComponent("M/S.swift"), in: root) == "Link/M/S.swift")
+    #expect(path(of: link, in: root) == "Link")
+    #expect(path(of: root, in: link) == root.standardizedFileURL.path)
+}
+
+/// Targets can share a directory, and leave files out.
+@Test func onlyTheSourcesOfAModule() throws {
+    let root = try makePackage(snippets(["A.f()", "B.f()"]), [
+        "Sources/Shared/A.swift": "func f() { 1 }\n", "Sources/Shared/B.swift": "func f() { 2 }\n", "Sources/Shared/Old.swift": "func old() {}\n",
+    ])
+    let catalog = root.appendingPathComponent("Sources/M/M.docc")
+    let modules = ["A": "Sources/Shared", "B": "Sources/Shared"]
+    #expect(try Generator(root: root, modules: modules, links: nil).generate(for: catalog).errors.count == 2)
+    let generator = try Generator(root: root, modules: modules, sources: ["A": ["Sources/Shared/A.swift"], "B": [root.path + "/Sources/Shared/B.swift"]], links: nil)
+    #expect(try generator.generate(for: catalog).errors == [])
+    #expect(try generator.generate(for: makePackage(snippets(["old()"])).appendingPathComponent("Sources/M/M.docc")).errors.count == 1)
+}
+
 @Test func gitHubRemotes() {
     for remote in [
         "https://github.com/o/r.git", "https://github.com/o/r", "https://github.com/o/r/", "https://user:secret@github.com/o/r.git",
