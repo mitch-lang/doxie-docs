@@ -273,9 +273,16 @@ func whatOtherSitesShow(directoryURLs: Bool) throws {
     // A name without a template.
     try write(landing.replacing("landing", with: "wide"), to: root.appendingPathComponent("Guide.docc/Deep.md"))
     #expect(try build(root, theme, strict: false).warnings == [
-        "/documentation/guide/deep: there is no layout 'wide'; a layout is a file such as wide.mustache in the directory of 'custom_dir'",
+        "/documentation/guide/deep: there is no layout 'wide'; the layouts are article, landing, symbol",
     ])
     #expect(try text(page).contains("<body class=\"article\">"))
+    // A template that is only a part of a page.
+    for part in ["footer", "base", "not-found"] {
+        try write(landing.replacing("landing", with: part), to: root.appendingPathComponent("Guide.docc/Deep.md"))
+        #expect(try build(root, theme, strict: false).warnings.map { $0.contains("there is no layout '\(part)'") } == [true])
+        #expect(try text(page).contains("<body class=\"article\">"))
+    }
+    try write(landing.replacing("landing", with: "wide"), to: root.appendingPathComponent("Guide.docc/Deep.md"))
     try write("{{> article}}", to: root.appendingPathComponent("theme/wide.mustache"))
     #expect(try build(root, theme).warnings == [])
     #expect(try text(page).contains("<body class=\"wide\">"))
@@ -298,11 +305,27 @@ func whatOtherSitesShow(directoryURLs: Bool) throws {
 
     func message(_ yaml: String) throws -> String { "\(try #require(#expect(throws: (any Error).self) { try build(root, yaml) }))" }
     #expect(try message(yaml + "  - nothing.css\n").contains("'extra_css': there is no file "))
+    #expect(try message(yaml + "  - styles\n").contains("'extra_css': there is no file "))
     #expect(try message("docs:\n  - catalog: Guide.docc\ntheme:\n  custom_dir: nothing\n").contains("'custom_dir': there is no directory "))
     try write("c {}", to: root.appendingPathComponent("doxiedocs.css"))
     #expect(try message(yaml + "  - doxiedocs.css\n").contains("there are different files for assets/doxiedocs.css"))
     try FileManager.default.moveItem(at: root.appendingPathComponent("theme"), to: site.appendingPathComponent("theme"))
     #expect(try message("docs:\n  - catalog: Guide.docc\ntheme:\n  custom_dir: site/theme\n").contains("would delete"))
+}
+
+/// Files of the theme replace others, but not a whole directory of pages.
+@Test(arguments: ["documentation", "assets", "documentation/guide/middle"])
+func ownFilesDoNotReplaceDirectories(path: String) throws {
+    let root = try directory(guide(["theme/\(path)": "x"]))
+    let error = #expect(throws: (any Error).self) { try build(root, "docs:\n  - catalog: Guide.docc\ntheme:\n  custom_dir: theme\n") }
+    #expect("\(try #require(error))".contains("would replace the directory \(path) of the site"))
+}
+
+/// Each build would copy the previous site.
+@Test func sitesAreNotPartOfTheTheme() throws {
+    let root = try directory(guide(["logo.svg": image]))
+    let error = #expect(throws: (any Error).self) { try build(root, "docs:\n  - catalog: Guide.docc\ntheme:\n  custom_dir: .\n") }
+    #expect("\(try #require(error))".contains("are copied to the site, so the site cannot be in there"))
 }
 
 @Test func diagramsLoadMermaid() throws {

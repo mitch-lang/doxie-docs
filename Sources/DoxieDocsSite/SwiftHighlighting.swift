@@ -9,7 +9,12 @@ extension HTML {
         self.init()
         let bytes = Array(code.utf8)
         for part in Parser.parse(source: code).classifications {
-            let text = String(decoding: bytes[part.range.lowerBound.utf8Offset..<part.range.upperBound.utf8Offset], as: UTF8.self)
+            #if canImport(SwiftSyntax601)
+            let range = part.range.lowerBound.utf8Offset..<part.range.upperBound.utf8Offset
+            #else
+            let range = part.offset..<part.endOffset
+            #endif
+            let text = String(decoding: bytes[range], as: UTF8.self)
             let name: String? = switch part.kind {
             case .keyword, .ifConfigDirective: "keyword"
             case .attribute: "attribute"

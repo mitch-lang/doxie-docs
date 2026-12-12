@@ -28,6 +28,7 @@
     const list = dialog.querySelector("ol");
     const status = dialog.querySelector("[role=status]");
     let engine;
+    let shown = ""; // What the results in the list are for.
 
     const open = () => {
       dialog.showModal();
@@ -78,6 +79,7 @@
       const count = found.results.length;
       status.textContent = !query ? "" : count ? `${count} page${count === 1 ? "" : "s"}` : `Nothing found for “${query}”`;
       list.replaceChildren(...results.map(item));
+      shown = query;
     };
 
     document.querySelector("[data-action=search]")?.addEventListener("click", open);
@@ -89,9 +91,12 @@
       open();
     });
     input.addEventListener("input", search);
-    dialog.querySelector("form").addEventListener("submit", (event) => {
+    dialog.querySelector("form").addEventListener("submit", async (event) => {
       event.preventDefault();
-      list.querySelector("a")?.click();
+      const query = input.value.trim();
+      if (query !== shown) await search();
+      // Somebody can type on or close the search while it runs.
+      if (query === shown && query === input.value.trim() && dialog.open) list.querySelector("a")?.click();
     });
     dialog.addEventListener("keydown", (event) => {
       const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];

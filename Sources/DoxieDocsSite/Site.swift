@@ -32,7 +32,7 @@ struct Site {
         templates = try Templates(customDirectory: customDirectory)
         styleSheets = try configuration.extraCSS.map { path in
             let file = root.appending(path)
-            guard FileManager.default.fileExists(atPath: file.path) else { throw DoxieDocsError("'extra_css': there is no file \(file.path)") }
+            guard FileManager.default.fileExists(atPath: file.path), !isDirectory(file) else { throw DoxieDocsError("'extra_css': there is no file \(file.path)") }
             // It stays next to the files that it refers to, such as fonts.
             if let customDirectory, customDirectory.contains(file) { return (file, DoxieDocsCore.path(of: file, in: customDirectory)) }
             return (file, "assets/\(file.lastPathComponent)")
@@ -79,10 +79,10 @@ struct Site {
             page.custom = node.metadata.customMetadata ?? [:]
             page.layout = node.kind == "symbol" ? "symbol" : "article"
             if let layout = page.custom["layout"] {
-                if templates.contains(layout) {
+                if templates.layouts.contains(layout) {
                     page.layout = layout
                 } else {
-                    warnings.append("\(path): there is no layout '\(layout)'; a layout is a file such as \(layout).\(Templates.fileExtension) in the directory of 'custom_dir'")
+                    warnings.append("\(path): there is no layout '\(layout)'; the layouts are \(templates.layouts.joined(separator: ", "))")
                 }
             }
             summaries[path] = page.description
@@ -159,6 +159,7 @@ struct Site {
         if FileManager.default.fileExists(atPath: copy.path) {
             if FileManager.default.contentsEqual(atPath: file.path, andPath: copy.path) { return [] }
             guard replace else { throw DoxieDocsError("there are different files for \(path) on the site, such as \(file.path)") }
+            if isDirectory(copy) { throw DoxieDocsError("\(file.path) would replace the directory \(path) of the site; give it another name") }
             try FileManager.default.removeItem(at: copy)
         }
         try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)

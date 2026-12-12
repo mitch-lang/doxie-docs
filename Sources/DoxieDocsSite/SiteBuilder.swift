@@ -105,6 +105,9 @@ package struct SiteBuilder {
         for input in [root] + inputs.map(root.appending) where output.contains(input) {
             throw DoxieDocsError("building the site in \(output.path) would delete \(input.path); choose another directory")
         }
+        if let theme = configuration.theme.customDirectory.map(root.appending), theme.contains(output) {
+            throw DoxieDocsError("the files in \(theme.path) are copied to the site, so the site cannot be in there; choose another directory than \(output.path)")
+        }
         if output.contains(scratch) || scratch.contains(output) {
             throw DoxieDocsError("dxd keeps intermediate files in \(scratch.path); choose another directory than \(output.path)")
         }

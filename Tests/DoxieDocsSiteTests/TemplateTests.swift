@@ -47,6 +47,10 @@ private func page(_ layout: String, _ change: (inout Page) -> Void = { _ in }) -
     ("{{#title}}\n{{/toc}}", 2, "this tag does not end the section that is open"),
     ("{{title", 1, "a tag has no end"),
     ("{{ti tle}}", 1, "this is not a complete tag"),
+    // These would hide from the search for templates that include themselves, which never end.
+    ("x\n{{> *layout}}", 2, "the name of a template cannot come from a value, as in '*layout'"),
+    ("{{<*layout}}{{/*layout}}", 1, "the name of a template cannot come from a value"),
+    ("{{=<% %>=}}<%> a %>", 1, "a template cannot change the delimiters '{{' and '}}'"),
     ("{{<base}}{{title}}{{/base}}", 1, "only blocks, such as '{{$main}}…{{/main}}', can be inside a '{{<…}}' tag"),
 ])
 func mistakesInTemplates(template: String, line: Int, message: String) throws {

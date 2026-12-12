@@ -12,7 +12,8 @@ struct Search {
     /// - Returns: `nil` if neither `pagefind` nor `npx` is installed.
     init?(path: String? = ProcessInfo.processInfo.environment["PATH"]) {
         func find(_ name: String) -> String? {
-            (path ?? "").split(separator: ":").map { "\($0)/\(name)" }.first(where: FileManager.default.isExecutableFile)
+            // Absolute, because the program runs in the directory of the site.
+            (path ?? "").split(separator: ":").map { URL(fileURLWithPath: "\($0)/\(name)").path }.first(where: FileManager.default.isExecutableFile)
         }
         if let pagefind = find("pagefind") {
             command = [pagefind]

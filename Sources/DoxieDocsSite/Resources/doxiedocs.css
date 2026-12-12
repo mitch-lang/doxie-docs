@@ -138,6 +138,8 @@ img, video { max-width: 100%; height: auto; border-radius: .4rem; }
 .compactGrid li > a, .detailedGrid li > a { font-weight: 600; }
 .compactGrid li > a::after, .detailedGrid li > a::after { content: ""; position: absolute; inset: 0; }
 .compactGrid li > p, .detailedGrid li > p { margin: .35rem 0 0; }
+/* The first link covers the whole card, except for other links in it. */
+.detailedGrid li > p a { position: relative; z-index: 1; }
 .compactGrid img, .detailedGrid img { display: block; margin-bottom: .9rem; }
 
 .row { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: 1.75rem; }
@@ -202,15 +204,34 @@ mark { background: color-mix(in oklab, var(--accent) 25%, transparent); color: i
   .landing main { padding-top: 2rem; }
   h1 { font-size: 1.9rem; }
   .top { padding: 0 .75rem; }
-  .menu { display: grid; }
   .top .search { width: 2.25rem; justify-content: center; border: 0; background: none; color: inherit; }
   .top .search svg { width: 1.25rem; height: 1.25rem; }
   .top .search :is(span, kbd) { display: none; }
-  .sidebar:not(:popover-open) { display: none; }
-  .sidebar { position: fixed; inset: var(--header-height) auto 0 0; width: min(20rem, 85vw); background: var(--background); box-shadow: 1rem 0 3rem rgb(0 0 0 / .2); }
-  .sidebar::backdrop { background: rgb(0 0 0 / .4); }
   .row { grid-template-columns: minmax(0, 1fr); }
   .row > div { grid-column: auto; }
+
+  /* A button opens the sidebar, if the layout has one. */
+  @supports selector(:popover-open) {
+    body:has(.sidebar) .menu { display: grid; }
+    .sidebar:not(:popover-open) { display: none; }
+    .sidebar { position: fixed; inset: var(--header-height) auto 0 0; width: min(20rem, 85vw); background: var(--background); box-shadow: 1rem 0 3rem rgb(0 0 0 / .2); }
+    .sidebar::backdrop { background: rgb(0 0 0 / .4); }
+  }
+  /* An older browser shows it below the content. */
+  @supports not selector(:popover-open) {
+    .columns { display: flex; flex-direction: column-reverse; }
+    .sidebar { position: static; width: 100%; height: auto; border: 0; border-top: 1px solid var(--border); }
+  }
+}
+/* A browser from before 2024 has no 'light-dark()', so it always shows the light colors. */
+@supports not (color: light-dark(white, black)) {
+  :root {
+    --accent: var(--accent-color); --text: #1d1d1f; --muted: #5e5e66; --background: #fff; --surface: #f5f5f7; --border: #dfdfe4;
+    --note: #566273; --tip: #0d7365; --important: #855600; --warning: #b3261e; --experiment: #7b3fb5;
+  }
+  :root:root { color-scheme: light; }
+  :root:root .light-only { display: revert !important; }
+  :root:root .dark-only, .top [data-action="theme"] { display: none !important; }
 }
 @media (scripting: none) { .top [data-action] { display: none; } }
 @media print {

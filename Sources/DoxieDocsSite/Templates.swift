@@ -53,6 +53,8 @@ struct Templates {
     static let fileExtension = "mustache"
 
     private var library = MustacheLibrary()
+    /// What an article can choose as its layout: every template that is not a part of others or of the site.
+    let layouts: [String]
 
     /// - Parameter directory: Its templates replace the built-in ones of the same name.
     init(customDirectory directory: URL?) throws {
@@ -77,14 +79,13 @@ struct Templates {
             }
             uses[name] = try Self.check(source.text, file: source.file, templates: Set(sources.keys))
         }
+        layouts = Set(sources.keys).subtracting(["base", "head", "header", "footer", "not-found"]).sorted()
         for name in sources.keys.sorted() {
             if let circle = Self.circle(from: name, uses: uses) {
                 throw DoxieDocsError("\(sources[name]!.file): error: the template includes itself: \(circle.joined(separator: " → "))")
             }
         }
     }
-
-    func contains(_ layout: String) -> Bool { library.getTemplate(named: layout) != nil }
 
     /// Renders `page` with the template that its `layout` names.
     func render(_ page: Page) -> String { library.render(page, withTemplate: page.layout) ?? "" }
@@ -101,8 +102,7 @@ struct Templates {
             switch tag.1 {
             case "<", ">":
                 let name = String(tag.2)
-                // An asterisk means that the name comes from a value.
-                if name.hasPrefix("*") { continue }
+                if name.hasPrefix("*") { throw problem("the name of a template cannot come from a value, as in '\(name)'") }
                 guard templates.contains(name) else { throw problem("there is no template '\(name)'; the templates are \(templates.sorted().joined(separator: ", "))") }
                 uses.append(name)
             case "", "#", "^", "&":
@@ -112,6 +112,8 @@ struct Templates {
                 guard Page.names.contains(String(name)) else {
                     throw problem("there is no value '\(name)'; the values are \(Page.names.sorted().joined(separator: ", "))")
                 }
+            // The tags after this one would look different.
+            case "=": throw problem("a template cannot change the delimiters '{{' and '}}'")
             default: continue
             }
         }

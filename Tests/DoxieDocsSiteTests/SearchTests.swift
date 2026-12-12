@@ -22,6 +22,12 @@ private func tools(_ scripts: [String: String]) throws -> String {
     #expect(Search(path: try directory(["pagefind": "not a program"]).path) == nil)
     #expect(Search(path: nil) == nil)
 
+    // The directories in 'PATH' can be relative to the one that 'dxd' runs in, which is not the one of the site.
+    let here = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).pathComponents.count - 1
+    let relative = String(repeating: "../", count: here) + (try tools(["pagefind": "touch found"])).dropFirst()
+    try #require(Search(path: relative)).index(site)
+    #expect(try files(in: site).contains("found"))
+
     let error = #expect(throws: (any Error).self) { try #require(Search(path: tools(["npx": "exit 1"]))).index(site) }
     #expect("\(try #require(error))" == "'npx' failed; see its messages above")
 }
