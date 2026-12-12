@@ -247,21 +247,6 @@ enum Inline: Decodable {
         case let type: self = .unsupported(type)
         }
     }
-
-    /// The text without any formatting.
-    var plainText: String {
-        switch self {
-        case .text(let text), .code(let text): text
-        case .emphasis(let content), .strong(let content), .strikethrough(let content), .subscript(let content),
-             .superscript(let content), .newTerm(let content): content.plainText
-        case .reference(let link): link.overridingTitle ?? ""
-        case .image, .unsupported: ""
-        }
-    }
-}
-
-extension [Inline] {
-    var plainText: String { map(\.plainText).joined() }
 }
 
 // MARK: - References

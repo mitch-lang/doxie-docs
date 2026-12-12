@@ -202,6 +202,50 @@ private func convert(_ catalog: String, in root: URL) throws {
     #expect("\(try #require(error))" == "two documentation sets contain different files named Guide/picture.svg")
 }
 
+@Test(arguments: [true, false])
+func aPageNamedIndex(directoryURLs: Bool) throws {
+    let root = try directory(guide(["Guide.docc/Index.md": "# The Index\n\nText.\n"]))
+    #expect(try build(root, "directory_urls: \(directoryURLs)\ndocs:\n  - catalog: Guide.docc\n").pages == 4)
+    let site = root.appendingPathComponent("site")
+    #expect(try text(site.appendingPathComponent("documentation/guide/index.html")).contains("<h1>The Guide</h1>"))
+    #expect(try text(site.appendingPathComponent("documentation/guide/index/index.html")).contains("<h1>The Index</h1>"))
+    #expect(try brokenLinks(in: site) == [])
+}
+
+@Test func missingFiles() throws {
+    let root = try directory(guide())
+    try convert("Guide", in: root)
+    try FileManager.default.removeItem(at: root.appendingPathComponent("Guide.doccarchive/images/Guide/picture~dark.svg"))
+    let outcome = try build(root, "docs:\n  - archive: Guide.doccarchive\n")
+    #expect(outcome.warnings == ["/documentation/guide/deep: the file images/Guide/picture~dark.svg is missing"])
+    #expect(outcome.pages == 0)
+}
+
+@Test func unusualFileNames() throws {
+    let root = try directory(guide([
+        "Guide.docc/Deep.md": "# Deep\n\nFar down.\n\n## Größe C++\n\n![a](<my pic>) ![b](Größe) ![c](<50%>) ![d](<c#d>)\n",
+        "Guide.docc/my pic.svg": image, "Guide.docc/Größe.svg": image, "Guide.docc/50%.svg": image, "Guide.docc/c#d.svg": image,
+    ]))
+    #expect(try build(root, "docs:\n  - catalog: Guide.docc\n").warnings == [])
+    let site = root.appendingPathComponent("site")
+    #expect(try brokenLinks(in: site) == [])
+    let deep = try text(site.appendingPathComponent("documentation/guide/deep/index.html"))
+    #expect(deep.contains("src=\"../../../images/Guide/my%20pic.svg\""))
+}
+
+@Test func summariesIncludeTheTextOfLinks() throws {
+    let root = try directory(guide([
+        "Guide.docc/Deep.md": "# Deep\n\nBelow <doc:Middle>, and *far* down.\n\n## Größe C++\n",
+        "Other.docc/Other.md": "# Other\n\n@Metadata {\n   @TechnologyRoot\n}\n\nSee <doc:Page> first.\n",
+        "Other.docc/Page.md": "# A page\n\nText.\n",
+    ]))
+    #expect(try build(root, "docs:\n  - catalog: Guide.docc\n  - catalog: Other.docc\n", strict: false).warnings == [])
+    let site = root.appendingPathComponent("site")
+    #expect(try text(site.appendingPathComponent("documentation/guide/deep/index.html"))
+        .contains("<meta name=\"description\" content=\"Below Middle &amp; more, and far down.\">"))
+    #expect(try text(site.appendingPathComponent("index.html")).contains("<p>See A page first.</p>"))
+}
+
 /// The sidebar opens the shortest way to a page that is part of several topic groups.
 @Test func pagesInSeveralPlaces() throws {
     let start = "# The Guide\n\n@Metadata {\n   @TechnologyRoot\n}\n\nText.\n\n## Topics\n\n- <doc:Middle>\n- <doc:Deep>\n"
@@ -262,6 +306,25 @@ func anEmptyResultIsAnError(files: [String: String]) throws {
     #expect(outcome.errors.count == 1 && outcome.errors.first?.contains("Guide.docc/Deep.md:5: error: ") == true)
     #expect(try text(page).contains("let a = 1 &lt; 2"))
 }
+
+/// The manifest, not the directory 'Sources', says where the modules are.
+@Test func snippetsFromTargetsElsewhere() throws {
+    let manifest = "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [.target(name: \"Kit-Core\", path: \"Modules/Core\")])\n"
+    let root = try directory(guide([
+        "Package.swift": manifest,
+        "Modules/Core/Core.swift": "func f() {\n    let a = 1\n}\n/// Text.\npublic struct Box {}\n",
+        "Modules/Core/Docs.docc/Core.md": "# ``Kit_Core``\n\nText.\n\n@Snippet(path: \"Kit_Core.f()#body\")\n",
+        "Guide.docc/Deep.md": "# Deep\n\nText.\n\n## Größe C++\n\n@Snippet(path: \"f()#body\")\n",
+    ]))
+    let code = "<pre><code class=\"language-swift\">let a = 1\n</code></pre>"
+    for (docs, page) in [("catalog: Guide.docc", "guide/deep"), ("target: Kit-Core", "kit_core")] {
+        let outcome = try build(root, "docs:\n  - \(docs)\n")
+        #expect(outcome.errors + outcome.warnings == [])
+        #expect(try text(root.appendingPathComponent("site/documentation/\(page)/index.html")).contains(code))
+    }
+    // An explicit setting wins.
+    #expect(try build(root, "docs:\n  - catalog: Guide.docc\nmodules:\n  Docs: Guide.docc\n").errors.count == 1)
+}
 #endif
 
 @Test func onlyAGoodSiteReplacesTheLastOne() throws {
@@ -283,7 +346,42 @@ func anEmptyResultIsAnError(files: [String: String]) throws {
     #expect(try Set(FileManager.default.contentsOfDirectory(atPath: root.path)) == ["Guide.docc", "site"])
 }
 
+/// Not even a file that nobody can delete gets in the way of the new site, or damages the old one.
+@Test func thePreviousSiteIsReplacedAsAWhole() throws {
+    let root = try directory(guide())
+    let yaml = "docs:\n  - catalog: Guide.docc\n"
+    let site = root.appendingPathComponent("site")
+    _ = try build(root, yaml)
+    try write("x", to: site.appendingPathComponent("locked/file"))
+    let locked = site.appendingPathComponent("locked").path
+    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked)
+    let outcome = try build(root, yaml)
+    #expect(outcome.pages == 3)
+    #expect(try files(in: site).count == 8)
+    // The administrator, as whom tests run in a container, can delete everything.
+    if geteuid() != 0 {
+        #expect(outcome.warnings.count == 1 && outcome.warnings.first?.contains("could not delete the previous site") == true)
+    }
+}
+
+@Test func aFailedReplacementIsUndone() throws {
+    let root = try directory(["site/index.html": "old"])
+    #expect(throws: (any Error).self) {
+        try SiteBuilder.replace(root.appendingPathComponent("site"), with: root.appendingPathComponent("missing"))
+    }
+    #expect(try files(in: root) == ["site/index.html"])
+
+    try write("new", to: root.appendingPathComponent("new/index.html"))
+    #expect(try SiteBuilder.replace(root.appendingPathComponent("site"), with: root.appendingPathComponent("new")) == nil)
+    #expect(try files(in: root) == ["site/index.html"])
+    #expect(try text(root.appendingPathComponent("site/index.html")) == "new")
+}
+
 @Test func foreignFilesAreNotDeleted() throws {
+    let hidden = try directory(guide([".site.new/thesis.txt": "Years of work"]))
+    #expect(try build(hidden, "docs:\n  - catalog: Guide.docc\n").pages == 3)
+    #expect(try text(hidden.appendingPathComponent(".site.new/thesis.txt")) == "Years of work")
+
     let root = try directory(guide(["site/thesis.txt": "Years of work"]))
     let error = #expect(throws: (any Error).self) { try build(root, "docs:\n  - catalog: Guide.docc\n") }
     #expect("\(try #require(error))".contains("dxd did not create it"))

@@ -16,6 +16,7 @@ package struct SiteBuilder {
     }
 
     package struct Outcome {
+        /// `0` if there is no new site.
         package var pages = 0
         /// Problems in articles that make the result wrong. There is no new site in this case.
         package var errors: [String] = []
@@ -34,9 +35,7 @@ package struct SiteBuilder {
         let archives = try build(in: work.url, strict: strict, outcome: &outcome)
         if !outcome.errors.isEmpty { return outcome }
 
-        // Next to the final place, because only a move on the same disk is immediate.
-        let new = output.deletingLastPathComponent().appendingPathComponent(".\(output.lastPathComponent).new")
-        try? FileManager.default.removeItem(at: new)
+        let new = Self.temporarySibling(of: output)
         defer { try? FileManager.default.removeItem(at: new) }
         try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
         let (pages, warnings) = try Site(configuration, archives: archives).write(to: new)
@@ -44,10 +43,43 @@ package struct SiteBuilder {
         if strict, !outcome.warnings.isEmpty { return outcome }
 
         try Data().write(to: new.appendingPathComponent(Self.marker))
-        if FileManager.default.fileExists(atPath: output.path) { try FileManager.default.removeItem(at: output) }
-        try FileManager.default.moveItem(at: new, to: output)
+        if let warning = try Self.replace(output, with: new) { outcome.warnings.append(warning) }
         outcome.pages = pages
         return outcome
+    }
+
+    /// A new name next to `url`, because only a move on the same disk is immediate.
+    private static func temporarySibling(of url: URL) -> URL {
+        url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent)-\(UUID().uuidString)")
+    }
+
+    /// Moves `new` to `output`. If that fails, what was there before stays.
+    ///
+    /// - Returns: A warning if something is left over.
+    static func replace(_ output: URL, with new: URL) throws -> String? {
+        guard FileManager.default.fileExists(atPath: output.path) else {
+            try FileManager.default.moveItem(at: new, to: output)
+            return nil
+        }
+        // Deleting takes time and can fail halfway, so it comes last.
+        let old = temporarySibling(of: output)
+        try FileManager.default.moveItem(at: output, to: old)
+        do {
+            try FileManager.default.moveItem(at: new, to: output)
+        } catch {
+            do {
+                try FileManager.default.moveItem(at: old, to: output)
+            } catch {
+                throw DoxieDocsError("cannot write \(output.path); the previous site is now at \(old.path)")
+            }
+            throw error
+        }
+        do {
+            try FileManager.default.removeItem(at: old)
+        } catch {
+            return "could not delete the previous site, which is now at \(old.path): \(error.localizedDescription)"
+        }
+        return nil
     }
 
     /// A wrong path must not delete somebody's files.
@@ -70,6 +102,12 @@ extension SiteBuilder {
             /// The name of the module.
             var c99name: String
             var path: String
+            /// For example, `library`, `test`, or `snippet`.
+            var type: String
+            /// `SwiftTarget` if it contains Swift code.
+            var moduleType: String
+
+            private enum CodingKeys: String, CodingKey { case name, c99name, path, type, moduleType = "module_type" }
         }
     }
 
@@ -97,7 +135,7 @@ extension SiteBuilder {
         }
 
         // Broken snippets are the most likely mistake, so they come before the slow steps.
-        try generateSnippets(in: jobs.compactMap(\.catalog), outcome: &outcome)
+        try generateSnippets(in: jobs.compactMap(\.catalog), targets: targets, outcome: &outcome)
         if !outcome.errors.isEmpty { return [] }
 
         return try jobs.map { job in
@@ -120,7 +158,7 @@ extension SiteBuilder {
         }
     }
 
-    private func generateSnippets(in catalogs: [URL], outcome: inout Outcome) throws {
+    private func generateSnippets(in catalogs: [URL], targets: [PackageDescription.Target], outcome: inout Outcome) throws {
         if catalogs.isEmpty { return }
         var links: SourceLinks?
         do {
@@ -128,8 +166,23 @@ extension SiteBuilder {
         } catch {
             if configuration.linkFormat != nil { throw error }
         }
-        let generator = try Generator(root: root, modules: configuration.modules ?? Generator.packageModules(root: root), links: links)
+        let generator = try Generator(root: root, modules: modules(for: catalogs, targets: targets), links: links)
         for catalog in catalogs { outcome.errors += try generator.generate(for: catalog).errors }
+    }
+
+    /// Where the modules are that `@Snippet` finds code in.
+    private func modules(for catalogs: [URL], targets: [PackageDescription.Target]) throws -> [String: String] {
+        if let modules = configuration.modules { return modules }
+        guard FileManager.default.fileExists(atPath: root.appendingPathComponent("Package.swift").path) else {
+            return Generator.packageModules(root: root)
+        }
+        // SwiftPM may have to download the dependencies before it describes a package, so this asks only if necessary.
+        let usesSnippets = catalogs.flatMap { contents(of: $0).files }.contains { file in
+            ["md", "tutorial"].contains(file.pathExtension) && (try? String(contentsOf: file, encoding: .utf8))?.contains("@Snippet") == true
+        }
+        guard usesSnippets else { return [:] }
+        let modules = try (targets.isEmpty ? packageTargets() : targets).filter { $0.moduleType == "SwiftTarget" && !["test", "snippet"].contains($0.type) }
+        return Dictionary(uniqueKeysWithValues: modules.map { ($0.c99name, $0.path) })
     }
 
     private func convert(_ arguments: [String], to archive: URL, strict: Bool) throws {

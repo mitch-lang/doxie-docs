@@ -12,6 +12,8 @@ final class PageRenderer {
     private(set) var anchors: Set<String> = []
     /// The links to anchors, on this or other pages.
     private(set) var anchorLinks: [AnchorLink] = []
+    /// The images, videos, and downloads of the archive that this page refers to, relative to the site.
+    private(set) var files: Set<String> = []
     private(set) var warnings: [String] = []
     private var tabNavigators = 0
     /// Whether the content is the abstract of another page. DocC does not say where the images of that page are.
@@ -46,6 +48,9 @@ final class PageRenderer {
         let items = (node.hierarchy.paths.first ?? []).map { "<li>\(link($0))</li>" as HTML }
         return items.isEmpty ? "" : "<nav class=\"breadcrumbs\" aria-label=\"Breadcrumbs\"><ol>\(items.joined())</ol></nav>\n"
     }
+
+    /// The first paragraph without any formatting.
+    func summary() -> String { plainText(node.abstract ?? []) }
 
     private func warn(_ message: String) {
         if !warnings.contains(message) { warnings.append(message) }
@@ -326,7 +331,10 @@ extension PageRenderer {
 
     /// DocC writes the path of a file in the archive, or the URL of a file elsewhere.
     private func asset(_ url: String) -> String {
-        url.hasPrefix("/") ? locations.link(from: path, toFile: String(url.dropFirst())) : url
+        guard url.hasPrefix("/") else { return url }
+        let file = String((url.removingPercentEncoding ?? url).dropFirst())
+        files.insert(file)
+        return locations.link(from: path, toFile: file)
     }
 }
 
@@ -351,6 +359,29 @@ extension PageRenderer {
         case .unsupported(let type):
             warn("the element '\(type)' is not supported")
             return ""
+        }
+    }
+
+    private func plainText(_ content: [Inline]) -> String {
+        content.map { item in
+            switch item {
+            case .text(let text), .code(let text): text
+            case .emphasis(let content), .strong(let content), .strikethrough(let content), .subscript(let content),
+                 .superscript(let content), .newTerm(let content): plainText(content)
+            case .reference(let link):
+                link.overridingTitleInlineContent.map(plainText) ?? link.overridingTitle ?? plainTitle(link.identifier)
+            case .image, .unsupported: ""
+            }
+        }.joined()
+    }
+
+    private func plainTitle(_ identifier: String) -> String {
+        switch node.references?[identifier] ?? findLink(identifier) {
+        case .topic(let topic): topic.title
+        case .link(let url, let title, let content): content.map(plainText) ?? title ?? url
+        case .download(let url): url
+        case .unresolvable(let title): title
+        case .image, .video, .unsupported, nil: ""
         }
     }
 

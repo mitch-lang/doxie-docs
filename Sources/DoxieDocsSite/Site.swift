@@ -42,6 +42,8 @@ struct Site {
         var warnings = archives.flatMap(\.tutorials).map { "\($0): tutorials are not supported" }
         var anchors: [String: Set<String>] = [:]
         var links: [(page: String, link: PageRenderer.AnchorLink)] = []
+        var files: [(page: String, file: String)] = []
+        var summaries: [String: String] = [:]
 
         // Reads all pages a second time, so only if necessary.
         lazy var externalLinks = externalLinks()
@@ -50,7 +52,8 @@ struct Site {
             let node = try decode(RenderNode.self, from: archive.pages[path]!)
             let renderer = PageRenderer(path: path, node: node, locations: locations) { owners[$0] != nil } findLink: { externalLinks[$0] }
             let content = renderer.render()
-            try write(page(path, title: node.metadata.title, description: node.abstract?.plainText, """
+            summaries[path] = renderer.summary()
+            try write(page(path, title: node.metadata.title, description: summaries[path], """
             \(renderer.breadcrumbs())<article>
             \(content)</article>
 
@@ -58,17 +61,21 @@ struct Site {
             warnings += renderer.warnings.map { "\(path): \($0)" }
             anchors[path] = renderer.anchors
             links += renderer.anchorLinks.map { (path, $0) }
+            files += renderer.files.sorted().map { (path, $0) }
         }
         for (page, link) in links where anchors[link.path]?.contains(link.anchor) != true {
             warnings.append("\(page): there is no heading '\(link.anchor)' on \(link.path)")
         }
 
-        try write(home(), to: directory.appendingPathComponent(locations.file(of: "/")))
+        try write(home(summaries), to: directory.appendingPathComponent(locations.file(of: "/")))
         try write(String(decoding: PackageResources.doxiedocs_css, as: UTF8.self), to: directory.appendingPathComponent(Self.styleSheet))
         for archive in archives {
             for folder in ["images", "videos", "downloads"] {
                 try copy(archive.url.appendingPathComponent(folder), to: directory.appendingPathComponent(folder))
             }
+        }
+        for (page, file) in files where !FileManager.default.fileExists(atPath: directory.appendingPathComponent(file).path) {
+            warnings.append("\(page): the file \(file) is missing")
         }
         return (owners.count, warnings)
     }
@@ -137,7 +144,7 @@ extension Site {
     }
 
     /// Lists the documentation sets, or leads to the only one.
-    private func home() throws -> HTML {
+    private func home(_ summaries: [String: String]) -> HTML {
         if sections.count == 1 {
             let link = locations.link(from: "/", toPage: sections[0].path)
             return """
@@ -153,10 +160,10 @@ extension Site {
 
             """
         }
-        let items = try sections.map { section -> HTML in
-            let node = try decode(RenderNode.self, from: owners[section.path]!.pages[section.path]!)
-            let abstract: HTML = node.abstract.map { "\n<p>\($0.plainText)</p>" } ?? ""
-            return "<li><a href=\"\(locations.link(from: "/", toPage: section.path))\">\(section.root.title)</a>\(abstract)</li>\n"
+        let items = sections.map { section -> HTML in
+            let summary = summaries[section.path] ?? ""
+            let paragraph: HTML = summary.isEmpty ? "" : "\n<p>\(summary)</p>"
+            return "<li><a href=\"\(locations.link(from: "/", toPage: section.path))\">\(section.root.title)</a>\(paragraph)</li>\n"
         }
         return page("/", title: nil, """
         <article>

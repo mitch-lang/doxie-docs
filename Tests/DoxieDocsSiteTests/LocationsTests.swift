@@ -26,6 +26,16 @@ import Testing
     #expect(locations.link(from: "/documentation/kit/page", toPage: "/documentation/kit/other", fragment: "a") == "other.html#a")
 }
 
+/// `index.html` is the first page of the documentation set.
+@Test func pagesNamedIndex() {
+    let locations = Locations(directoryURLs: false)
+    #expect(locations.file(of: "/documentation/kit/index") == "documentation/kit/index/index.html")
+    #expect(locations.file(of: "/documentation/kit/index/page") == "documentation/kit/index/page.html")
+    #expect(locations.file(of: "/documentation/kit/index/index") == "documentation/kit/index/index/index.html")
+    #expect(locations.link(from: "/documentation/kit", toPage: "/documentation/kit/index") == "index/index.html")
+    #expect(locations.link(from: "/documentation/kit/index", toPage: "/documentation/kit") == "../index.html")
+}
+
 /// A browser takes everything before a colon for the scheme of a URL.
 @Test func colonsInAddresses() {
     #expect(Locations().link(from: "/documentation/kit", toPage: "/documentation/kit/set:to:") == "set%3Ato%3A/")

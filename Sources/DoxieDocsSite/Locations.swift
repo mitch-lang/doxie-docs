@@ -14,8 +14,10 @@ struct Locations {
     func file(of path: String) -> String {
         let name = String(path.drop { $0 == "/" })
         if name.isEmpty { return "index.html" }
-        // The first page of a documentation set, `documentation/<name>`, is a directory in any case.
-        return directoryURLs || name.split(separator: "/").count <= 2 ? name + "/index.html" : name + ".html"
+        // The first page of a documentation set, `documentation/<name>`, is a directory in any case. So is a page named
+        // "index", which would otherwise replace that first page.
+        let components = name.split(separator: "/")
+        return directoryURLs || components.count <= 2 || components.last == "index" ? name + "/index.html" : name + ".html"
     }
 
     func link(from page: String, toPage path: String, fragment: String? = nil) -> String {

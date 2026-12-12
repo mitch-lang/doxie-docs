@@ -151,7 +151,7 @@ place.
 | Other settings | |
 |---|---|
 | `directory_urls: false` | Addresses end in `page.html` instead of `page/` |
-| `modules` | Where each module is, such as `Shop: Sources/Shop`, if there is no package manifest |
+| `modules` | Where each module is, such as `Shop: Sources/Shop`. Only needed if there is no `Package.swift` |
 | `link_format` | The same as `--link-format` |
 
 - A `target` has to compile with `swift build`. For code that needs iOS, build the documentation in Xcode or with

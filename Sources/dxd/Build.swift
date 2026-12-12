@@ -35,7 +35,7 @@ struct Build: ParsableCommand {
         let outcome = try builder.build(to: output, strict: strict)
         outcome.errors.forEach(printError)
         outcome.warnings.forEach { printError("warning: \($0)") }
-        if !outcome.errors.isEmpty || strict && !outcome.warnings.isEmpty { throw ExitCode.failure }
+        if outcome.pages == 0 { throw ExitCode.failure }
         print("\(output.lastPathComponent): \(outcome.pages) page\(outcome.pages == 1 ? "" : "s")")
     }
 }

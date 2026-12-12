@@ -20,7 +20,7 @@ package struct Configuration: Equatable {
     /// The address of the site, with a slash at the end.
     var siteURL: String?
     var sources: [Source]
-    /// The modules that `@Snippet` finds code in. By default, every directory in `Sources`.
+    /// The modules that `@Snippet` finds code in. By default, the targets in `Package.swift`, or every directory in `Sources`.
     var modules: [String: String]?
     /// The URL of a line range, for links from snippets to a host other than GitHub.
     var linkFormat: String?
