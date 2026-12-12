@@ -1,10 +1,13 @@
 import Foundation
 import PackagePlugin
 
-/// `swift package dxd` runs the tool with the modules that the package manifest declares.
+/// `swift package dxd` generates snippets for the modules that the package manifest declares.
 @main
 struct DoxieDocsPlugin: CommandPlugin {
     func performCommand(context: PluginContext, arguments: [String]) async throws {
+        if arguments.first == "build" {
+            throw Failure(description: "'dxd build' compiles the package, which a plugin cannot do; install the dxd command and run it directly")
+        }
         let modules = context.package.targets(ofType: SwiftSourceModuleTarget.self).filter { $0.kind != .test }
         let process = Process()
         process.executableURL = try context.tool(named: "dxd").url
@@ -13,10 +16,10 @@ struct DoxieDocsPlugin: CommandPlugin {
             + arguments
         try process.run()
         process.waitUntilExit()
-        if process.terminationStatus != 0 { throw Failure() }
+        if process.terminationStatus != 0 { throw Failure(description: "dxd failed; see the messages above") }
     }
 
     struct Failure: Error, CustomStringConvertible {
-        let description = "dxd failed; see the messages above"
+        var description: String
     }
 }

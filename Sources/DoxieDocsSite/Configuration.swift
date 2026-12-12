@@ -1,0 +1,118 @@
+import DoxieDocsCore
+import Foundation
+import Yams
+
+/// The content of `doxie.yml`.
+package struct Configuration: Equatable {
+    package static let fileName = "doxie.yml"
+
+    /// Where the pages of a documentation set come from.
+    enum Source: Equatable {
+        /// A documentation catalog with articles only.
+        case catalog(String)
+        /// A target of the Swift package next to `doxie.yml`, with its articles and symbols.
+        case target(String)
+        /// Documentation that has already been built, for example by Xcode.
+        case archive(String)
+    }
+
+    var siteName: String
+    /// The address of the site, with a slash at the end.
+    var siteURL: String?
+    var sources: [Source]
+    /// The modules that `@Snippet` finds code in. By default, every directory in `Sources`.
+    var modules: [String: String]?
+    /// The URL of a line range, for links from snippets to a host other than GitHub.
+    var linkFormat: String?
+    var directoryURLs = true
+
+    package init(contentsOf file: URL) throws {
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else { throw DoxieDocsError("cannot read \(file.path)") }
+        do throws(Problem) {
+            try self.init(yaml: text)
+        } catch {
+            throw DoxieDocsError("\(file.path):\(error.line): error: \(error.message)")
+        }
+    }
+
+    struct Problem: Error, Equatable { var line: Int, message: String }
+
+    init(yaml: String) throws(Problem) {
+        let root: Node?
+        do {
+            root = try Yams.compose(yaml: yaml)
+        } catch let error as YamlError {
+            throw Problem(error)
+        } catch {
+            throw Problem(line: 1, message: "\(error)")
+        }
+        guard let root, let mapping = root.mapping else { throw Problem(line: 1, message: "expected settings such as 'site_name: My Docs'") }
+
+        var name: String?
+        var sources: [Source]?
+        for (key, value) in mapping {
+            switch key.string {
+            case "site_name": name = try value.text(for: "site_name")
+            case "site_url":
+                let url = try value.text(for: "site_url")
+                guard let scheme = URL(string: url)?.scheme, ["http", "https"].contains(scheme) else {
+                    throw Problem(value, "'site_url' has to start with https://")
+                }
+                siteURL = url.hasSuffix("/") ? url : url + "/"
+            case "docs":
+                guard let items = value.sequence, !items.isEmpty else { throw Problem(value, "'docs' has to be a list") }
+                var list: [Source] = []
+                for item in items { list.append(try Source(item)) }
+                sources = list
+            case "modules":
+                guard let items = value.mapping else { throw Problem(value, "'modules' has to contain lines such as 'Shop: Sources/Shop'") }
+                var directories: [String: String] = [:]
+                for (module, directory) in items { directories[try module.text(for: "modules")] = try directory.text(for: "modules") }
+                modules = directories
+            case "link_format": linkFormat = try value.text(for: "link_format")
+            case "directory_urls":
+                guard let bool = value.bool else { throw Problem(value, "'directory_urls' has to be true or false") }
+                directoryURLs = bool
+            default: throw Problem(key, "unknown setting '\(key.string ?? "")'")
+            }
+        }
+        guard let name else { throw Problem(root, "'site_name' is missing") }
+        guard let sources else { throw Problem(root, "'docs' is missing") }
+        siteName = name
+        self.sources = sources
+    }
+}
+
+extension Configuration.Source {
+    fileprivate init(_ node: Node) throws(Configuration.Problem) {
+        guard let mapping = node.mapping, mapping.count == 1, let (key, value) = mapping.first else {
+            throw .init(node, "expected one of 'catalog: …', 'target: …', or 'archive: …'")
+        }
+        switch key.string {
+        case "catalog": self = .catalog(try value.text(for: "catalog"))
+        case "target": self = .target(try value.text(for: "target"))
+        case "archive": self = .archive(try value.text(for: "archive"))
+        default: throw .init(key, "unknown kind of documentation '\(key.string ?? "")'; use 'catalog', 'target', or 'archive'")
+        }
+    }
+}
+
+extension Node {
+    fileprivate func text(for key: String) throws(Configuration.Problem) -> String {
+        guard let text = string, !text.isEmpty else { throw .init(self, "'\(key)' has to be a text") }
+        return text
+    }
+}
+
+extension Configuration.Problem {
+    fileprivate init(_ node: Node, _ message: String) { self.init(line: node.mark?.line ?? 1, message: message) }
+
+    fileprivate init(_ error: YamlError) {
+        switch error {
+        case .scanner(_, let problem, let mark, _), .parser(_, let problem, let mark, _), .composer(_, let problem, let mark, _):
+            self.init(line: mark.line, message: problem)
+        default:
+            self.init(line: 1, message: "\(error)")
+        }
+    }
+}

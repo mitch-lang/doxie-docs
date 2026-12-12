@@ -1,0 +1,315 @@
+@testable import DoxieDocsSite
+import Foundation
+import Testing
+
+// These tests build documentation with the installed DocC, whose JSON is the input that matters.
+
+private let image = "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/>"
+
+/// A catalog with articles three levels deep.
+private func guide(_ files: [String: String] = [:]) -> [String: String] {
+    [
+        "Guide.docc/Guide.md": """
+        # The Guide
+
+        @Metadata {
+           @TechnologyRoot
+        }
+
+        All about <it>.
+
+        ## Topics
+
+        - <doc:Middle>
+        """.replacing("<it>", with: "`it<T>`"),
+        "Guide.docc/Middle.md": "# Middle & more\n\nThe middle.\n\n## A heading\n\nSee <doc:Deep#Größe-C++> and <doc:Guide>.\n\n## Topics\n\n- <doc:Deep>\n",
+        "Guide.docc/Deep.md": "# Deep\n\nFar down.\n\n## Größe C++\n\nBack to <doc:Middle#A-heading>, with ![a picture](picture).\n",
+        "Guide.docc/picture.svg": image, "Guide.docc/picture~dark.svg": image,
+    ].merging(files) { $1 }
+}
+
+private func build(_ root: URL, _ yaml: String, strict: Bool = true) throws -> SiteBuilder.Outcome {
+    try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: My <Docs>\n" + yaml))
+        .build(to: root.appendingPathComponent("site"), strict: strict)
+}
+
+@Test(arguments: [true, false])
+func articles(directoryURLs: Bool) throws {
+    let root = try directory(guide())
+    let outcome = try build(root, "site_url: https://example.org/project\ndirectory_urls: \(directoryURLs)\ndocs:\n  - catalog: Guide.docc\n")
+    #expect(outcome.errors + outcome.warnings == [])
+    #expect(outcome.pages == 3)
+
+    let site = root.appendingPathComponent("site")
+    #expect(try files(in: site) == Set([
+        "index.html", "documentation/guide/index.html", ".doxiedocs", "assets/doxiedocs.css",
+        directoryURLs ? "documentation/guide/middle/index.html" : "documentation/guide/middle.html",
+        directoryURLs ? "documentation/guide/deep/index.html" : "documentation/guide/deep.html",
+        "images/Guide/picture.svg", "images/Guide/picture~dark.svg",
+    ]))
+    let broken = try brokenLinks(in: site)
+    #expect(broken == [])
+
+    let deep = try text(site.appendingPathComponent(directoryURLs ? "documentation/guide/deep/index.html" : "documentation/guide/deep.html"))
+    #expect(deep.contains("<title>Deep | My &lt;Docs&gt;</title>"))
+    #expect(deep.contains("<link rel=\"canonical\" href=\"https://example.org/project/documentation/guide/deep\(directoryURLs ? "/" : ".html")\">"))
+    #expect(deep.contains("<h2 id=\"Größe-C++\">"))
+    // The sidebar shows the way down to the page.
+    let titles = try #require(deep.firstMatch(of: /(?s)<nav class="sidebar".*?<\/nav>/)).0.matches(of: />([^<>\n]+)<\/a>/).map { String($0.1) }
+    #expect(titles == ["The Guide", "Middle &amp; more", "Deep"])
+    #expect(deep.matches(of: /aria-current="page">Deep</).count == 1)
+}
+
+/// The most important test: whatever DocC writes into an archive has to be on the site, and every link has to work.
+@Test func articlesAndSymbolsOfAPackage() throws {
+    let root = try directory([
+        "Package.swift": """
+        // swift-tools-version: 6.0
+        import PackageDescription
+        let package = Package(name: "Kit", targets: [.target(name: "Kit-Core"), .target(name: "Plain", dependencies: ["Kit-Core"]), .testTarget(name: "KitTests", dependencies: ["Plain"])])
+        """,
+        "Tests/KitTests/Tests.swift": "import XCTest\nfinal class Tests: XCTestCase {}\n",
+        "Sources/Plain/Plain.swift": "/// Has no catalog.\npublic struct Plain {}\n",
+        "Sources/Kit-Core/Kit.swift": """
+        /// A box of `T`.
+        public struct Box<T: Comparable>: Equatable {
+            /// The content.
+            public var content: T
+
+            /// Compares & returns.
+            /// - Parameter other: Another box.
+            /// - Returns: Whether it is smaller.
+            public func isSmaller(than other: Box<T>) -> Bool { content < other.content }
+
+            public func isSmaller(than other: Int) -> Bool { false }
+            public static func ..< (a: Self, b: Self) -> Int { 0 }
+            public static func / (a: Self, b: Self) -> Int { 0 }
+            public subscript(index: Int) -> T { content }
+
+            @available(*, deprecated, message: "Use something else.")
+            public func old() {}
+
+            public enum Kind { case big, small(Int) }
+        }
+        extension Array {
+            /// The second element.
+            public var second: Element? { nil }
+        }
+        internal struct Hidden {}
+        """,
+        "Sources/Kit-Core/Docs.docc/Kit.md": "# ``Kit_Core``\n\nThe module.\n\n## Topics\n\n- <doc:Article>\n- ``Box``\n",
+        "Sources/Kit-Core/Docs.docc/Article.md": """
+        # Article
+
+        About ``Box``.
+
+        ## Overview
+
+        ``Box/isSmaller(than:)-(Box<T>)``
+
+        ```swift
+        let a = 1
+        ```
+        """,
+    ])
+    // Compiling 'Plain' also describes the symbols of 'Kit-Core', which must not become part of its pages.
+    let outcome = try build(root, "docs:\n  - target: Plain\n  - target: Kit-Core\n")
+    #expect(outcome.errors + outcome.warnings == [])
+
+    let site = root.appendingPathComponent("site")
+    let broken = try brokenLinks(in: site)
+    #expect(broken == [])
+    let pages = try files(in: site).filter { $0.hasPrefix("documentation/") }
+    #expect(pages.count == outcome.pages)
+    // DocC names the directory of the articles after the target, and that of the symbols after the module.
+    #expect(pages.contains("documentation/kit-core/article/index.html"))
+    for page in ["", "box/", "box/content/", "box/kind/small(_:)/", "box/old()/", "box/subscript(_:)/", "box/'.._(_:_:)/", "box/_(_:_:)/", "swift/array/second/"] {
+        #expect(pages.contains("documentation/kit_core/\(page)index.html"), "\(page)")
+    }
+    #expect(pages.filter { $0.contains("box/issmaller(than:)-") }.count == 2)
+    #expect(pages.contains("documentation/plain/plain/index.html"))
+    #expect(!pages.contains { $0.contains("hidden") })
+
+    let article = try text(site.appendingPathComponent("documentation/kit-core/article/index.html"))
+    #expect(article.contains("<code>isSmaller(than:)</code></a>"))
+    let home = try text(site.appendingPathComponent("index.html"))
+    #expect(home.contains("<a href=\"documentation/kit_core/\">") && home.contains("<a href=\"documentation/plain/\">"))
+
+    // What is removed from the code disappears, although the compiler leaves its description of the extension in place.
+    let source = root.appendingPathComponent("Sources/Kit-Core/Kit.swift")
+    try write(text(source).replacing("extension Array", with: "private extension Array").replacing("public var second", with: "var second"), to: source)
+    #expect(try build(root, "docs:\n  - target: Kit-Core\n").warnings == [])
+    #expect(try !files(in: site).contains { $0.contains("array") })
+    #expect(try files(in: site).contains("documentation/kit_core/box/index.html"))
+}
+
+/// Builds an archive next to `catalog`, as Xcode would.
+private func convert(_ catalog: String, in root: URL) throws {
+    #if os(macOS)
+    let docc = ["xcrun", "docc"]
+    #else
+    let docc = ["docc"]
+    #endif
+    try run(docc + ["convert", "\(catalog).docc", "--output-dir", "\(catalog).doccarchive"], in: root)
+}
+
+@Test func archivesFromElsewhere() throws {
+    let root = try directory(guide())
+    try convert("Guide", in: root)
+    #expect(try build(root, "docs:\n  - archive: Guide.doccarchive\n").pages == 3)
+    #expect(throws: (any Error).self) { try build(root, "docs:\n  - archive: Guide.docc\n") }
+    // The same pages twice.
+    let error = #expect(throws: (any Error).self) { try build(root, "docs:\n  - archive: Guide.doccarchive\n  - catalog: Guide.docc\n") }
+    #expect("\(try #require(error))".contains("both contain the page /documentation/guide"))
+
+    let link = root.appendingPathComponent("Link.doccarchive")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root.appendingPathComponent("Guide.doccarchive"))
+    #expect(try build(root, "docs:\n  - archive: Link.doccarchive\n").pages == 3)
+    #expect(try brokenLinks(in: root.appendingPathComponent("site")) == [])
+}
+
+/// DocC checks the links inside a documentation set, but an archive can come from anywhere.
+@Test func linksToMissingHeadings() throws {
+    let root = try directory(guide())
+    try convert("Guide", in: root)
+    let yaml = "docs:\n  - archive: Guide.doccarchive\n"
+    let deep = root.appendingPathComponent("site/documentation/guide/deep/index.html")
+    _ = try build(root, yaml)
+    let before = try text(deep)
+
+    let page = root.appendingPathComponent("Guide.doccarchive/data/documentation/guide/deep.json")
+    let changed = try text(page).replacing("\"anchor\":\"", with: "\"anchor\":\"New-")
+    #expect(try changed != text(page))
+    try write(changed, to: page)
+    let warnings = ["/documentation/guide/middle: there is no heading 'Größe-C++' on /documentation/guide/deep"]
+    #expect(try build(root, yaml).warnings == warnings)
+    #expect(try text(deep) == before, "a strict build with warnings keeps the previous site")
+    #expect(try build(root, yaml, strict: false).warnings == warnings)
+    #expect(try text(deep) != before)
+}
+
+@Test func filesOfSeveralDocumentationSets() throws {
+    let root = try directory(guide(["Other.docc/Other.md": "# Other\n\n@Metadata {\n   @TechnologyRoot\n}\n\nText.\n"]))
+    try convert("Guide", in: root)
+    try convert("Other", in: root)
+    let yaml = "docs:\n  - archive: Guide.doccarchive\n  - archive: Other.doccarchive\n"
+    let copy = root.appendingPathComponent("Other.doccarchive/images/Guide/picture.svg")
+    try write(image, to: copy)
+    #expect(try build(root, yaml).pages == 4)
+
+    try write("<svg xmlns='http://www.w3.org/2000/svg'/>", to: copy)
+    let error = #expect(throws: (any Error).self) { try build(root, yaml) }
+    #expect("\(try #require(error))" == "two documentation sets contain different files named Guide/picture.svg")
+}
+
+/// The sidebar opens the shortest way to a page that is part of several topic groups.
+@Test func pagesInSeveralPlaces() throws {
+    let start = "# The Guide\n\n@Metadata {\n   @TechnologyRoot\n}\n\nText.\n\n## Topics\n\n- <doc:Middle>\n- <doc:Deep>\n"
+    let root = try directory(guide(["Guide.docc/Guide.md": start]))
+    #expect(try build(root, "docs:\n  - catalog: Guide.docc\n").warnings == [])
+    let deep = try text(root.appendingPathComponent("site/documentation/guide/deep/index.html"))
+    let sidebar = try #require(deep.firstMatch(of: /(?s)<nav class="sidebar".*?<\/nav>/)).0
+    #expect(sidebar.matches(of: />([^<>\n]+)<\/a>/).map { String($0.1) } == ["The Guide", "Middle &amp; more", "Deep"])
+}
+
+@Test func tutorialsAreReported() throws {
+    let tutorial = "@Tutorial(time: 5) {\n   @Intro(title: \"First\") { Text. }\n   @Section(title: \"S\") {\n      @ContentAndMedia { Text. }\n      @Steps { @Step { Do it. } }\n   }\n}\n"
+    let root = try directory(guide(["Guide.docc/First.tutorial": tutorial]))
+    let contents = "@Tutorials(name: \"All\") {\n   @Intro(title: \"All\") { Text. }\n   @Chapter(name: \"C\") {\n      Text.\n      @TutorialReference(tutorial: \"doc:First\")\n   }\n}\n"
+    try write(contents, to: root.appendingPathComponent("Guide.docc/All.tutorial"))
+    let outcome = try build(root, "docs:\n  - catalog: Guide.docc\n", strict: false)
+    #expect(outcome.pages == 3)
+    #expect(outcome.warnings == ["/tutorials/all: tutorials are not supported", "/tutorials/guide/first: tutorials are not supported"])
+}
+
+/// DocC prints why, and exits with status 0 but without a result.
+@Test(arguments: [
+    ["A.docc/A.md": "# A\n\nText.\n", "A.docc/B.tutorial": "@Tutorial(time: 5) {\n   @Intro(title: \"B\") { Text. }\n}\n"],
+    ["A.docc/A.md": "# ``Module``\n\nText.\n"],
+])
+func anEmptyResultIsAnError(files: [String: String]) throws {
+    let root = try directory(files)
+    let error = try #require(#expect(throws: (any Error).self) { try build(root, "docs:\n  - catalog: A.docc\n", strict: false) })
+    #expect("\(error)".contains("DocC built no articles from") && "\(error)".contains("use 'target' instead"))
+}
+
+#if compiler(>=6.2.1)  // Earlier versions of DocC do not allow this, and look up snippets differently.
+/// DocC leaves the link out of the page's own data, and the image out of the data of the page that shows the summary.
+@Test func linksAndImagesInTheFirstParagraph() throws {
+    let root = try directory(guide(["Guide.docc/Deep.md": "# Deep\n\nWith ![a picture](picture), [a link](https://swift.org/about) and <doc:Guide>.\n\n## Größe C++\n"]))
+    #expect(try build(root, "docs:\n  - catalog: Guide.docc\n").warnings == [])
+    let site = root.appendingPathComponent("site/documentation/guide")
+    let link = ", <a href=\"https://swift.org/about\">a link</a> and <a href="
+    let deep = try text(site.appendingPathComponent("deep/index.html"))
+    #expect(deep.contains(link) && deep.contains("picture.svg"))
+    let middle = try text(site.appendingPathComponent("middle/index.html"))
+    #expect(middle.contains(link) && !middle.contains("picture.svg"))
+}
+
+@Test func snippetsShowProductionCode() throws {
+    let root = try directory(guide([
+        "Sources/M/M.swift": "func f() {\n    let a = 1 < 2\n}\n",
+        "Guide.docc/Deep.md": "# Deep\n\nText.\n\n@Snippet(path: \"M.f()#body\")\n",
+        "Guide.docc/Middle.md": "# Middle\n\nText.\n",
+    ]))
+    #expect(try build(root, "docs:\n  - catalog: Guide.docc\n").pages == 3)
+    let page = root.appendingPathComponent("site/documentation/guide/deep/index.html")
+    #expect(try text(page).contains("<pre><code class=\"language-swift\">let a = 1 &lt; 2\n</code></pre>"))
+
+    // A broken reference names the line, and leaves the site as it was.
+    try write("# Deep\n\nText.\n\n@Snippet(path: \"M.g()\")\n", to: root.appendingPathComponent("Guide.docc/Deep.md"))
+    let outcome = try build(root, "docs:\n  - catalog: Guide.docc\n", strict: false)
+    #expect(outcome.errors.count == 1 && outcome.errors.first?.contains("Guide.docc/Deep.md:5: error: ") == true)
+    #expect(try text(page).contains("let a = 1 &lt; 2"))
+}
+#endif
+
+@Test func onlyAGoodSiteReplacesTheLastOne() throws {
+    let root = try directory(guide())
+    let yaml = "docs:\n  - catalog: Guide.docc\n"
+    let site = root.appendingPathComponent("site")
+    _ = try build(root, yaml)
+    let before = try files(in: site)
+
+    // DocC warns about the link, and 'strict' makes that an error.
+    try write("# Deep\n\nText <doc:Nowhere>.\n", to: root.appendingPathComponent("Guide.docc/Deep.md"))
+    #expect(throws: (any Error).self) { try build(root, yaml) }
+    #expect(try files(in: site) == before)
+    #expect(try text(site.appendingPathComponent("documentation/guide/deep/index.html")).contains("Far down"))
+
+    // Without it, the new site replaces the old one, including files that are gone.
+    _ = try build(root, yaml, strict: false)
+    #expect(try !files(in: site).contains("images/Guide/picture.svg") || text(site.appendingPathComponent("documentation/guide/deep/index.html")).contains("Nowhere"))
+    #expect(try Set(FileManager.default.contentsOfDirectory(atPath: root.path)) == ["Guide.docc", "site"])
+}
+
+@Test func foreignFilesAreNotDeleted() throws {
+    let root = try directory(guide(["site/thesis.txt": "Years of work"]))
+    let error = #expect(throws: (any Error).self) { try build(root, "docs:\n  - catalog: Guide.docc\n") }
+    #expect("\(try #require(error))".contains("dxd did not create it"))
+    #expect(try text(root.appendingPathComponent("site/thesis.txt")) == "Years of work")
+}
+
+@Test(arguments: [
+    ("catalog: Missing.docc", "there is no documentation catalog at"), ("archive: Missing.doccarchive", "is not a documentation archive"),
+    ("target: Missing", "the package has no target 'Missing'; it has A, B"), ("target: A", "more than one documentation catalog"),
+])
+func mistakesInDocs(entry: String, message: String) throws {
+    let root = try directory([
+        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [.target(name: \"A\"), .target(name: \"B\")])\n",
+        "Sources/A/A.swift": "", "Sources/B/B.swift": "", "Sources/A/One.docc/One.md": "# One\n", "Sources/A/Two.docc/Two.md": "# Two\n",
+    ])
+    let error = #expect(throws: (any Error).self) { try build(root, "docs:\n  - \(entry)\n") }
+    #expect("\(try #require(error))".contains(message))
+}
+
+@Test func targetsThatDoNotCompileOrHaveNoSwift() throws {
+    let root = try directory([
+        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [.target(name: \"A\"), .target(name: \"C\")])\n",
+        "Sources/A/A.swift": "let a: Int = \"\"\n", "Sources/C/c.c": "int c;\n", "Sources/C/include/c.h": "extern int c;\n",
+    ])
+    let compiler = #expect(throws: (any Error).self) { try build(root, "docs:\n  - target: A\n") }
+    #expect("\(try #require(compiler))" == "'swift build' failed; see its messages above")
+    let language = #expect(throws: (any Error).self) { try build(root, "docs:\n  - target: C\n") }
+    #expect("\(try #require(language))".contains("target 'C' has no Swift code to document"))
+}

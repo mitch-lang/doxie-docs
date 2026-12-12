@@ -1,0 +1,304 @@
+@testable import DoxieDocsSite
+import Foundation
+import Testing
+
+/// Renders a page at `/documentation/kit/page`. The other pages of the site are `/documentation/kit` and `/documentation/kit/other`.
+private func page(_ fields: String, kind: String = "article", metadata: String = "", references: String = "") throws -> (html: String, renderer: PageRenderer) {
+    let json = """
+    {"kind": "\(kind)", "hierarchy": {"paths": []}, "references": {\(references)}, "metadata": {\(metadata)}, \(fields)}
+    """
+    let node = try JSONDecoder().decode(RenderNode.self, from: Data(json.utf8))
+    let renderer = PageRenderer(path: "/documentation/kit/page", node: node, locations: Locations()) {
+        ["/documentation/kit", "/documentation/kit/page", "/documentation/kit/other"].contains($0)
+    } findLink: { $0 == "https://example.com/elsewhere" ? .link(url: $0, title: "Found", content: nil) : nil }
+    return (renderer.render().source, renderer)
+}
+
+/// Renders blocks, without the header of the page.
+private func html(_ blocks: String, references: String = "") throws -> String {
+    let (html, renderer) = try page(#""primaryContentSections": [{"kind": "content", "content": [\#(blocks)]}]"#, references: references)
+    #expect(renderer.warnings == [])
+    return String(html.dropFirst("<h1></h1>\n".count))
+}
+
+private func paragraph(_ text: String) -> String { #"{"type": "paragraph", "inlineContent": [{"type": "text", "text": "\#(text)"}]}"# }
+
+@Test func textIsEscaped() throws {
+    #expect(try html(paragraph(#"a < b & \"c\" 'd' <script>"#)) == "<p>a &lt; b &amp; &quot;c&quot; &#39;d&#39; &lt;script&gt;</p>\n")
+}
+
+@Test func inlineContent() throws {
+    let content = """
+    {"type": "text", "text": "a"}, {"type": "text", "text": "\\n"}, {"type": "codeVoice", "code": "b<T>"},
+    {"type": "emphasis", "inlineContent": [{"type": "text", "text": "c"}, {"type": "strong", "inlineContent": [{"type": "text", "text": "d"}]}]},
+    {"type": "strikethrough", "inlineContent": [{"type": "text", "text": "e"}]}, {"type": "subscript", "inlineContent": [{"type": "text", "text": "f"}]},
+    {"type": "superscript", "inlineContent": [{"type": "text", "text": "g"}]}, {"type": "newTerm", "inlineContent": [{"type": "text", "text": "h"}]}
+    """
+    #expect(try html(#"{"type": "paragraph", "inlineContent": [\#(content)]}"#) == """
+    <p>a<br>
+    <code>b&lt;T&gt;</code><em>c<strong>d</strong></em><s>e</s><sub>f</sub><sup>g</sup><dfn>h</dfn></p>
+
+    """)
+}
+
+@Test func headings() throws {
+    let headings = #"""
+    {"type": "heading", "level": 2, "text": "Über <us>", "anchor": "%C3%9Cber-us"},
+    {"type": "heading", "level": 3, "text": "Same", "anchor": "Same"}, {"type": "heading", "level": 3, "text": "Same", "anchor": "Same"}
+    """#
+    #expect(try html(headings) == """
+    <h2 id="Über-us">Über &lt;us&gt;</h2>
+    <h3 id="Same">Same</h3>
+    <h3 id="Same-2">Same</h3>
+
+    """)
+}
+
+@Test func code() throws {
+    #expect(try html(#"{"type": "codeListing", "syntax": "swift", "code": ["if a < b {", "", "}"]}"#) == """
+    <pre><code class="language-swift">if a &lt; b {
+
+    }
+    </code></pre>
+
+    """)
+    #expect(try html(#"{"type": "codeListing", "syntax": null, "code": ["a"]}"#) == "<pre><code>a\n</code></pre>\n")
+}
+
+@Test func asides() throws {
+    #expect(try html(#"{"type": "aside", "style": "note", "name": "My <own>", "content": [\#(paragraph("a"))]}"#) == """
+    <aside class="note"><p class="label">My &lt;own&gt;</p>
+    <p>a</p>
+    </aside>
+
+    """)
+}
+
+@Test func lists() throws {
+    let nested = #"{"type": "orderedList", "start": 3, "items": [{"content": [\#(paragraph("b"))]}]}"#
+    let code = #"{"type": "codeListing", "syntax": null, "code": ["c"]}"#
+    #expect(try html("""
+    {"type": "unorderedList", "items": [{"content": [\(paragraph("a")), \(nested)]}, {"content": [\(paragraph("d")), \(code)]}, {"checked": true, "content": [\(paragraph("e"))]}]}
+    """) == """
+    <ul>
+    <li>a
+    <ol start="3">
+    <li>b</li>
+    </ol>
+    </li>
+    <li><p>d</p>
+    <pre><code>c
+    </code></pre>
+    </li>
+    <li><input type="checkbox" disabled checked> e</li>
+    </ul>
+
+    """)
+    #expect(try html(#"{"type": "termList", "items": [{"term": {"inlineContent": [{"type": "text", "text": "a"}]}, "definition": {"content": [\#(paragraph("b"))]}}]}"#) == """
+    <dl>
+    <dt>a</dt>
+    <dd>b</dd>
+    </dl>
+
+    """)
+}
+
+@Test func tables() throws {
+    func cell(_ text: String) -> String { "[\(paragraph(text))]" }
+    #expect(try html("""
+    {"type": "table", "header": "row", "alignments": ["unset", "right"], "extendedData": {"1_0": {"colspan": 2, "rowspan": 1}, "1_1": {"colspan": 0, "rowspan": 1}},
+     "rows": [[\(cell("a")), \(cell("b"))], [\(cell("c")), \(cell(""))], [\(cell("d")), \(cell("e"))]]}
+    """) == """
+    <div class="table"><table>
+    <tr><th scope="col">a</th><th scope="col" style="text-align: right">b</th></tr>
+    <tr><td colspan="2">c</td></tr>
+    <tr><td>d</td><td style="text-align: right">e</td></tr>
+    </table></div>
+
+    """)
+    #expect(try html(#"{"type": "table", "header": "both", "rows": [[\#(cell("a")), \#(cell("b"))], [\#(cell("c")), \#(cell("d"))]]}"#) == """
+    <div class="table"><table>
+    <tr><th scope="col">a</th><th scope="col">b</th></tr>
+    <tr><th scope="row">c</th><td>d</td></tr>
+    </table></div>
+
+    """)
+}
+
+@Test func columnsAndTabs() throws {
+    #expect(try html(#"{"type": "row", "numberOfColumns": 3, "columns": [{"size": 2, "content": [\#(paragraph("a"))]}, {"size": 1, "content": []}]}"#) == """
+    <div class="row" style="--columns: 3">
+    <div style="--span: 2">
+    <p>a</p>
+    </div>
+    <div style="--span: 1">
+    </div>
+    </div>
+
+    """)
+    let tabs = #"{"type": "tabNavigator", "tabs": [{"title": "A & B", "content": [\#(paragraph("a"))]}, {"title": "C", "content": []}]}"#
+    let result = try html(tabs + "," + tabs)
+    #expect(result.hasPrefix("""
+    <div class="tabs">
+    <input type="radio" name="tabs-1" id="tabs-1-1" checked><label for="tabs-1-1">A &amp; B</label>
+    <div class="panel">
+    <p>a</p>
+    </div>
+    <input type="radio" name="tabs-1" id="tabs-1-2"><label for="tabs-1-2">C</label>
+
+    """))
+    // Otherwise, the buttons of both would exclude each other.
+    #expect(result.contains(#"name="tabs-2" id="tabs-2-1" checked"#))
+}
+
+@Test func smallPrintAndBreaks() throws {
+    #expect(try html(#"{"type": "small", "inlineContent": [{"type": "text", "text": "a"}]}, {"type": "thematicBreak"}"#)
+        == "<p class=\"small\"><small>a</small></p>\n<hr>\n")
+}
+
+private func media(_ type: String, _ variants: (url: String, traits: String)..., extra: String = "") -> String {
+    let variants = variants.map { #"{"url": "\#($0.url)", "traits": [\#($0.traits.split(separator: " ").map { "\"\($0)\"" }.joined(separator: ","))]}"# }
+    return #""m": {"type": "\#(type)", "identifier": "m", \#(extra)"variants": [\#(variants.joined(separator: ","))]}"#
+}
+
+@Test func images() throws {
+    let image = #"{"type": "image", "identifier": "m"}"#
+    let alone = #"{"type": "paragraph", "inlineContent": [\#(image)]}"#
+    #expect(try html(alone, references: media("image", ("/images/Kit/a b.png", "1x light"), extra: #""alt": "\"A\"", "#))
+        == "<figure><img src=\"../../../images/Kit/a%20b.png\" alt=\"&quot;A&quot;\" loading=\"lazy\"></figure>\n")
+    #expect(try html(alone, references: media("image", ("https://example.com/a.png", "1x light"))).contains("src=\"https://example.com/a.png\" alt=\"\""))
+    // Without the source set, an image for a Retina display would be twice as large as intended.
+    #expect(try html(alone, references: media("image", ("/images/a.png", "1x light"), ("/images/a@2x.png", "2x light")))
+        .contains("<picture><source srcset=\"../../../images/a.png 1x, ../../../images/a@2x.png 2x\"><img src=\"../../../images/a.png\""))
+    #expect(try html(alone, references: media("image", ("/images/a@2x.png", "2x light"))).contains("srcset=\"../../../images/a@2x.png 2x\""))
+    let both = try html(alone, references: media("image", ("/images/l.png", "1x light"), ("/images/d.png", "1x dark")))
+    #expect(both.contains("l.png\" alt=\"\" loading=\"lazy\" class=\"light-only\">") && both.contains("d.png\" alt=\"\" loading=\"lazy\" class=\"dark-only\">"))
+
+    #expect(try html(#"{"type": "paragraph", "inlineContent": [{"type": "text", "text": "a"}, \#(image)]}"#, references: media("image", ("/images/a.png", "1x")))
+        .hasPrefix("<p>a<img "))
+    let caption = #"{"type": "image", "identifier": "m", "metadata": {"abstract": [{"type": "text", "text": "a"}]}}"#
+    #expect(try html(#"{"type": "paragraph", "inlineContent": [\#(caption)]}"#, references: media("image", ("/images/a.png", "1x")))
+        .hasSuffix("<figcaption>a</figcaption></figure>\n"))
+}
+
+@Test func videos() throws {
+    #expect(try html(#"{"type": "video", "identifier": "m", "metadata": {"abstract": [{"type": "text", "text": "a"}]}}"#,
+                     references: media("video", ("/videos/d.mp4", "1x dark"), ("/videos/l.mp4", "1x light"), extra: #""alt": "b", "#)) == """
+    <figure><video src="../../../videos/l.mp4" controls preload="metadata" aria-label="b"></video><figcaption>a</figcaption></figure>
+
+    """)
+}
+
+private func topic(_ identifier: String, _ url: String, _ fields: String = "") -> String {
+    #""\#(identifier)": {"type": "topic", "identifier": "\#(identifier)", "kind": "article", "title": "Title <\#(identifier)>", "url": "\#(url)"\#(fields)}"#
+}
+
+private func link(_ identifier: String, _ fields: String = "") -> String {
+    #"{"type": "paragraph", "inlineContent": [{"type": "reference", "identifier": "\#(identifier)", "isActive": true\#(fields)}]}"#
+}
+
+@Test func links() throws {
+    #expect(try html(link("o"), references: topic("o", "/documentation/kit/other")) == "<p><a href=\"../other/\">Title &lt;o&gt;</a></p>\n")
+    #expect(try html(link("o"), references: topic("o", "/documentation/kit/other", #", "fragments": []"#))
+        == "<p><a href=\"../other/\"><code>Title &lt;o&gt;</code></a></p>\n")
+    #expect(try html(link("o", #", "overridingTitle": "x", "overridingTitleInlineContent": [{"type": "codeVoice", "code": "x"}]"#),
+                     references: topic("o", "/documentation/kit/other#%C3%9C")) == "<p><a href=\"../other/#%C3%9C\"><code>x</code></a></p>\n")
+    #expect(try html(link("e"), references: #""e": {"type": "link", "identifier": "e", "title": "E", "titleInlineContent": [{"type": "text", "text": "E & F"}], "url": "https://example.com/?a=1&b=2"}"#)
+        == "<p><a href=\"https://example.com/?a=1&amp;b=2\">E &amp; F</a></p>\n")
+    #expect(try html(link("u"), references: #""u": {"type": "unresolvable", "identifier": "u", "title": "Swift.Int"}"#) == "<p><code>Swift.Int</code></p>\n")
+    #expect(try html(link("https://example.com/elsewhere")) == "<p><a href=\"https://example.com/elsewhere\">Found</a></p>\n")
+    let inactive = #"{"type": "paragraph", "inlineContent": [{"type": "reference", "identifier": "o", "isActive": false}]}"#
+    #expect(try html(inactive, references: topic("o", "/documentation/kit/other")) == "<p>Title &lt;o&gt;</p>\n")
+}
+
+/// DocC can produce elements that did not exist when this was written. The rest of the page has to survive.
+@Test func problemsAreWarnings() throws {
+    let content = """
+    {"type": "hologram", "inlineContent": 1}, {"type": "paragraph", "inlineContent": [{"type": "scent"}, {"type": "text", "text": "a"}]},
+    \(link("gone")), \(link("missing")), {"type": "paragraph", "inlineContent": [{"type": "image", "identifier": "i"}]}, {"type": "video", "identifier": "v"}
+    """
+    let (html, renderer) = try page(#""primaryContentSections": [{"kind": "smell"}, {"kind": "content", "content": [\#(content)]}]"#,
+                                    references: topic("gone", "/documentation/kit/gone"))
+    #expect(html.contains("<p>a</p>") && html.contains("<p>Title &lt;gone&gt;</p>"))
+    #expect(renderer.warnings == [
+        "the section 'smell' is not supported", "the element 'hologram' is not supported", "the element 'scent' is not supported",
+        "there is no page for the link to '/documentation/kit/gone'", "the target of the link 'missing' is missing",
+        "the image 'i' is missing", "the video 'v' is missing",
+    ])
+}
+
+@Test func symbolPage() throws {
+    let (html, _) = try page(#"""
+    "abstract": [{"type": "text", "text": "Does it."}],
+    "deprecationSummary": [{"type": "paragraph", "inlineContent": [{"type": "text", "text": "Use g."}]}],
+    "primaryContentSections": [
+        {"kind": "declarations", "declarations": [{"tokens": [{"kind": "keyword", "text": "func"}, {"kind": "text", "text": " f(_: "},
+            {"kind": "typeIdentifier", "text": "O", "identifier": "o"}, {"kind": "text", "text": "<"}, {"kind": "typeIdentifier", "text": "Int"}, {"kind": "text", "text": ">)"}]}]},
+        {"kind": "parameters", "parameters": [{"name": "x", "content": [{"type": "paragraph", "inlineContent": [{"type": "text", "text": "An x."}]}]}]},
+        {"kind": "mentions", "mentions": ["o"]}],
+    "topicSections": [{"title": "Group", "anchor": "Group", "abstract": [{"type": "text", "text": "About."}], "identifiers": ["s"]}],
+    "relationshipsSections": [{"kind": "relationships", "type": "conformsTo", "title": "Conforms To", "identifiers": ["u"]}],
+    "seeAlsoSections": [{"title": "Group", "anchor": "Group", "identifiers": ["o"]}]
+    """#, kind: "symbol", metadata: #"""
+    "title": "f(_:)", "roleHeading": "Method", "symbolKind": "method", "platforms": [
+        {"name": "iOS", "introducedAt": "16.0"}, {"name": "macOS", "introducedAt": "12.0", "deprecatedAt": "14.0"},
+        {"name": "tvOS", "introducedAt": "26.0", "beta": true}, {"name": "watchOS", "unavailable": true}]
+    """#, references: [
+        topic("o", "/documentation/kit/other", #", "abstract": [{"type": "text", "text": "An o."}]"#),
+        topic("s", "/documentation/kit/other", #", "deprecated": true, "beta": true, "fragments": [{"kind": "keyword", "text": "var"}, {"kind": "text", "text": " s"}]"#),
+        #""u": {"type": "unresolvable", "identifier": "u", "title": "Swift.Error"}"#,
+    ].joined(separator: ","))
+    #expect(html == """
+    <p class="eyebrow">Method</p>
+    <h1><code>f(_:)</code></h1>
+    <p class="abstract">Does it.</p>
+    <ul class="platforms" aria-label="Availability"><li>iOS 16.0+</li><li>macOS 12.0–14.0 Deprecated</li><li>tvOS 26.0+ Beta</li></ul>
+    <aside class="deprecated"><p class="label">Deprecated</p>
+    <p>Use g.</p>
+    </aside>
+    <pre class="declaration"><code><span class="keyword">func</span> f(_: <a href="../other/">O</a>&lt;<span class="typeIdentifier">Int</span>&gt;)</code></pre>
+    <h2 id="parameters">Parameters</h2>
+    <dl class="parameters">
+    <dt><code>x</code></dt>
+    <dd>An x.</dd>
+    </dl>
+    <h2 id="mentions">Mentioned In</h2>
+    <ul><li><a href="../other/">Title &lt;o&gt;</a></li></ul>
+    <section class="topics">
+    <h2 id="topics">Topics</h2>
+    <h3 id="Group">Group</h3>
+    <p>About.</p>
+    <ul class="links list">
+    <li><a href="../other/"><code><span class="keyword">var</span> s</code></a> <span class="badge">Deprecated</span> <span class="badge">Beta</span></li>
+    </ul>
+    </section>
+    <section class="relationships">
+    <h2 id="relationships">Relationships</h2>
+    <h3 id="Conforms-To">Conforms To</h3>
+    <ul class="links list">
+    <li><code>Swift.Error</code></li>
+    </ul>
+    </section>
+    <section class="see-also">
+    <h2 id="see-also">See Also</h2>
+    <h3 id="Group-2">Group</h3>
+    <ul class="links list">
+    <li><a href="../other/">Title &lt;o&gt;</a>
+    <p>An o.</p></li>
+    </ul>
+    </section>
+
+    """)
+}
+
+@Test func topicStyles() throws {
+    let references = topic("o", "/documentation/kit/other", #", "abstract": [{"type": "text", "text": "An o."}], "images": [{"type": "card", "identifier": "m"}]"#)
+        + "," + media("image", ("/images/a.png", "1x"))
+    func topics(_ style: String) throws -> String {
+        try page(#""topicSectionsStyle": "\#(style)", "topicSections": [{"title": "G", "identifiers": ["o"]}]"#, references: references).html
+    }
+    #expect(try topics("list").contains("<li><a href=\"../other/\">Title &lt;o&gt;</a>\n<p>An o.</p></li>"))
+    #expect(try topics("detailedGrid").contains("<ul class=\"links detailedGrid\">\n<li><img src=\"../../../images/a.png\" alt=\"\" loading=\"lazy\"><a href=\"../other/\">Title &lt;o&gt;</a>\n<p>An o.</p></li>"))
+    #expect(try topics("compactGrid").contains("loading=\"lazy\"><a href=\"../other/\">Title &lt;o&gt;</a></li>"))
+    #expect(try topics("hidden") == "<h1></h1>\n")
+}

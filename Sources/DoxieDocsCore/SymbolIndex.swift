@@ -41,7 +41,7 @@ struct SymbolIndex {
 /// The files below `directory` in a stable order, and the documentation catalogs among them. Skips hidden files.
 ///
 /// The content of a catalog is not listed: code in there belongs to a tutorial, not to the module.
-func contents(of directory: URL) -> (files: [URL], catalogs: [URL]) {
+package func contents(of directory: URL) -> (files: [URL], catalogs: [URL]) {
     let enumerator = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
     var found: (files: [URL], catalogs: [URL]) = ([], [])
     while let url = enumerator?.nextObject() as? URL {
@@ -56,12 +56,12 @@ func contents(of directory: URL) -> (files: [URL], catalogs: [URL]) {
 }
 
 /// The path of `url` relative to `root`, or its full path if it lies elsewhere.
-func path(of url: URL, in root: URL) -> String {
+package func path(of url: URL, in root: URL) -> String {
     let (path, base) = (url.standardizedFileURL.path, root.standardizedFileURL.path + "/")
     return path.hasPrefix(base) ? String(path.dropFirst(base.count)) : path
 }
 
-func isDirectory(_ url: URL) -> Bool {
+package func isDirectory(_ url: URL) -> Bool {
     var result: ObjCBool = false
     return FileManager.default.fileExists(atPath: url.path, isDirectory: &result) && result.boolValue
 }

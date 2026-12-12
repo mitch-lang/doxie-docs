@@ -1,0 +1,41 @@
+import Foundation
+
+/// Decides where each page is, and how pages link to each other.
+///
+/// All links are relative. The site therefore works at any address: a domain, a GitHub project page, or a local preview.
+struct Locations {
+    /// Not a colon, because a browser would take "a:b" for a URL with the scheme "a".
+    private static let pathCharacters = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: ":"))
+
+    /// Whether the address of a page is `…/page/` rather than `…/page.html`.
+    var directoryURLs = true
+
+    /// The file of the page with the DocC path `path`, relative to the site.
+    func file(of path: String) -> String {
+        let name = String(path.drop { $0 == "/" })
+        if name.isEmpty { return "index.html" }
+        // The first page of a documentation set, `documentation/<name>`, is a directory in any case.
+        return directoryURLs || name.split(separator: "/").count <= 2 ? name + "/index.html" : name + ".html"
+    }
+
+    func link(from page: String, toPage path: String, fragment: String? = nil) -> String {
+        let hash = fragment.map { "#" + encode($0, allowed: .urlFragmentAllowed) } ?? ""
+        if page == path, !hash.isEmpty { return hash }
+        let file = file(of: path)
+        return link(from: page, toFile: directoryURLs ? String(file.dropLast("index.html".count)) : file) + hash
+    }
+
+    /// - Parameter file: A path relative to the site. If it ends with a slash, it is a directory.
+    func link(from page: String, toFile file: String) -> String {
+        let current = self.file(of: page).split(separator: "/").dropLast()
+        let target = file.split(separator: "/", omittingEmptySubsequences: false)
+        let shared = zip(current, target.dropLast()).prefix { $0 == $1 }.count
+        let up = String(repeating: "../", count: current.count - shared)
+        let down = target.dropFirst(shared).map { encode(String($0), allowed: Self.pathCharacters) }.joined(separator: "/")
+        return up.isEmpty && down.isEmpty ? "./" : up + down
+    }
+
+    private func encode(_ text: String, allowed: CharacterSet) -> String {
+        text.addingPercentEncoding(withAllowedCharacters: allowed) ?? text
+    }
+}
