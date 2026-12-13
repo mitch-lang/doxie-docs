@@ -212,6 +212,14 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
 
 /// The workflow is optional, so a problem with it does not stop the rest.
 @Test func placesWhereNoWorkflowFits() throws {
+    // But a doxie.yml that leads nowhere stops everything, before any change.
+    let nowhere = try directory(["Docs.docc/Docs.md": ""])
+    try git("init", "--quiet", in: nowhere)
+    try git("remote", "add", "origin", "https://github.com/Acme/Kit", in: nowhere)
+    try FileManager.default.createSymbolicLink(atPath: nowhere.appendingPathComponent("doxie.yml").path, withDestinationPath: "gone.yml")
+    #expect(throws: (any Error).self) { try Starter(root: nowhere).create() }
+    #expect(try FileManager.default.contentsOfDirectory(atPath: nowhere.path).sorted() == [".git", "Docs.docc", "doxie.yml"])
+
     for file in [".github", ".github/workflows"] {
         let root = try directory(["Docs.docc/Docs.md": "", file: "a file"])
         try git("init", "--quiet", in: root)

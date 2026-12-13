@@ -17,7 +17,10 @@ package struct Starter {
     /// - Returns: The files that are new or different, relative to the directory.
     package func create(warning: (String) -> Void = { _ in }) throws -> [String] {
         let configuration = root.appendingPathComponent(Configuration.fileName)
-        if FileManager.default.fileExists(atPath: configuration.path) { throw DoxieDocsError("\(configuration.path) already exists") }
+        // Even a symbolic link that leads nowhere, which the file could not be written through.
+        if FileManager.default.fileExists(atPath: configuration.path) || configuration.isSymbolicLink {
+            throw DoxieDocsError("\(configuration.path) already exists")
+        }
 
         var files: [String: String] = [:]
         var sources = try existingSources()
