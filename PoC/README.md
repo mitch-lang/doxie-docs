@@ -60,9 +60,10 @@ Build times, run times, and code size. The argument is optional: any large direc
 | Path | Contents |
 |---|---|
 | `AcmeKit/` | The shared production package. Nothing in it knows about the experiments except the `// snippet.` markers. |
-| `Options/*/overlay/` | What each approach adds to the package: an article and, for option 1, the links. |
+| `Options/*/overlay/` | What each approach adds to the package: an article. |
+| `Options/Option1*/links` | The symbolic links option 1 adds. `stage.sh` makes them, because GitHub Actions cannot set up an action whose repository contains links that point at nothing. |
 | `Options/*/Sources`, `Tests` | The tools. Option 3 builds on option 2's `EmbedCore`; the hybrid builds on both. |
-| `scripts/stage.sh` | Copies `AcmeKit` plus one overlay to `Workspaces/` and commits it to a throwaway Git repository. |
+| `scripts/stage.sh` | Copies `AcmeKit` plus one overlay to `Workspaces/`, makes the option's links, and commits it to a throwaway Git repository. |
 | `scripts/docs.sh` | Documentation build for options 2 and 3: generate the catalog, extract symbols, run `docc convert`. |
 | `Workspaces/` | Generated packages and, in `.docs-build/`, the generated documentation. Safe to delete. |
 | `validation/` | `validate.py`, `benchmark.py`, the render JSON reader, and the comparison with swift-markdown. |

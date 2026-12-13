@@ -30,7 +30,7 @@ package struct Starter {
             if !FileManager.default.fileExists(atPath: root.appendingPathComponent(Self.guideCatalog).path) { files = Self.guide(name: name) }
         }
 
-        let workflow = workflow(warning: warning)
+        let workflow = workflow(buildsTargets: sources.contains { if case .target = $0 { true } else { false } }, warning: warning)
         let ignored = missingIgnoredFiles()
         // Before any change, so that nothing is left half done.
         for path in (ignored.isEmpty ? [] : [".gitignore"]) + [Configuration.fileName] + files.keys where !isInside(path) {
@@ -113,7 +113,7 @@ package struct Starter {
     }
 
     /// The workflow that publishes the site on GitHub Pages, if the directory is the top of a repository on GitHub without one.
-    private func workflow(warning: (String) -> Void) -> String? {
+    private func workflow(buildsTargets: Bool, warning: (String) -> Void) -> String? {
         guard gitHubRepository(of: root) != nil, let top = repositoryTop(of: root),
               top.resolvingSymlinksInPath().path == root.resolvingSymlinksInPath().path,
               !hasSymbolicLink(Self.workflowFile), [".github", ".github/workflows"].allSatisfy(isDirectoryOrMissing),
@@ -127,7 +127,7 @@ package struct Starter {
             warning("there is no workflow for GitHub Pages, because the name of the branch '\(branch)' contains '${{'")
             return nil
         }
-        return Self.workflow(branch: branch)
+        return Self.workflow(branch: branch, buildsTargets: buildsTargets)
     }
 
     /// A workflow of the repository that already publishes on GitHub Pages, so that two of them do not take turns.
@@ -154,7 +154,8 @@ package struct Starter {
 
     private static let pagesActions: Set = ["actions/deploy-pages", "peaceiris/actions-gh-pages", "jamesives/github-pages-deploy-action"]
 
-    static func workflow(branch: String) -> String {
+    /// - Parameter buildsTargets: Whether a target has to compile, which can need Apple's SDKs. Linux costs less.
+    static func workflow(branch: String, buildsTargets: Bool = true) -> String {
         // In a branch filter, '+' makes a pattern, and '!' at the start leaves the branch out. Git allows no other such character.
         var filter = branch.replacing("+", with: "\\+")
         if filter.hasPrefix("!") { filter = "\\" + filter }
@@ -172,7 +173,7 @@ package struct Starter {
           group: pages
         jobs:
           deploy:
-            runs-on: macos-latest
+            runs-on: \(buildsTargets ? "macos-latest" : "ubuntu-latest")
             environment:
               name: github-pages
               url: ${{ steps.deployment.outputs.page_url }}
@@ -225,10 +226,10 @@ package struct Starter {
     }
 
     /// The article that shows the workflow.
-    static let publishingURL = "https://mitch-lang.github.io/doxie-docs/documentation/doxiedocs/publishingongithubpages/"
+    static let publishingURL = "https://doxiedocs.com/documentation/doxiedocs/publishingongithubpages/"
 
     /// The article that describes `doxie.yml`.
-    static let settingsURL = "https://mitch-lang.github.io/doxie-docs/documentation/doxiedocs/buildingawebsite/"
+    static let settingsURL = "https://doxiedocs.com/documentation/doxiedocs/buildingawebsite/"
 
     /// The address of a repository's site on GitHub Pages.
     static func pagesURL(_ repository: String) -> String {

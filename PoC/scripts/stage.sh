@@ -8,6 +8,13 @@ mkdir -p "$dest"
 # Keep .build so that repeated runs are incremental; everything else is replaced.
 rsync -a --delete --exclude .build --exclude .git "$root/AcmeKit/" "$dest/"
 if [ -d "$root/Options/$option/overlay" ]; then rsync -a "$root/Options/$option/overlay/" "$dest/"; fi
+# Git does not store these links: here they point at nothing, and GitHub Actions cannot set up an action whose
+# repository contains such a link. In the staged package they point at its sources.
+if [ -f "$root/Options/$option/links" ]; then
+  while read -r link _ target; do
+    mkdir -p "$dest/$(dirname "$link")"; ln -sfn "$target" "$dest/$link"
+  done < "$root/Options/$option/links"
+fi
 printf '.build\n.docs-build\n.swiftpm/xcode/package.xcworkspace\nxcuserdata\nsnippets.symbols.json\n' > "$dest/.gitignore"
 cd "$dest"
 if [ ! -d .git ]; then

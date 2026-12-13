@@ -42,7 +42,7 @@ SessionLifecycle.md:5: error: 'SessionManager.signIn(with:)' is ambiguous; use o
 In a Swift package, add DoxieDocs. Its code never becomes part of your products.
 
 ```swift
-.package(url: "https://github.com/mitch-lang/doxie-docs", from: "0.2.0"),
+.package(url: "https://github.com/mitch-lang/doxie-docs", from: "0.3.1"),
 ```
 
 Then run it before each documentation build:
@@ -68,7 +68,7 @@ dxd serve
 
 ## Documentation
 
-The [documentation](https://mitch-lang.github.io/doxie-docs/) explains everything else, and is made with DoxieDocs. Its articles
+The [documentation](https://doxiedocs.com/) explains everything else, and is made with DoxieDocs. Its articles
 are in [Docs/DoxieDocs.docc](Docs/DoxieDocs.docc):
 
 - [Show code in articles](Docs/DoxieDocs.docc/ShowingCode.md), and [use DoxieDocs with Xcode](Docs/DoxieDocs.docc/UsingXcode.md)

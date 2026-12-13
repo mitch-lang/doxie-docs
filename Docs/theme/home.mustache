@@ -1,0 +1,12 @@
+{{! The first page: an article with the large logo above it. The style sheet hides one of the two pictures, which a browser then does not load, and the search leaves them out. }}
+{{<base}}
+{{$main}}
+{{{breadcrumbs}}}
+<img class="home-logo light-only" src="{{root}}logo-large-light.webp" alt="" width="300" height="300" loading="lazy">
+<img class="home-logo dark-only" src="{{root}}logo-large-dark.webp" alt="" width="300" height="300" loading="lazy">
+<article data-pagefind-body data-pagefind-meta="trail[data-trail]" data-trail="{{trail}}">
+{{{intro}}}
+{{{content}}}
+</article>
+{{/main}}
+{{/base}}

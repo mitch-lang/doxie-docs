@@ -2,6 +2,7 @@
 
 @Metadata {
    @TechnologyRoot
+   @CustomMetadata(key: "layout", value: "home")
 }
 
 Shows live production Swift code in DocC articles, and turns them into a website or a book.

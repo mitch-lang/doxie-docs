@@ -221,6 +221,8 @@ private func convert(_ catalog: String, in root: URL) throws {
     }
     #expect(try warnings("{{root}}missing/#team") == onAllPages("a link leads to /missing/index.html, which is not on this site"))
     #expect(try warnings("{{root}}about/#nobody") == onAllPages("there is no heading 'nobody' on about/index.html"))
+    // A name that Markdown elsewhere would give the heading.
+    #expect(try warnings("{{root}}about/#Team") == onAllPages("there is no heading 'Team' on about/index.html; use 'team'"))
     // The first page, which only leads to the documentation.
     #expect(try warnings("{{root}}#contact") == onAllPages("there is no heading 'contact' on index.html"))
     #expect(try warnings("#old") == onAllPages("there is no heading 'old' on this page"))
