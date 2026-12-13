@@ -62,6 +62,16 @@ package struct Starter {
     /// Whether the file is in the directory, even after the symbolic links on the way. One could lead to another project.
     private func isInside(_ path: String) -> Bool { root.contains(root.appendingPathComponent(path)) }
 
+    /// Whether the file or a directory on the way is a symbolic link. Git keeps the link, and GitHub would not find the file.
+    private func hasSymbolicLink(_ path: String) -> Bool {
+        var file = root.appendingPathComponent(path)
+        while file.pathComponents.count > root.pathComponents.count {
+            if file.isSymbolicLink { return true }
+            file.deleteLastPathComponent()
+        }
+        return false
+    }
+
     /// The branch whose changes the workflow publishes.
     package var branch: String { mainBranch(of: root) ?? "main" }
 
@@ -93,7 +103,7 @@ package struct Starter {
         guard gitHubRepository(of: root) != nil, let top = repositoryTop(of: root),
               top.resolvingSymlinksInPath().path == root.resolvingSymlinksInPath().path,
               !FileManager.default.fileExists(atPath: root.appendingPathComponent(Self.workflowFile).path),
-              isInside(Self.workflowFile), pagesWorkflow() == nil else { return nil }
+              !hasSymbolicLink(Self.workflowFile), pagesWorkflow() == nil else { return nil }
         return Self.workflow(branch: branch)
     }
 

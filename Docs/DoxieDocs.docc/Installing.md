@@ -11,7 +11,8 @@ mkdir -p ~/.local/bin
 curl -fL https://github.com/mitch-lang/doxie-docs/releases/latest/download/dxd-macos.tar.gz | tar -xz -C ~/.local/bin
 ```
 
-On Linux, the file is `dxd-linux-x86_64.tar.gz` or `dxd-linux-aarch64.tar.gz`.
+On Linux, the file is `dxd-linux-x86_64.tar.gz` or `dxd-linux-aarch64.tar.gz`. These need glibc 2.38 or later, as in
+Ubuntu 24.04 and Debian 13.
 
 `dxd` runs DocC, which comes with Xcode, or with Swift for Linux. Showing code needs the one from Swift 6.2.1 or later. The
 search of a website also needs [Node.js](https://nodejs.org) or [Pagefind](https://pagefind.app).

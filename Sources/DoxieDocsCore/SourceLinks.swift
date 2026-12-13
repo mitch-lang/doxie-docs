@@ -62,14 +62,16 @@ package func repositoryTop(of directory: URL) -> URL? {
 
 /// The branch that `origin` shows first, or else `main` or `master` of `origin`, or else the one that is checked out.
 package func mainBranch(of directory: URL) -> String? {
-    if let remote = git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], in: directory), remote.hasPrefix("origin/") {
-        return String(remote.dropFirst("origin/".count))
+    // Whole names, because a short one can start with 'heads/' if a tag has the same name.
+    func branch(_ reference: String, in prefix: String) -> String? {
+        git(["symbolic-ref", reference], in: directory).flatMap { $0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : nil }
     }
+    if let remote = branch("refs/remotes/origin/HEAD", in: "refs/remotes/origin/") { return remote }
     // Older versions of Git only record the first branch of 'origin' when they clone it.
     for name in ["main", "master"] where git(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/\(name)"], in: directory) != nil {
         return name
     }
-    return git(["symbolic-ref", "--short", "HEAD"], in: directory)
+    return branch("HEAD", in: "refs/heads/")
 }
 
 /// Whether Git leaves out the file at `path`, or `nil` if `root` is not in a repository.

@@ -55,8 +55,8 @@ The address comes from the settings of the repository, so a custom domain works 
 
 If your code builds on Linux, `runs-on: ubuntu-latest` works as well, and costs less in a private repository.
 
-With a version number, the action downloads `dxd`. With a branch or a commit, it compiles `dxd` first, which takes a few
-minutes.
+With a version number, the action downloads `dxd`. With a branch or a commit, or on a Linux older than Ubuntu 24.04, it
+compiles `dxd` first, which takes a few minutes.
 
 ## Publish elsewhere
 

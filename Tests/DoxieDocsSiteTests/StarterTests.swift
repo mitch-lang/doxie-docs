@@ -165,6 +165,9 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     try git("remote", "add", "origin", "https://github.com/Acme/Kit", in: root)
     #expect(Starter(root: root).branch == "feature")
     try git("-c", "user.name=A", "-c", "user.email=a@example.org", "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "A", in: root)
+    // A tag of the same name does not change it.
+    try git("tag", "feature", in: root)
+    #expect(Starter(root: root).branch == "feature")
     try git("update-ref", "refs/remotes/origin/master", "HEAD", in: root)
     #expect(Starter(root: root).branch == "master")
     try git("update-ref", "refs/remotes/origin/main", "HEAD", in: root)
@@ -184,6 +187,17 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     try FileManager.default.createSymbolicLink(atPath: project.appendingPathComponent(".github").path, withDestinationPath: "../elsewhere")
     #expect(try Starter(root: project).create() == [".gitignore", "doxie.yml"])
     #expect(try files(in: root.appendingPathComponent("elsewhere")) == [".keep"])
+
+    // Not even to another directory of the repository, because GitHub would not find the workflow.
+    for link in [".github", ".github/workflows"] {
+        let inside = try directory(["Docs.docc/Docs.md": "", "other/.keep": "", ".github/.keep": ""])
+        try git("init", "--quiet", in: inside)
+        try git("remote", "add", "origin", "https://github.com/Acme/Kit", in: inside)
+        if link == ".github" { try FileManager.default.removeItem(at: inside.appendingPathComponent(".github")) }
+        try FileManager.default.createSymbolicLink(atPath: inside.appendingPathComponent(link).path, withDestinationPath: link == ".github" ? "other" : "../other")
+        #expect(try Starter(root: inside).create() == [".gitignore", "doxie.yml"], "\(link)")
+        #expect(try files(in: inside.appendingPathComponent("other")) == [".keep"], "\(link)")
+    }
 
     // The guide too, and then nothing changes.
     let empty = try directory(["elsewhere/.keep": "", "project/.gitignore": "a\n"])

@@ -20,10 +20,12 @@ runs:
         mkdir -p "$directory"
         if [ "$RUNNER_OS" = macOS ]; then system=macos; else system="linux-$(uname -m)"; fi
         url="https://github.com/$REPOSITORY/releases/download/$VERSION/dxd-$system.tar.gz"
-        if [ -n "$VERSION" ] && curl --fail --silent --show-error --location --retry 3 --output "$directory/dxd.tar.gz" "$url"; then
-          tar -xzf "$directory/dxd.tar.gz" -C "$directory"
+        # The program for Linux needs Ubuntu 24.04 or later.
+        if [ -n "$VERSION" ] && curl --fail --silent --show-error --location --retry 3 --output "$directory/dxd.tar.gz" "$url" &&
+          tar -xzf "$directory/dxd.tar.gz" -C "$directory" && "$directory/dxd" --version > /dev/null; then
+          echo "Downloaded $url"
         else
-          echo "There is no program to download for '$VERSION', so this compiles it. That takes a few minutes."
+          echo "There is no program for '$VERSION' that runs here, so this compiles it. That takes a few minutes."
           options=(-c release --product dxd --package-path "$GITHUB_ACTION_PATH" --scratch-path "$directory/build")
           swift build "${options[@]}"
           cp "$(swift build "${options[@]}" --show-bin-path)/dxd" "$directory/"
