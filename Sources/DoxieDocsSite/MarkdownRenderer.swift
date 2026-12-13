@@ -683,8 +683,11 @@ extension MarkdownRenderer {
             if !isAvailable(target, inBook: false) { return nil }
         } else if !isSiteFile(link.file), !book.isWrittenBySite(link.file) {
             // Nor from the theme, nor of the website itself.
-            warn("the website has no file \(link.file) for the link to '\(url)'")
-            return nil
+            guard book.isWrittenBySearch(link.file) else {
+                warn("the website has no file \(link.file) for the link to '\(url)'")
+                return nil
+            }
+            warn("dxd cannot tell whether Pagefind writes \(link.file), for the link to '\(url)'")
         }
         var suffix = url.drop { $0 != "?" && $0 != "#" }
         // As on the website, a page should have the heading, unless the link is to its top.

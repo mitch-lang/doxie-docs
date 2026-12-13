@@ -211,9 +211,11 @@ extension Site {
         case "404.html":
             html = notFound(search: configuration.search)
         case locations.file(of: "/"):
-            // It shows the summary of each page.
+            // It shows the summaries of the documentation sets, if there is more than one.
             var summaries: [String: String] = [:]
-            for path in owners.keys { summaries[path] = try page(at: path, search: configuration.search, findLink: findLink).0.description }
+            for section in sections where sections.count > 1 {
+                summaries[section.path] = try page(at: section.path, search: configuration.search, findLink: findLink).0.description
+            }
             html = home(summaries, search: configuration.search)
         default:
             return nil

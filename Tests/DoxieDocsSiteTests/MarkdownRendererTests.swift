@@ -319,6 +319,9 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(pages == ["kit-page", "kit-page-3", "kit-page-2", "kit-page-4", "kit-page-5"])
         let anchors = ["見出し", "概要", "使い方"].map { book.heading(on: "/documentation/kit/page", anchor: $0) }
         #expect(anchors == ["kit-page--", "kit-page---2", "kit-page---3"])
+        // Headings with the same text on a page, as the website numbers them.
+        let headings = ["Same", "Same-3", "Same", "Same", "Same"].map { book.heading(on: "/documentation/kit/other", anchor: $0) }
+        #expect(headings == ["kit-other--same", "kit-other--same-3", "kit-other--same-2", "kit-other--same-4", "kit-other--same-5"])
     }
 
     /// A broken archive can have a link whose title has the link itself.
@@ -537,6 +540,11 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(try markdown(link("w"), references: web("/examples"), book: site()) == "[x](https://example.org/kit/examples)\n")
         #expect(try markdown(link("w"), references: web("/documentation/examples"), book: site()) == "[x](https://example.org/kit/documentation/examples)\n")
         #expect(try markdown(link("w"), references: web("/downloads/examples"), book: site()) == "[x](https://example.org/kit/downloads/examples)\n")
+        // Pagefind writes the script that the website loads, and other files with names that change from version to version.
+        #expect(try markdown(link("w"), references: web("/pagefind/pagefind.js"), book: site()) == "[x](https://example.org/kit/pagefind/pagefind.js)\n")
+        let search = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(link("w"))]}]"#, references: web("/pagefind/missing.pdf"), book: site())
+        #expect(search.markdown.hasSuffix("[x](https://example.org/kit/pagefind/missing.pdf)\n"))
+        #expect(search.renderer.warnings == ["dxd cannot tell whether Pagefind writes pagefind/missing.pdf, for the link to '/pagefind/missing.pdf'"])
         // With the name that the website has, which the link can spell in another Unicode form.
         #expect(try markdown(link("w"), references: web("/downloads/caf%C3%A9.zip"), book: site()) == "[x](https://example.org/kit/downloads/cafe%CC%81.zip)\n")
         // The website writes some files itself.
