@@ -21,11 +21,32 @@
   const current = sidebar?.querySelector("[aria-current]");
   if (current) sidebar.scrollTop = current.offsetTop - sidebar.clientHeight / 3;
 
-  // The search finds headings in all tabs, but a page shows only one tab.
-  const showTarget = () => {
+  // The element that the address names, if any.
+  const addressTarget = () => {
     let id = location.hash.slice(1);
     try { id = decodeURIComponent(id); } catch {} // Not an address that this site made.
-    const target = document.getElementById(id);
+    return id ? document.getElementById(id) : null;
+  };
+  // Whether the reader has moved the page since it went to the address.
+  let hasMoved = false;
+  for (const type of ["wheel", "touchstart", "keydown", "mousedown"]) {
+    addEventListener(type, () => { hasMoved = true; }, { capture: true, passive: true });
+  }
+  addEventListener("hashchange", () => { hasMoved = false; });
+  // Resolves once the page has stopped scrolling, for example at the end of the browser's own smooth scroll.
+  const stopped = () => new Promise((resolve) => {
+    let last = scrollY, still = 0;
+    const check = () => {
+      still = scrollY === last ? still + 1 : 0;
+      last = scrollY;
+      if (still >= 3) resolve(); else requestAnimationFrame(check);
+    };
+    requestAnimationFrame(check);
+  });
+
+  // The search finds headings in all tabs, but a page shows only one tab.
+  const showTarget = () => {
+    const target = addressTarget();
     let panel = target?.closest(".tabs > .panel");
     if (!panel) return;
     for (; panel; panel = panel.parentElement.closest(".tabs > .panel")) panel.previousElementSibling.control.checked = true;
@@ -164,6 +185,15 @@
         }
       }
     }
+    // A drawing is not as tall as its text, and the browser has already decided where to scroll. Go to the heading of
+    // the address after all, unless the reader has moved. Otherwise keep what the reader is looking at where it is.
+    // An instant scroll does not stop a smooth one in every browser, so wait for that to end first.
+    const target = hasMoved ? null : addressTarget();
+    const padding = parseFloat(getComputedStyle(page).scrollPaddingTop) || 0;
+    const main = document.getElementById("dxd-main") ?? document.body;
+    const marker = target ? null : [...main.querySelectorAll("h1, h2, h3, h4, h5, h6, p, li, table, pre:not(.mermaid)")]
+      .find((element) => element.getBoundingClientRect().top >= padding - 1);
+    const before = marker?.getBoundingClientRect().top;
     for (const [index, diagram] of diagrams.entries()) {
       if (!drawings[index].length) continue;
       const figure = document.createElement("div");
@@ -171,6 +201,10 @@
       figure.append(...drawings[index]);
       diagram.replaceWith(figure);
     }
+    if (marker) scrollBy({ top: marker.getBoundingClientRect().top - before, behavior: "instant" });
+    if (!target) return;
+    await stopped();
+    if (!hasMoved && target === addressTarget()) target.scrollIntoView({ behavior: "instant" });
   };
   if (diagrams.length && dataset.mermaid) draw().catch((error) => console.error("The diagrams could not be drawn:", error));
 }
