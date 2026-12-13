@@ -16,7 +16,7 @@ The workflow publishes the site whenever you push to the branch that it names. `
 name: Documentation
 on:
   push:
-    branches: [main]
+    branches: ["main"]
   workflow_dispatch:
 permissions:
   contents: read

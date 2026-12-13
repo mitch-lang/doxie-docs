@@ -1,5 +1,6 @@
 import DoxieDocsCore
 import Foundation
+import Yams
 
 /// Writes a first `doxie.yml`, with the documentation that is already there.
 package struct Starter {
@@ -26,12 +27,17 @@ package struct Starter {
         }
 
         let workflow = workflow()
+        let ignored = missingIgnoredFiles()
         // Before any change, so that nothing is left half done.
-        for path in [".gitignore", Configuration.fileName] + files.keys where !isInside(path) {
+        for path in (ignored.isEmpty ? [] : [".gitignore"]) + [Configuration.fileName] + files.keys where !isInside(path) {
             throw DoxieDocsError("\(root.appendingPathComponent(path).path) leads out of the directory through a symbolic link")
         }
 
-        var written = try addIgnoredFiles() ? [".gitignore"] : []
+        var written: [String] = []
+        if !ignored.isEmpty {
+            try addIgnoredFiles(ignored)
+            written.append(".gitignore")
+        }
         for (path, text) in files.sorted(by: { $0.key < $1.key }) {
             try create(path, text)
             written.append(path)
@@ -91,18 +97,25 @@ package struct Starter {
         return Self.workflow(branch: branch)
     }
 
-    /// A workflow of the repository that already publishes something on GitHub Pages, so that two of them do not take turns.
+    /// A workflow of the repository that already publishes on GitHub Pages, so that two of them do not take turns.
     ///
-    /// That is one with a step that uses an action for Pages, such as `actions/deploy-pages` or `peaceiris/actions-gh-pages`.
+    /// That is one with a step that uses one of the common actions for it.
     package func pagesWorkflow() -> String? {
         let directory = root.appendingPathComponent(".github/workflows")
         let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        let step = /^\s*(-\s+)?uses:\s*["']?[^\s"'#]*pages/.anchorsMatchLineEndings().ignoresCase()
         return files.sorted().filter { $0.hasSuffix(".yml") || $0.hasSuffix(".yaml") }.first { file in
-            let text = (try? String(contentsOf: directory.appendingPathComponent(file), encoding: .utf8)) ?? ""
-            return text.firstMatch(of: step) != nil
+            guard let text = try? String(contentsOf: directory.appendingPathComponent(file), encoding: .utf8),
+                  let workflow = try? Yams.compose(yaml: text) else { return false }
+            return (workflow["jobs"]?.mapping ?? [:]).contains { _, job in
+                (job["steps"]?.sequence ?? []).contains { step in
+                    // Such as actions/deploy-pages@v5
+                    Self.pagesActions.contains(step["uses"]?.string?.split(separator: "@").first?.lowercased() ?? "")
+                }
+            }
         }.map { ".github/workflows/" + $0 }
     }
+
+    private static let pagesActions: Set = ["actions/deploy-pages", "peaceiris/actions-gh-pages", "jamesives/github-pages-deploy-action"]
 
     static func workflow(branch: String) -> String {
         // In a branch filter, these characters make a pattern, and '!' at the start leaves the branch out.
@@ -112,7 +125,7 @@ package struct Starter {
         name: Documentation
         on:
           push:
-            branches: [\(quote(filter))]
+            branches: [\(quoted(filter))]
           workflow_dispatch:
         permissions:
           contents: read
@@ -135,23 +148,28 @@ package struct Starter {
         """
     }
 
-    /// Quotes only where YAML could read something else.
+    /// Quotes only where YAML could read something else. `doxie.yml` takes each value as it is written, even `1.0` or `null`.
     private static func quote(_ text: String) -> String {
-        if text.wholeMatch(of: /\w([\w .\/\-]*\w)?/) != nil { return text }
-        return "\"" + text.replacing("\\", with: "\\\\").replacing("\"", with: "\\\"") + "\""
+        text.wholeMatch(of: /\w([\w .\/\-]*\w)?/) != nil ? text : quoted(text)
     }
 
-    /// Adds the generated files to `.gitignore`. What is in there stays, whatever it is.
-    ///
-    /// - Returns: Whether that was necessary.
-    private func addIgnoredFiles() throws -> Bool {
-        let missing = [("/site/", "site/index.html"), (Generator.outputName, Generator.outputName)].filter { isIgnored($0.1, in: root) == false }.map(\.0)
-        if missing.isEmpty { return false }
+    /// For other programs, which could read `1.10` as a number, or `null` as nothing.
+    private static func quoted(_ text: String) -> String {
+        "\"" + text.replacing("\\", with: "\\\\").replacing("\"", with: "\\\"") + "\""
+    }
+
+    /// The lines for the generated files that `.gitignore` does not have yet, if the directory is in a repository.
+    private func missingIgnoredFiles() -> [String] {
+        [("/site/", "site/index.html"), (Generator.outputName, Generator.outputName)].filter { isIgnored($0.1, in: root) == false }.map(\.0)
+    }
+
+    /// Adds lines to `.gitignore`. What is in there stays, whatever it is.
+    private func addIgnoredFiles(_ missing: [String]) throws {
         let lines = missing.joined(separator: "\n") + "\n"
         let file = root.appendingPathComponent(".gitignore")
         guard FileManager.default.fileExists(atPath: file.path) else {
             try create(".gitignore", lines)
-            return true
+            return
         }
         let handle = try FileHandle(forUpdating: file)
         let size = try handle.seekToEnd()
@@ -162,7 +180,6 @@ package struct Starter {
         }
         try handle.write(contentsOf: Data(((endsLine ? "" : "\n") + lines).utf8))
         try handle.close()
-        return true
     }
 
     /// The article that describes `doxie.yml`.

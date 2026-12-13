@@ -108,12 +108,15 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
 
 @Test func workflowForGitHubPages() throws {
     let workflow = Starter.workflow(branch: "main")
-    #expect(workflow.contains("    branches: [main]\n") && workflow.contains("      - uses: mitch-lang/doxie-docs@\(doxieDocsVersion)\n"))
+    #expect(workflow.contains("    branches: [\"main\"]\n") && workflow.contains("      - uses: mitch-lang/doxie-docs@\(doxieDocsVersion)\n"))
     #expect(Starter.workflow(branch: "a: b").contains("    branches: [\"a: b\"]\n"))
     // Git allows characters that GitHub reads as a pattern. In YAML, each backslash is written twice.
     #expect(Starter.workflow(branch: "!docs").contains("    branches: [\"\\\\!docs\"]\n"))
     #expect(Starter.workflow(branch: "release+1]").contains("    branches: [\"release\\\\+1\\\\]\"]\n"))
     #expect(Starter.workflow(branch: "a!b").contains("    branches: [\"a!b\"]\n"))
+    // Without quotes, YAML would read a number, or nothing.
+    #expect(Starter.workflow(branch: "1.10").contains("    branches: [\"1.10\"]\n"))
+    #expect(Starter.workflow(branch: "null").contains("    branches: [\"null\"]\n"))
     // The documentation shows the same.
     let article = URL(fileURLWithPath: #filePath).appendingPathComponent("../../../Docs/DoxieDocs.docc/PublishingOnGitHubPages.md").standardized
     #expect(try text(article).contains("```yaml\n" + workflow + "```\n"))
@@ -128,16 +131,30 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
 
     // Not if another workflow publishes on GitHub Pages.
     let others = [
-        "pages.yml": "      - uses: actions/deploy-pages@v4\n", "site.yaml": "steps:\n  - name: Publish\n    Uses: \"peaceiris/actions-gh-pages@v4\"\n",
-        "tests.yml": "on:\n  push:\n    branches-ignore: [gh-pages]\n# uses: actions/deploy-pages\npermissions:\n  pages: write\n",
+        "pages.yml": (true, "on: push\njobs:\n  a:\n    steps:\n      - uses: actions/deploy-pages@v4\n"),
+        "site.yaml": (true, "jobs:\n  a: {steps: [run: make]}\n  b:\n    steps:\n      - { name: Publish, uses: \"JamesIves/github-pages-deploy-action@v4\" }\n"),
+        // Mentions of Pages, and another service for websites.
+        "tests.yml": (false, """
+            on:
+              push:
+                branches-ignore: [gh-pages]
+            permissions:
+              pages: write
+            jobs:
+              a:
+                steps:
+                  # - uses: actions/deploy-pages@v4
+                  - uses: cloudflare/pages-action@v1
+            """),
+        "broken.yml": (false, "jobs: [\n"),
     ]
-    for (name, text) in others {
+    for (name, (publishes, text)) in others {
         let other = try directory(["Docs.docc/Docs.md": "", ".github/workflows/\(name)": text])
         try git("init", "--quiet", in: other)
         try git("remote", "add", "origin", "https://github.com/Acme/Kit", in: other)
-        #expect(Starter(root: other).pagesWorkflow() == (name == "tests.yml" ? nil : ".github/workflows/\(name)"))
+        #expect(Starter(root: other).pagesWorkflow() == (publishes ? ".github/workflows/\(name)" : nil), "\(name)")
         let files = try Starter(root: other).create()
-        #expect(files.contains(Starter.workflowFile) == (name == "tests.yml"), "\(name)")
+        #expect(files.contains(Starter.workflowFile) == !publishes, "\(name)")
     }
 }
 
@@ -147,7 +164,7 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     try git("init", "--quiet", "--initial-branch=feature", in: root)
     try git("remote", "add", "origin", "https://github.com/Acme/Kit", in: root)
     #expect(Starter(root: root).branch == "feature")
-    try git("-c", "user.name=A", "-c", "user.email=a@example.org", "commit", "--quiet", "--allow-empty", "-m", "A", in: root)
+    try git("-c", "user.name=A", "-c", "user.email=a@example.org", "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", "A", in: root)
     try git("update-ref", "refs/remotes/origin/master", "HEAD", in: root)
     #expect(Starter(root: root).branch == "master")
     try git("update-ref", "refs/remotes/origin/main", "HEAD", in: root)
@@ -176,6 +193,15 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     #expect(try files(in: empty.appendingPathComponent("elsewhere")) == [".keep"])
     #expect(try FileManager.default.contentsOfDirectory(atPath: empty.appendingPathComponent("project").path).sorted() == [".git", ".gitignore", "Docs"])
     #expect(try text(empty.appendingPathComponent("project/.gitignore")) == "a\n")
+
+    // A .gitignore elsewhere is fine, as long as nothing has to be added.
+    let shared = try directory(["elsewhere/ignore": "a\n", "project/Docs.docc/Docs.md": ""])
+    try FileManager.default.createSymbolicLink(atPath: shared.appendingPathComponent("project/.gitignore").path, withDestinationPath: "../elsewhere/ignore")
+    #expect(try Starter(root: shared.appendingPathComponent("project")).create() == ["doxie.yml"])
+    try git("init", "--quiet", in: shared.appendingPathComponent("project"))
+    try FileManager.default.removeItem(at: shared.appendingPathComponent("project/doxie.yml"))
+    #expect(throws: (any Error).self) { try Starter(root: shared.appendingPathComponent("project")).create() }
+    #expect(try text(shared.appendingPathComponent("elsewhere/ignore")) == "a\n")
 }
 
 @Test func linkToTheSettings() throws {
