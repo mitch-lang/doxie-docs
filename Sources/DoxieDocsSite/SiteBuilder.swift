@@ -59,7 +59,7 @@ package struct SiteBuilder {
         to output: URL, strict: Bool, options: BookOptions, path: String? = ProcessInfo.processInfo.environment["PATH"]
     ) throws -> Outcome {
         // Building takes a while, so a missing program should stop it before.
-        let pandoc = options.epub || options.pdf ? try Pandoc(pdf: options.pdf, path: path) : nil
+        let pandoc = options.epub || options.pdf ? try Pandoc(pdf: options.pdf, strict: strict, path: path) : nil
         return try replace(output) { new, package, work in
             var outcome = Outcome()
             let archives = try build(in: work, package: package, strict: strict, outcome: &outcome)

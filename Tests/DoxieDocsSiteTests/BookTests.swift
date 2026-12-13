@@ -80,7 +80,7 @@ private func brokenLinks(in markdown: String) -> [String] {
     #expect(try text(book.appendingPathComponent("book.css")).contains("@media (prefers-color-scheme: dark)"))
 
     let markdown = try text(book.appendingPathComponent("book.md"))
-    #expect(markdown.hasPrefix("---\ntitle: \"The \\\\<Book>\"\nlang: en\ncss: book.css\ntoc-depth: 2\nlinkcolor: \"#1a5fb4\"\nheader-includes: |\n  ```{=typst}\n  #show table.cell: set par(justify: false)\n  ```\n---\n\n# The Guide {#guide}\n"))
+    #expect(markdown.hasPrefix("---\ntitle: \"The \\\\<Book>\"\nlang: en\ncss: book.css\nlinkcolor: \"#1a5fb4\"\nheader-includes: |\n  ```{=typst}\n  #show table.cell: set par(justify: false)\n  ```\n---\n\n# The Guide {#guide}\n"))
     // The order of the topic groups.
     #expect(markdown.matches(of: /\n# (.+) \{#/).map(\.1) == ["The Guide", "Middle \\& more", "Deep"])
     #expect(brokenLinks(in: markdown) == [])
@@ -129,13 +129,16 @@ private func brokenLinks(in markdown: String) -> [String] {
     """#
     let path = try tools(["mmdc": mmdc, "pandoc": pandoc, "typst": "exit 1"])
     #expect(try buildBook(root, options: .init(epub: true, pdf: true), path: path).pages == 3)
+    #expect(try files(in: root.appendingPathComponent("book")).isSuperset(of: ["book.epub", "book.pdf"]))
+    #expect(try buildBook(root, options: .init(epub: true), path: path, strict: false).pages == 3)
+    // With --strict, a warning from Pandoc, such as about a missing picture, fails the build too.
     #expect(try text(URL(fileURLWithPath: log)) == """
-    pandoc book.md --from=markdown --toc --columns=10000 --output=book.epub
-    pandoc book.md --from=markdown --toc --columns=10000 --pdf-engine=typst --output=book.pdf
+    pandoc book.md --from=markdown --toc --toc-depth=2 --columns=10000 --fail-if-warnings --output=book.epub
+    pandoc book.md --from=markdown --toc --toc-depth=2 --columns=10000 --fail-if-warnings --pdf-engine=typst --output=book.pdf
     typst: \(path)/typst
+    pandoc book.md --from=markdown --toc --toc-depth=2 --columns=10000 --output=book.epub
 
     """)
-    #expect(try files(in: root.appendingPathComponent("book")).isSuperset(of: ["book.epub", "book.pdf"]))
 
     // A missing program stops the build before it starts.
     try FileManager.default.removeItem(at: root.appendingPathComponent("book"))
@@ -164,11 +167,32 @@ private func brokenLinks(in markdown: String) -> [String] {
     let yaml = "book:\n  title: \"1. Book\"\n  author: A \"B\" C\n  cover: cover.PNG\ndocs:\n  - catalog: Guide.docc\n"
     #expect(try buildBook(root, yaml).pages == 3)
     let markdown = try text(root.appendingPathComponent("book/book.md"))
-    #expect(markdown.hasPrefix("---\ntitle: \"1\\\\. Book\"\nauthor: \"A \\\"B\\\" C\"\nlang: en\ncss: book.css\ntoc-depth: 2\nlinkcolor: \"#1a5fb4\"\nheader-includes: |\n  ```{=typst}\n  #show table.cell: set par(justify: false)\n  ```\ncover-image: \"cover.png\"\n---\n"))
+    #expect(markdown.hasPrefix("---\ntitle: \"1\\\\. Book\"\nauthor: \"A \\\"B\\\" C\"\nlang: en\ncss: book.css\nlinkcolor: \"#1a5fb4\"\nheader-includes: |\n  ```{=typst}\n  #show table.cell: set par(justify: false)\n  ```\ncover-image: \"cover.png\"\n---\n"))
     #expect(try text(root.appendingPathComponent("book/cover.png")) == "picture")
+
+    // Moved into the book, a relative symbolic link would lead nowhere.
+    try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("link.png").path, withDestinationPath: "cover.PNG")
+    #expect(try buildBook(root, "book:\n  cover: link.png\ndocs:\n  - catalog: Guide.docc\n").pages == 3)
+    #expect(try text(root.appendingPathComponent("book/cover.png")) == "picture")
+    #expect(!root.appendingPathComponent("book/cover.png").isSymbolicLink)
 
     let error = #expect(throws: (any Error).self) { try buildBook(root, "book:\n  cover: nothing.png\ndocs:\n  - catalog: Guide.docc\n") }
     #expect("\(try #require(error))".contains("'book': there is no file "))
+}
+
+/// An archive can come from somebody else. A symbolic link in it could lead to private files, which Pandoc would put into the
+/// book.
+@Test func symbolicLinksInArchives() throws {
+    let root = try directory(guide(["private/picture.svg": svg("red"), "private/picture~dark.svg": svg("red")]))
+    try run(doccCommand() + ["convert", "Guide.docc", "--output-dir", "Guide.doccarchive"], in: root, log: .standardError)
+    let images = root.appendingPathComponent("Guide.doccarchive/images/Guide")
+    try FileManager.default.removeItem(at: images)
+    try FileManager.default.createSymbolicLink(at: images, withDestinationURL: root.appendingPathComponent("private"))
+    let outcome = try buildBook(root, "docs:\n  - archive: Guide.doccarchive\n", path: tools([:]), strict: false)
+    #expect(outcome.warnings.filter { $0.contains("picture") } == [
+        "/documentation/guide: the file images/Guide/picture.svg is missing", "/documentation/guide: the file images/Guide/picture~dark.svg is missing",
+    ])
+    #expect(try !files(in: root.appendingPathComponent("book")).contains { $0.hasPrefix("images/") })
 }
 
 /// Pages of symbols are only chapters if asked for. Otherwise, links to them lead to the website.

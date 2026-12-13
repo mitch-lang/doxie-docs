@@ -4,8 +4,9 @@ import Testing
 
 /// The book contains `/documentation/kit`, `/documentation/kit/page`, and `/documentation/kit/other`. The documentation also
 /// has `/documentation/kit/symbol`, which the book leaves out.
-private func book(siteURL: String? = nil, drawsDiagrams: Bool = false) throws -> BookIndex {
+private func book(siteURL: String? = nil, drawsDiagrams: Bool = false, directoryURLs: Bool = true) throws -> BookIndex {
     let yaml = "site_name: Kit\ndocs:\n  - catalog: Kit.docc\n" + (siteURL.map { "site_url: \($0)\n" } ?? "")
+        + (directoryURLs ? "" : "directory_urls: false\n")
     let chapters = ["/documentation/kit", "/documentation/kit/page", "/documentation/kit/other"]
     return BookIndex(chapters: chapters, pages: chapters + ["/documentation/kit/symbol"], configuration: try Configuration(yaml: yaml), drawsDiagrams: drawsDiagrams)
 }
@@ -55,6 +56,9 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         // Pandoc would make dashes and an ellipsis of these.
         #expect(MarkdownRenderer.escape("a-b a--b a---b 1.5 a... b. c") == #"a-b a\-\-b a\-\-\-b 1.5 a\.\.\. b. c"#)
         #expect(MarkdownRenderer.escape("Größe – “quoted” 'single' ✓") == "Größe – “quoted” 'single' ✓")
+        // A link could follow.
+        #expect(MarkdownRenderer.escape("Wow! Wow!") == #"Wow! Wow\!"#)
+        #expect(MarkdownRenderer.headingText("C# #1") == ##"C\# \#1"##)
     }
 
     @Test(arguments: [
@@ -74,12 +78,16 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
             text("a"), text("\\n"), #"{"type": "codeVoice", "code": "b`c"}"#, text(" "), span("emphasis", text(" c "), span("strong", text("d"))),
             text(" "), span("strikethrough", text("e")), text(" "), span("subscript", text("f g")), text(" "), span("superscript", text("h")),
             text(" "), span("newTerm", text("i")), text("\\n"), text("1. j "), #"{"type": "codeVoice", "code": "`k`"}"#, span("emphasis"), text("\\n"),
+            text("See!"), #"{"type": "reference", "identifier": "o", "isActive": true}"#, text(" "),
+            span("superscript", #"{"type": "reference", "identifier": "o", "isActive": true}"#),
         ]
         // Emphasis cannot start or end with a space, and a line break at the end would be a backslash.
-        #expect(try markdown(#"{"type": "paragraph", "inlineContent": [\#(content.joined(separator: ","))]}"#) == """
+        // Pandoc would make an image of `!` and a link.
+        #expect(try markdown(#"{"type": "paragraph", "inlineContent": [\#(content.joined(separator: ","))]}"#, references: topic("o", "/documentation/kit/other")) == """
         a\\
         ``b`c``  *c **d*** ~~e~~ ~f\\ g~ ^h^ *i*\\
-        1\\. j `` `k` ``
+        1\\. j `` `k` ``\\
+        See\\![Title \\<o>](#kit-other) ^Title\\ \\<o>^
 
         """)
     }
@@ -102,6 +110,9 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         ###### Learn C \\# {#kit-page--learn-c}
 
         """)
+        // Otherwise, the title would end before `#`.
+        let title = try chapter(#""primaryContentSections": []"#, metadata: #""title": "About C#""#)
+        #expect(title.markdown.hasPrefix("# About C\\# {#kit-page}\n"))
     }
 
     @Test func code() throws {
@@ -248,6 +259,25 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
             == "a ![](images/a.png)\n")
         // Pandoc would download it.
         #expect(try markdown(alone, references: media("image", ("https://example.com/a.png", "1x"))) == "[https://example.com/a.png](https://example.com/a.png)\n")
+
+        // Pandoc decodes the path of a file.
+        let encoded = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(alone)]}]"#,
+                                  references: media("image", ("/images/a%25b%23%C3%A4.png", "1x"), ("/images/d%2520.png", "1x dark")))
+        #expect(encoded.markdown.hasSuffix(#"\#n![](images/a%25b%23%C3%A4.png){.light-only}`<img src="images/d%2520.png" alt="" class="dark-only" />`{=html}\#n"#))
+        #expect(encoded.renderer.files == ["images/a%b#ä.png", "images/d%20.png"])
+
+        // Pandoc would put any file into the book.
+        for url in ["/images/../../secret.png", "/images/%2E%2E/secret.png", "/images//../secret.png", "/"] {
+            let outside = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(alone)]}]"#,
+                                      references: media("image", (url, "1x"), ("/images/../d.png", "1x dark"), extra: #""alt": "A", "#))
+            #expect(outside.markdown.hasSuffix("\nA\n"), "\(url)")
+            #expect(outside.renderer.files == [])
+            #expect(outside.renderer.warnings.first?.hasSuffix("because its path could lead outside the documentation") == true)
+        }
+        let darkOutside = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(alone)]}]"#,
+                                      references: media("image", ("/images/l.png", "1x"), ("/images/./d.png", "1x dark")))
+        #expect(darkOutside.markdown.hasSuffix("\n![](images/l.png)\\ \n"))
+        #expect(darkOutside.renderer.warnings == ["the file 'images/./d.png' is left out, because its path could lead outside the documentation"])
     }
 
     @Test func videos() throws {
@@ -289,6 +319,11 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(try markdown(link("w"), references: web("/downloads/a.zip?b#c"), book: site()) == "[x](https://example.org/kit/downloads/a.zip?b#c)\n")
         #expect(try markdown(link("w"), references: web("../other/")) == "[x](#kit-other)\n")
         #expect(try markdown(link("w"), references: web("/downloads/a.zip")) == "x\n")
+        // With `directory_urls: false`, the website adds `.html`, but a link can name the page as DocC does.
+        func flat() throws -> BookIndex { try book(siteURL: "https://example.org/kit", directoryURLs: false) }
+        #expect(try markdown(link("w"), references: web("/documentation/kit/other#Top"), book: flat()) == "[x](#kit-other)\n")
+        #expect(try markdown(link("w"), references: web("/documentation/kit/other.html"), book: flat()) == "[x](#kit-other)\n")
+        #expect(try markdown(link("w"), references: web("/documentation/kit/symbol"), book: flat()) == "[x](https://example.org/kit/documentation/kit/symbol.html)\n")
         let unsafe = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(link("w"))]}]"#, references: web("javascript:alert(1)"))
         #expect(unsafe.markdown.hasSuffix("\nx\n"))
         #expect(unsafe.renderer.warnings == ["the link to 'javascript:alert(1)' is left out, because it can run code"])

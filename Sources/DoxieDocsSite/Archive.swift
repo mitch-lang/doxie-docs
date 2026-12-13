@@ -49,6 +49,20 @@ struct NavigationNode: Decodable {
     var children: [NavigationNode]?
 }
 
+extension Archive {
+    /// The pictures, videos and downloads, by their paths in the archive. They are all inside: the walk does not follow
+    /// symbolic links to directories, and an archive can come from somebody else.
+    func files() -> [String: URL] {
+        var files: [String: URL] = [:]
+        for folder in ["images", "videos", "downloads"] {
+            let directory = url.appendingPathComponent(folder)
+            guard !directory.isSymbolicLink else { continue }
+            for file in contents(of: directory).files { files[path(of: file, in: url)] = file }
+        }
+        return files
+    }
+}
+
 /// The links to other websites on all pages, by their identifier.
 ///
 /// DocC leaves out the URL and the text of a link in the first paragraph of an article, but includes them in the pages that

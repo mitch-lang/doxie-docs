@@ -42,8 +42,7 @@ final class MarkdownRenderer {
     /// - Parameter anchor: As DocC writes it, with percent encoding. A link has it without.
     private func heading(_ level: Int, _ text: String, anchor: String) -> String {
         let id = book.heading(on: path, anchor: anchor.removingPercentEncoding ?? anchor)
-        // Otherwise, `#` at the end would close the heading.
-        return String(repeating: "#", count: level) + " \(Self.escape(text).replacing("#", with: "\\#")) {#\(id)}"
+        return String(repeating: "#", count: level) + " \(Self.headingText(text)) {#\(id)}"
     }
 
     /// Blocks, with a blank line between them.
@@ -56,7 +55,7 @@ extension MarkdownRenderer {
     private func header() -> [String] {
         let title = node.metadata.title ?? ""
         let isSymbol = node.kind == "symbol" && node.metadata.symbolKind != "module"
-        var chunks = ["# \(isSymbol ? Self.code(title) : Self.escape(title)) {#\(book.heading(on: path, anchor: nil))}"]
+        var chunks = ["# \(isSymbol ? Self.code(title) : Self.headingText(title)) {#\(book.heading(on: path, anchor: nil))}"]
         if isSymbol, let role = node.metadata.roleHeading { chunks.append("*\(Self.escape(role))*") }
         if let abstract = node.abstract { chunks.append(paragraph(abstract)) }
         let platforms = (node.metadata.platforms ?? []).compactMap(availability)
@@ -338,7 +337,8 @@ extension MarkdownRenderer {
         let scale = light.traits.first { $0.hasSuffix("x") }
         let darkVariants = media.variants.filter { $0.traits.contains("dark") && $0.url.hasPrefix("/") }
         let dark = darkVariants.first { $0.traits.first { $0.hasSuffix("x") } == scale } ?? darkVariants.first
-        return picture(file(light.url), dark: dark.map { file($0.url) }, alt: alt, alone: alone)
+        guard let file = file(light.url) else { return Self.escape(alt) }
+        return picture(file, dark: dark.flatMap { self.file($0.url) }, alt: alt, alone: alone)
     }
 
     /// An image that a reader in dark mode sees in its dark variant.
@@ -349,12 +349,12 @@ extension MarkdownRenderer {
     ///   - light: The path of the file in the book.
     ///   - alone: Whether the image is the only content of a paragraph.
     private func picture(_ light: String, dark: String?, alt: String, alone: Bool) -> String {
-        let image = "![\(Self.escape(alt))](\(Self.destination(light)))"
+        let image = "![\(Self.escape(alt))](\(Self.destination(ofFile: light)))"
         guard let dark, dark != light else {
             // Otherwise, Pandoc would show the alternative text as a caption.
             return alone ? image + "\\ " : image
         }
-        let html: HTML = "<img src=\"\(Self.destination(dark))\" alt=\"\(alt)\" class=\"dark-only\" />"
+        let html: HTML = "<img src=\"\(Self.destination(ofFile: dark))\" alt=\"\(alt)\" class=\"dark-only\" />"
         return image + "{.light-only}" + Self.code(html.source) + "{=html}"
     }
 
@@ -366,7 +366,7 @@ extension MarkdownRenderer {
         // A book cannot play it, but can show its first picture, and lead to the website.
         var chunks: [String] = []
         if let poster = media.poster, case .image(let image)? = node.references?[poster] { chunks.append(self.image(image, alone: true)) }
-        let address = url.hasPrefix("/") ? book.address(ofFile: file(url, copy: false)) : url
+        let address = url.hasPrefix("/") ? file(url, copy: false).flatMap(book.address(ofFile:)) : url
         if let address, !runsCode(address) { chunks.append("[\(Self.escape(media.alt ?? "Video"))](\(Self.destination(address)))") }
         chunks.append(caption(video.metadata) ?? "")
         return Self.join(chunks)
@@ -375,9 +375,14 @@ extension MarkdownRenderer {
     /// - Parameters:
     ///   - url: The path of a file in the archive.
     ///   - copy: Whether the book needs the file.
-    /// - Returns: The path in the book and in the archive.
-    private func file(_ url: String, copy: Bool = true) -> String {
+    /// - Returns: The path in the book and in the archive, or `nil` if it could lead elsewhere. Pandoc reads the files that the
+    ///   book shows, and an archive can come from somebody else.
+    private func file(_ url: String, copy: Bool = true) -> String? {
         let file = String((url.removingPercentEncoding ?? url).drop { $0 == "/" })
+        guard !file.split(separator: "/", omittingEmptySubsequences: false).contains(where: { ["", ".", ".."].contains($0) }) else {
+            warn("the file '\(file)' is left out, because its path could lead outside the documentation")
+            return nil
+        }
         if copy { files.insert(file) }
         return file
     }
@@ -412,10 +417,21 @@ extension MarkdownRenderer {
             case .text(let text), .code(let text): text
             case .emphasis(let content), .strong(let content), .strikethrough(let content), .subscript(let content),
                  .superscript(let content), .newTerm(let content): plainText(content)
-            case .reference(let link): link.overridingTitle ?? ""
+            case .reference(let link):
+                link.overridingTitleInlineContent.map(plainText) ?? link.overridingTitle ?? plainTitle(link.identifier)
             case .image, .unsupported: ""
             }
         }.joined()
+    }
+
+    private func plainTitle(_ identifier: String) -> String {
+        switch node.references?[identifier] ?? findLink(identifier) {
+        case .topic(let topic): topic.title
+        case .link(let url, let title, let content): content.map(plainText) ?? title ?? url
+        case .download(let url): url
+        case .unresolvable(let title): title
+        case .image, .video, .unsupported, nil: ""
+        }
     }
 
     private func reference(_ reference: Inline.Link) -> String {
@@ -442,7 +458,7 @@ extension MarkdownRenderer {
             return "[\(text)](\(Self.destination(address)))"
         case .download(let url):
             let text = text ?? Self.escape(url)
-            let address = url.hasPrefix("/") ? book.address(ofFile: file(url, copy: false)) : self.address(url)
+            let address = url.hasPrefix("/") ? file(url, copy: false).flatMap(book.address(ofFile:)) : self.address(url)
             guard !isUnsafe(url), let address else { return text }
             return "[\(text)](\(Self.destination(address)))"
         case .unresolvable(let title):
@@ -495,7 +511,9 @@ extension MarkdownRenderer {
         while let character = next {
             next = characters.next()
             let isRepeated = (character == "-" || character == ".") && (previous == character || next == character)
-            if isRepeated || "\\`*_{}[]<$@^~|&".contains(character) { escaped.append("\\") }
+            // At the end, `!` would make an image of a link that follows.
+            let isLast = character == "!" && next == nil
+            if isRepeated || isLast || "\\`*_{}[]<$@^~|&".contains(character) { escaped.append("\\") }
             escaped.append(character)
             previous = character
         }
@@ -567,6 +585,18 @@ extension MarkdownRenderer {
     private static func spaceless(_ text: String) -> String {
         escape(text).replacing(/\s/, with: "\\ ")
     }
+
+    /// Text for a heading, which would end before a `#` at the end.
+    static func headingText(_ text: String) -> String {
+        escape(text).replacing("#", with: "\\#")
+    }
+
+    /// The path of a file in the book as a URL. Pandoc decodes it, so `%` and `#` in a name have to be encoded too.
+    static func destination(ofFile path: String) -> String {
+        path.addingPercentEncoding(withAllowedCharacters: fileCharacters) ?? path
+    }
+
+    private static let fileCharacters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~/")
 
     /// The URL of a link or an image, which cannot contain spaces or unbalanced parentheses.
     static func destination(_ url: String) -> String {

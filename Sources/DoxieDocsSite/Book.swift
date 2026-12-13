@@ -63,9 +63,10 @@ struct Book {
         }
         try Data(text.utf8).write(to: directory.appendingPathComponent(Self.fileName))
         try Data(PackageResources.book_css).write(to: directory.appendingPathComponent(Self.styleSheet))
+        var archiveFiles: [URL: [String: URL]] = [:]
         for (page, archive, file) in files {
-            let original = archive.url.appendingPathComponent(file)
-            guard FileManager.default.fileExists(atPath: original.path) else {
+            if archiveFiles[archive.url] == nil { archiveFiles[archive.url] = archive.files() }
+            guard let original = archiveFiles[archive.url]?[file] else {
                 result.warnings.append("\(page): the file \(file) is missing")
                 continue
             }
@@ -113,14 +114,15 @@ struct Book {
         lines.append("lang: en")
         if let siteURL = configuration.siteURL { lines.append("identifier: \(value(siteURL))") }
         lines.append("css: \(Self.styleSheet)")
-        // The contents list the chapters and their sections, not every group of topics.
-        lines.append("toc-depth: 2")
         // For the PDF: links look like links, and table cells are not justified, which leaves gaps between words.
         lines.append("linkcolor: \"#1a5fb4\"")
         lines += ["header-includes: |", "  ```{=typst}", "  #show table.cell: set par(justify: false)", "  ```"]
         if let cover = configuration.book.cover {
-            let file = root.appending(cover)
-            guard FileManager.default.fileExists(atPath: file.path), !isDirectory(file) else { throw DoxieDocsError("'book': there is no file \(file.path)") }
+            // Moved into the book, a relative symbolic link would lead nowhere.
+            let file = root.appending(cover).resolvingSymlinksInPath()
+            guard FileManager.default.fileExists(atPath: file.path), !isDirectory(file) else {
+                throw DoxieDocsError("'book': there is no file \(root.appending(cover).path)")
+            }
             let name = "cover." + file.pathExtension.lowercased()
             try FileManager.default.copyItem(at: file, to: directory.appendingPathComponent(name))
             lines.append("cover-image: \(quoted(name))")
@@ -191,8 +193,13 @@ final class BookIndex {
 
     func hasPage(_ page: String) -> Bool { pages.contains(page) }
 
-    /// The page that a link to a file of the website leads to.
-    func page(atFile file: String) -> String? { files[file] ?? files[file + "/index.html"] }
+    /// The page that a link to a file of the website leads to. The link can also name the page as DocC does, without the
+    /// `.html` that the website adds with `directory_urls: false`.
+    func page(atFile file: String) -> String? {
+        if let page = files[file] ?? files[file + "/index.html"] { return page }
+        let page = "/" + file.replacing(/\/index\.html$/, with: "")
+        return hasPage(page) ? page : nil
+    }
 
     /// The ID of a chapter, or of a heading in it.
     ///
@@ -282,24 +289,30 @@ final class BookIndex {
 struct Pandoc {
     private let pandoc: URL
     private let typst: URL?
+    private let strict: Bool
 
     /// - Parameters:
     ///   - pdf: Whether to make a PDF, which needs [Typst](https://typst.app) too.
+    ///   - strict: Whether a warning, such as about a missing picture, makes Pandoc fail.
     ///   - path: The directories to look in, as in the environment variable `PATH`.
-    init(pdf: Bool, path: String? = ProcessInfo.processInfo.environment["PATH"]) throws {
+    init(pdf: Bool, strict: Bool, path: String? = ProcessInfo.processInfo.environment["PATH"]) throws {
         guard let pandoc = executable("pandoc", path: path) else {
             throw DoxieDocsError("EPUB and PDF files need Pandoc; install it as https://pandoc.org/installing.html describes, or leave out --epub and --pdf")
         }
         self.pandoc = pandoc
+        self.strict = strict
         typst = executable("typst", path: path)
         if pdf, typst == nil {
             throw DoxieDocsError("PDF files need Typst; install it as https://github.com/typst/typst#installation describes, or leave out --pdf")
         }
     }
 
-    /// The options for both formats. With a long line in a table, Pandoc would make all columns the same width, unless it
-    /// counts lines as shorter than they are.
-    private var options: [String] { [pandoc.path, Book.fileName, "--from=markdown", "--toc", "--columns=10000"] }
+    /// The options for both formats. The contents list the chapters and their sections, not every group of topics. With a
+    /// long line in a table, Pandoc would make all columns the same width, unless it counts lines as shorter than they are.
+    private var options: [String] {
+        [pandoc.path, Book.fileName, "--from=markdown", "--toc", "--toc-depth=2", "--columns=10000"]
+            + (strict ? ["--fail-if-warnings"] : [])
+    }
 
     /// Writes `book.epub` next to the Markdown file.
     func epub(_ book: URL, log: FileHandle) throws {
