@@ -17,6 +17,7 @@ final class MarkdownRenderer {
     private(set) var warnings: [String] = []
     /// Whether the content is the abstract of another page. DocC does not say where the images of that page are.
     private var isQuoting = false
+    private var listDepth = 0
 
     /// - Parameters:
     ///   - archiveFile: The file in the archive at a path such as `images/a.png`, if it is there.
@@ -198,7 +199,10 @@ extension MarkdownRenderer {
         case .aside(let aside):
             return self.aside(aside.name ?? aside.style.capitalized, blocks(aside.content))
         case .orderedList(let list):
-            return items(list, marker: { "\((list.start ?? 1) + $0)." })
+            let start = list.start ?? 1
+            // Pandoc's Markdown reader starts a list inside a list item at 1, so the book's filter sets where it starts.
+            if listDepth > 0, start != 1 { return items(list, marker: { "\(1 + $0)." }, start: start) }
+            return items(list, marker: { "\(start + $0)." })
         case .unorderedList(let list):
             return items(list, marker: { _ in "-" })
         case .termList(let terms):
@@ -245,16 +249,25 @@ extension MarkdownRenderer {
         return Self.fenced(code, language: language)
     }
 
-    /// - Parameter marker: The marker of the item at an index, such as `-` or `3.`.
-    private func items(_ list: Block.List, marker: (Int) -> String) -> String {
+    /// - Parameters:
+    ///   - marker: The marker of the item at an index, such as `-` or `3.`.
+    ///   - start: The number of the first item, for the book's filter, which sets it.
+    private func items(_ list: Block.List, marker: (Int) -> String, start: Int? = nil) -> String {
         // DocC does not tell whether there were blank lines between the items, so only items with more than a line of text
         // are apart.
         let isTight = list.items.allSatisfy { $0.content.isTight }
+        listDepth += 1
+        defer { listDepth -= 1 }
         let items = list.items.enumerated().map { index, item -> String in
             let marker = marker(index)
             let first = marker + String(repeating: " ", count: max(1, 4 - marker.count))
             let checkbox = item.checked.map { $0 ? "[x] " : "[ ] " } ?? ""
-            let content = isTight ? self.item(item.content) : blocks(item.content)
+            var content = isTight ? self.item(item.content) : blocks(item.content)
+            if index == 0, let start {
+                // In front of a paragraph, or else in a paragraph of its own, which the filter removes.
+                let span = "[]{start=\"\(start)\"}"
+                if case .paragraph? = item.content.first { content = span + content } else { content = span + (content.isEmpty ? "" : "\n\n" + content) }
+            }
             let text = content.isEmpty ? String(checkbox.dropLast()) : checkbox + content
             return Self.prefixed(text, first: first, rest: String(repeating: " ", count: first.count))
         }
@@ -600,9 +613,21 @@ extension MarkdownRenderer {
     static func code(_ code: String) -> String {
         let code = code.replacing("\n", with: " ")
         if code.isEmpty { return "" }
+        // Pandoc's Markdown reader would drop spaces at the ends, so the book writes such code for each format.
+        if code.first!.isWhitespace || code.last!.isWhitespace {
+            let html: HTML = "<code>\(code)</code>"
+            let typst = "#raw(\"" + code.replacing("\\", with: "\\\\").replacing("\"", with: "\\\"") + "\");"
+            return raw(html.source, format: "html") + raw(typst, format: "typst")
+        }
         let fence = String(repeating: "`", count: longestRun(of: "`", in: code) + 1)
         let space = code.hasPrefix("`") || code.hasSuffix("`") ? " " : ""
         return fence + space + code + space + fence
+    }
+
+    /// Text that Pandoc only puts into one format. Both kinds start and end with other characters than a backtick.
+    private static func raw(_ text: String, format: String) -> String {
+        let fence = String(repeating: "`", count: longestRun(of: "`", in: text) + 1)
+        return fence + text + fence + "{=\(format)}"
     }
 
     static func fenced(_ code: String, language: String) -> String {

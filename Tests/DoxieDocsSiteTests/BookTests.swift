@@ -73,7 +73,7 @@ private func brokenLinks(in markdown: String) -> [String] {
 
     let book = root.appendingPathComponent("book")
     #expect(try files(in: book) == [
-        ".doxiedocs", "book.md", "book.css", "images/Guide/picture.svg", "images/Guide/picture~dark.svg",
+        ".doxiedocs", "book.md", "book.css", "book.lua", "images/Guide/picture.svg", "images/Guide/picture~dark.svg",
         "diagrams/diagram-1.png", "diagrams/diagram-1-dark.png",
     ])
     #expect(try text(book.appendingPathComponent("diagrams/diagram-1.png")) == "default\n")
@@ -175,10 +175,10 @@ func booksOutsideTheDocumentation(output: String) throws {
     #expect(try buildBook(root, options: .init(epub: true), path: path, strict: false).pages == 3)
     // With --strict, a warning from Pandoc, such as about a missing picture, fails the build too.
     #expect(try text(URL(fileURLWithPath: log)) == """
-    pandoc book.md --from=markdown --toc --toc-depth=2 --columns=10000 --preserve-tabs --fail-if-warnings --output=book.epub
-    pandoc book.md --from=markdown --toc --toc-depth=2 --columns=10000 --preserve-tabs --fail-if-warnings --pdf-engine=typst --output=book.pdf
+    pandoc book.md --from=markdown --toc --toc-depth=2 --columns=10000 --preserve-tabs --lua-filter=book.lua --fail-if-warnings --output=book.epub
+    pandoc book.md --from=markdown --toc --toc-depth=2 --columns=10000 --preserve-tabs --lua-filter=book.lua --fail-if-warnings --pdf-engine=typst --output=book.pdf
     typst: \(path)/typst
-    pandoc book.md --from=markdown --toc --toc-depth=2 --columns=10000 --preserve-tabs --output=book.epub
+    pandoc book.md --from=markdown --toc --toc-depth=2 --columns=10000 --preserve-tabs --lua-filter=book.lua --output=book.epub
 
     """)
 
@@ -347,8 +347,9 @@ func textStaysText(text: String) throws {
 }
 
 /// A guide without diagrams, because the tool for them is not real here.
-private func guideWithoutDiagrams() throws -> URL {
-    try directory(guide(["Guide.docc/Guide.md": guide()["Guide.docc/Guide.md"]!.replacing(/```mermaid[^`]*```\n/, with: "")]))
+/// Mermaid's tool is not needed, which would download a browser.
+private func guideWithoutDiagrams(_ files: [String: String] = [:]) throws -> URL {
+    try directory(guide(files.merging(["Guide.docc/Guide.md": guide()["Guide.docc/Guide.md"]!.replacing(/```mermaid[^`]*```\n/, with: "")]) { $1 }))
 }
 
 /// Pandoc makes an EPUB with both variants of the picture.
@@ -366,6 +367,8 @@ func epub() throws {
     #expect(files.filter { $0.contains("/media/") }.count == 2)
     let css = try files.filter { $0.hasSuffix(".css") }.map { try output(of: ["unzip", "-p", epub, $0], in: book, log: .standardError) }.joined()
     #expect(css.contains("prefers-color-scheme: dark"))
+    // Browsers would join the spaces in code.
+    #expect(css.contains("pre, code, pre > code.sourceCode {\n  white-space: pre-wrap;"))
     // Pandoc would turn the tab in the code into spaces.
     #expect(xhtml.contains("\t<span"))
     // Pandoc's colors for code are unreadable in dark mode, so the style sheet replaces all of them.
@@ -379,13 +382,35 @@ func epub() throws {
     }
 }
 
+/// Pandoc's Markdown reader starts a list inside a list item at 1, which the book's filter changes, and drops spaces at the ends of
+/// code.
+@Test(.enabled(if: hasPandoc, "Pandoc is not installed"))
+func numbersAndSpaces() throws {
+    let deep = "# Deep\n\nFar down.\n\n- a\n\n  3. c\n  4. d\n\n- b\n\n  3. ```\n     x\n     ```\n\n- e\n\n  1. f\n\nCode: ` foo`, `a  ` and ` \"\\`.\n"
+    let root = try guideWithoutDiagrams(["Guide.docc/Deep.md": deep])
+    #expect(try buildBook(root, path: path, strict: false).errors == [])
+    let book = root.appendingPathComponent("book")
+    func convert(_ format: String) throws -> String {
+        try run([executable("pandoc", path: path)!.path, "book.md", "--from=markdown", "--lua-filter=book.lua", "--wrap=none", "--to=\(format)", "--output=out"], in: book, log: .standardError)
+        return try text(book.appendingPathComponent("out"))
+    }
+    let html = try convert("html")
+    #expect(html.matches(of: /<ol start="3"/).count == 2)
+    #expect(html.contains("<ol type=\"1\">\n<li>f</li>"))
+    #expect(!html.contains("start=\"3\"><li></li>") && !html.contains("data-start"))
+    #expect(html.contains(#"<code> foo</code>, <code>a  </code> and <code> &quot;\</code>"#))
+    let typst = try convert("typst")
+    #expect(typst.matches(of: /start: 3/).count == 2)
+    #expect(typst.contains(#"#raw(" foo");, #raw("a  "); and #raw(" \"\\");"#))
+}
+
 /// Pandoc puts a table into a figure, which Typst keeps on one page, unless the book says otherwise. The rows on the next pages
 /// would be drawn on top of each other.
 @Test(.enabled(if: hasPandoc && hasTypst, "Pandoc or Typst is not installed"))
 func longTables() throws {
     func pages(rows: Int) throws -> Int {
         let table = "| a | b |\n|---|---|\n" + (1...rows).map { "| row \($0) | value \($0) |\n" }.joined()
-        let root = try directory(guide(["Guide.docc/Deep.md": "# Deep\n\nA table.\n\n" + table]))
+        let root = try guideWithoutDiagrams(["Guide.docc/Deep.md": "# Deep\n\nA table.\n\n" + table])
         #expect(try buildBook(root, options: .init(pdf: true), path: path, strict: false).errors == [])
         let pdf = String(decoding: try Data(contentsOf: root.appendingPathComponent("book/book.pdf")), as: UTF8.self)
         return pdf.matches(of: /\/Type\s*\/Page\b/).count

@@ -190,6 +190,24 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         """)
         #expect(try markdown(#"{"type": "unorderedList", "items": [{"checked": true, "content": [\#(paragraph("a"))]}, {"checked": false, "content": []}]}"#)
             == "-   [x] a\n-   [ ]\n")
+        // Pandoc's Markdown reader starts a list inside a list item at 1, so the book's filter starts it where the span says.
+        let continued = list("orderedList", [paragraph("c"), paragraph("d")], #", "start": 3"#)
+        #expect(try markdown(list("unorderedList", [paragraph("a") + ", " + continued])) == """
+        -   a
+            1.  []{start="3"}c
+            2.  d
+
+        """)
+        #expect(try markdown(list("unorderedList", [list("orderedList", [code], #", "start": 3"#)])) == """
+        -   1.  []{start="3"}
+
+                ```
+                x
+
+                y
+                ```
+
+        """)
         // Otherwise, they would become one list.
         #expect(try markdown(list("orderedList", [paragraph("a")]) + ", " + list("orderedList", [paragraph("b")])) == "1.  a\n\n<!-- -->\n\n1.  b\n")
         #expect(try markdown(list("orderedList", [paragraph("a")]) + ", " + list("unorderedList", [paragraph("b")])) == "1.  a\n\n-   b\n")
@@ -403,6 +421,13 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         let unsafe = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(link("w"))]}]"#, references: web("javascript:alert(1)"))
         #expect(unsafe.markdown.hasSuffix("\nx\n"))
         #expect(unsafe.renderer.warnings == ["the link to 'javascript:alert(1)' is left out, because it can run code"])
+    }
+
+    /// Pandoc's Markdown reader would drop the spaces at the ends, so the book writes such code for each format.
+    @Test func codeWithSpacesAtTheEnds() {
+        #expect(MarkdownRenderer.code(" a`b") == #"``<code> a`b</code>``{=html}``#raw(" a`b");``{=typst}"#)
+        #expect(MarkdownRenderer.code("<\"\\> ") == #"`<code>&lt;&quot;\&gt; </code>`{=html}`#raw("<\"\\> ");`{=typst}"#)
+        #expect(MarkdownRenderer.code("a b") == "`a b`")
     }
 
     @Test func anchors() throws {

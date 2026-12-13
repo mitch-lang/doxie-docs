@@ -7,6 +7,7 @@ import Foundation
 struct Book {
     static let fileName = "book.md"
     static let styleSheet = "book.css"
+    static let filter = "book.lua"
 
     private let configuration: Configuration
     private let root: URL
@@ -70,6 +71,7 @@ struct Book {
         }
         try Data(index.resolvingLinks(in: text).utf8).write(to: directory.appendingPathComponent(Self.fileName))
         try Data(PackageResources.book_css).write(to: directory.appendingPathComponent(Self.styleSheet))
+        try Data(PackageResources.book_lua).write(to: directory.appendingPathComponent(Self.filter))
         for (page, file) in files {
             result.warnings += try copy(file, to: path(of: file, in: owners[page]!.url), in: directory)
         }
@@ -343,9 +345,9 @@ struct Pandoc {
 
     /// The options for both formats. The contents list the chapters and their sections, not every group of topics. With a
     /// long line in a table, Pandoc would make all columns the same width, unless it counts lines as shorter than they are. Code
-    /// keeps its tabs, which can matter.
+    /// keeps its tabs, which can matter. The filter puts in what Pandoc's Markdown cannot say.
     private var options: [String] {
-        [pandoc.path, Book.fileName, "--from=markdown", "--toc", "--toc-depth=2", "--columns=10000", "--preserve-tabs"]
+        [pandoc.path, Book.fileName, "--from=markdown", "--toc", "--toc-depth=2", "--columns=10000", "--preserve-tabs", "--lua-filter=\(Book.filter)"]
             + (strict ? ["--fail-if-warnings"] : [])
     }
 

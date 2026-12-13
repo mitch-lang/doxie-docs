@@ -30,8 +30,10 @@ This writes `book.epub` and `book.pdf` next to `book.md`. Both start with a tabl
 another format, run Pandoc yourself in the `book` directory:
 
 ```bash
-pandoc book.md --toc --output book.docx
+pandoc book.md --toc --lua-filter=book.lua --output book.docx
 ```
+
+The filter `book.lua` sets the number of a list inside a list item, which Pandoc's Markdown always starts at 1.
 
 ## Light and dark
 
