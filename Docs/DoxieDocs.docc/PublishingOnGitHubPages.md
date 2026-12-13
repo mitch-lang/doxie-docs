@@ -7,7 +7,10 @@ Let GitHub build and publish the site whenever you push a change.
 1. In the settings of the repository, under Pages, choose "GitHub Actions" as the source.
 2. Run `dxd init`. In a repository on GitHub, it also writes the workflow below. If you already have a `doxie.yml`, add the
    workflow yourself, as `.github/workflows/documentation.yml`.
-3. Push both files.
+3. Commit what `dxd init` wrote, and the documentation that `doxie.yml` names, and push.
+
+The workflow publishes the site whenever you push to the branch that it names. `dxd init` names the first branch of
+`origin`, and tells you which one it is.
 
 ```yaml
 name: Documentation

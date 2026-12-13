@@ -22,7 +22,8 @@ struct Init: ParsableCommand {
         for file in files { print("wrote \(file)") }
         print("Run 'dxd serve'\(directory == "." ? "" : " in \(directory)") to look at the site.")
         if files.contains(Starter.workflowFile) {
-            print("To publish it, choose 'GitHub Actions' as the source under Pages in the settings of the repository, and push.")
+            print("To publish it, choose 'GitHub Actions' as the source under Pages in the settings of the repository.")
+            print("The workflow publishes the site whenever you push to '\(starter.branch)'.")
         } else if let workflow = starter.pagesWorkflow() {
             print("\(workflow) already publishes on GitHub Pages, so there is no workflow for this site.")
         }

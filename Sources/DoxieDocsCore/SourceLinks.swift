@@ -60,10 +60,14 @@ package func repositoryTop(of directory: URL) -> URL? {
     git(["rev-parse", "--show-toplevel"], in: directory).map { URL(fileURLWithPath: $0) }
 }
 
-/// The branch that `origin` shows first, or else the one that is checked out.
+/// The branch that `origin` shows first, or else `main` or `master` of `origin`, or else the one that is checked out.
 package func mainBranch(of directory: URL) -> String? {
     if let remote = git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], in: directory), remote.hasPrefix("origin/") {
         return String(remote.dropFirst("origin/".count))
+    }
+    // Older versions of Git only record the first branch of 'origin' when they clone it.
+    for name in ["main", "master"] where git(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/\(name)"], in: directory) != nil {
+        return name
     }
     return git(["symbolic-ref", "--short", "HEAD"], in: directory)
 }

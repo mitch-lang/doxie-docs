@@ -25,12 +25,18 @@ package struct Starter {
             if !FileManager.default.fileExists(atPath: root.appendingPathComponent(Self.guideCatalog).path) { files = Self.guide(name: name) }
         }
 
+        let workflow = workflow()
+        // Before any change, so that nothing is left half done.
+        for path in [".gitignore", Configuration.fileName] + files.keys where !isInside(path) {
+            throw DoxieDocsError("\(root.appendingPathComponent(path).path) leads out of the directory through a symbolic link")
+        }
+
         var written = try addIgnoredFiles() ? [".gitignore"] : []
         for (path, text) in files.sorted(by: { $0.key < $1.key }) {
             try create(path, text)
             written.append(path)
         }
-        if let workflow = workflow() {
+        if let workflow {
             try create(Self.workflowFile, workflow)
             written.append(Self.workflowFile)
         }
@@ -46,6 +52,12 @@ package struct Starter {
     }
 
     private var name: String { root.lastPathComponent }
+
+    /// Whether the file is in the directory, even after the symbolic links on the way. One could lead to another project.
+    private func isInside(_ path: String) -> Bool { root.contains(root.appendingPathComponent(path)) }
+
+    /// The branch whose changes the workflow publishes.
+    package var branch: String { mainBranch(of: root) ?? "main" }
 
     /// The targets of a package with a catalog, or else all its libraries, and the catalogs that belong to no target.
     private func existingSources() throws -> [Configuration.Source] {
@@ -75,17 +87,20 @@ package struct Starter {
         guard gitHubRepository(of: root) != nil, let top = repositoryTop(of: root),
               top.resolvingSymlinksInPath().path == root.resolvingSymlinksInPath().path,
               !FileManager.default.fileExists(atPath: root.appendingPathComponent(Self.workflowFile).path),
-              pagesWorkflow() == nil else { return nil }
-        return Self.workflow(branch: mainBranch(of: root) ?? "main")
+              isInside(Self.workflowFile), pagesWorkflow() == nil else { return nil }
+        return Self.workflow(branch: branch)
     }
 
     /// A workflow of the repository that already publishes something on GitHub Pages, so that two of them do not take turns.
+    ///
+    /// That is one with a step that uses an action for Pages, such as `actions/deploy-pages` or `peaceiris/actions-gh-pages`.
     package func pagesWorkflow() -> String? {
         let directory = root.appendingPathComponent(".github/workflows")
         let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        let step = /^\s*(-\s+)?uses:\s*["']?[^\s"'#]*pages/.anchorsMatchLineEndings().ignoresCase()
         return files.sorted().filter { $0.hasSuffix(".yml") || $0.hasSuffix(".yaml") }.first { file in
             let text = (try? String(contentsOf: directory.appendingPathComponent(file), encoding: .utf8)) ?? ""
-            return text.firstMatch(of: /deploy-pages|upload-pages-artifact|gh-pages|github-pages|pages:\s*write/.ignoresCase()) != nil
+            return text.firstMatch(of: step) != nil
         }.map { ".github/workflows/" + $0 }
     }
 

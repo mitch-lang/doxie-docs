@@ -127,13 +127,55 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     #expect(try text(root.appendingPathComponent(Starter.workflowFile)) == "mine")
 
     // Not if another workflow publishes on GitHub Pages.
-    for (name, text) in [("pages.yml", "    - uses: actions/deploy-pages@v4\n"), ("site.yaml", "permissions:\n  Pages:  write\n")] {
-        let other = try directory(["Docs.docc/Docs.md": "", ".github/workflows/tests.yml": "on: push\n", ".github/workflows/\(name)": text])
+    let others = [
+        "pages.yml": "      - uses: actions/deploy-pages@v4\n", "site.yaml": "steps:\n  - name: Publish\n    Uses: \"peaceiris/actions-gh-pages@v4\"\n",
+        "tests.yml": "on:\n  push:\n    branches-ignore: [gh-pages]\n# uses: actions/deploy-pages\npermissions:\n  pages: write\n",
+    ]
+    for (name, text) in others {
+        let other = try directory(["Docs.docc/Docs.md": "", ".github/workflows/\(name)": text])
         try git("init", "--quiet", in: other)
         try git("remote", "add", "origin", "https://github.com/Acme/Kit", in: other)
-        #expect(try Starter(root: other).create() == [".gitignore", "doxie.yml"])
-        #expect(Starter(root: other).pagesWorkflow() == ".github/workflows/\(name)")
+        #expect(Starter(root: other).pagesWorkflow() == (name == "tests.yml" ? nil : ".github/workflows/\(name)"))
+        let files = try Starter(root: other).create()
+        #expect(files.contains(Starter.workflowFile) == (name == "tests.yml"), "\(name)")
     }
+}
+
+/// Older versions of Git do not record the first branch of 'origin' when they fetch it.
+@Test func branchOfTheWorkflow() throws {
+    let root = try directory(["Docs.docc/Docs.md": ""])
+    try git("init", "--quiet", "--initial-branch=feature", in: root)
+    try git("remote", "add", "origin", "https://github.com/Acme/Kit", in: root)
+    #expect(Starter(root: root).branch == "feature")
+    try git("-c", "user.name=A", "-c", "user.email=a@example.org", "commit", "--quiet", "--allow-empty", "-m", "A", in: root)
+    try git("update-ref", "refs/remotes/origin/master", "HEAD", in: root)
+    #expect(Starter(root: root).branch == "master")
+    try git("update-ref", "refs/remotes/origin/main", "HEAD", in: root)
+    #expect(Starter(root: root).branch == "main")
+    try git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master", in: root)
+    #expect(Starter(root: root).branch == "master")
+    _ = try Starter(root: root).create()
+    #expect(try text(root.appendingPathComponent(Starter.workflowFile)) == Starter.workflow(branch: "master"))
+}
+
+/// A symbolic link could lead to another project.
+@Test func filesBehindSymbolicLinks() throws {
+    let root = try directory(["elsewhere/.keep": "", "project/Docs.docc/Docs.md": ""])
+    let project = root.appendingPathComponent("project")
+    try git("init", "--quiet", in: project)
+    try git("remote", "add", "origin", "https://github.com/Acme/Kit", in: project)
+    try FileManager.default.createSymbolicLink(atPath: project.appendingPathComponent(".github").path, withDestinationPath: "../elsewhere")
+    #expect(try Starter(root: project).create() == [".gitignore", "doxie.yml"])
+    #expect(try files(in: root.appendingPathComponent("elsewhere")) == [".keep"])
+
+    // The guide too, and then nothing changes.
+    let empty = try directory(["elsewhere/.keep": "", "project/.gitignore": "a\n"])
+    try git("init", "--quiet", in: empty.appendingPathComponent("project"))
+    try FileManager.default.createSymbolicLink(atPath: empty.appendingPathComponent("project/Docs").path, withDestinationPath: "../elsewhere")
+    #expect(throws: (any Error).self) { try Starter(root: empty.appendingPathComponent("project")).create() }
+    #expect(try files(in: empty.appendingPathComponent("elsewhere")) == [".keep"])
+    #expect(try FileManager.default.contentsOfDirectory(atPath: empty.appendingPathComponent("project").path).sorted() == [".git", ".gitignore", "Docs"])
+    #expect(try text(empty.appendingPathComponent("project/.gitignore")) == "a\n")
 }
 
 @Test func linkToTheSettings() throws {
