@@ -8,7 +8,7 @@ private func book(siteURL: String? = nil, drawsDiagrams: Bool = false, directory
     let yaml = "site_name: Kit\ndocs:\n  - catalog: Kit.docc\n" + (siteURL.map { "site_url: \($0)\n" } ?? "")
         + (directoryURLs ? "" : "directory_urls: false\n")
     let chapters = ["/documentation/kit", "/documentation/kit/page", "/documentation/kit/other"]
-    return BookIndex(chapters: chapters, pages: chapters + ["/documentation/kit/symbol"], configuration: try Configuration(yaml: yaml), drawsDiagrams: drawsDiagrams)
+    return BookIndex(chapters: chapters, pages: chapters + ["/documentation/kit/symbol"], configuration: try Configuration(yaml: yaml), root: URL(fileURLWithPath: "/project"), drawsDiagrams: drawsDiagrams)
 }
 
 /// Renders the page `/documentation/kit/page`.
@@ -77,6 +77,7 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         ("1. item", "1\\. item"), ("10) item", "10\\) item"), ("b. item", "b\\. item"), ("iv. item", "iv\\. item"), ("2.", "2\\."),
         (": definition", "\\: definition"), ("(1) item", "\\(1) item"), ("=== ", "\\=== "), ("% title", "\\% title"),
         ("    code", "code"), ("1.5 is fine", "1.5 is fine"), ("Word. Next", "Word\\. Next"), ("a\n- b\n  1. c", "a\n\\- b\n1\\. c"),
+        ("Table: a", "Table\\: a"), ("table: a", "table\\: a"), ("Tables: a", "Tables: a"),
     ])
     func startsOfLines(line: String, guarded: String) {
         #expect(MarkdownRenderer.guarded(line) == guarded)

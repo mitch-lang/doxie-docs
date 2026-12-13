@@ -25,6 +25,13 @@ struct Site {
     }
 
     /// - Parameter root: The directory that the paths in the configuration are relative to.
+    /// Where the website puts a style sheet: with the other files of the theme if it is one of them, so that it stays next to the
+    /// files that it refers to, such as fonts, or else in `assets`.
+    static func address(ofStyleSheet file: URL, customDirectory: URL?) -> String {
+        if let customDirectory, customDirectory.contains(file) { return DoxieDocsCore.path(of: file, in: customDirectory) }
+        return "assets/\(file.lastPathComponent)"
+    }
+
     init(_ configuration: Configuration, root: URL, archives: [Archive]) throws {
         self.configuration = configuration
         locations = Locations(directoryURLs: configuration.directoryURLs)
@@ -38,15 +45,11 @@ struct Site {
             let file = root.appending(path)
             guard FileManager.default.fileExists(atPath: file.path), !isDirectory(file) else { throw DoxieDocsError("'extra_css': there is no file \(file.path)") }
             if file.isSymbolicLink { throw DoxieDocsError("'extra_css': \(file.path) is a symbolic link; replace it with the file itself") }
-            // It stays next to the files that it refers to, such as fonts.
-            if let customDirectory, customDirectory.contains(file) {
-                let path = DoxieDocsCore.path(of: file, in: customDirectory)
-                guard ownFiles.contains(where: { $0.path == path }) else {
-                    throw DoxieDocsError("'extra_css': \(path) is not copied to the site with the other files of 'custom_dir'; its path must not contain symbolic links or names that start with a dot, and has to match in upper and lower case")
-                }
-                return (file, path)
+            let path = Self.address(ofStyleSheet: file, customDirectory: customDirectory)
+            if let customDirectory, customDirectory.contains(file), !ownFiles.contains(where: { $0.path == path }) {
+                throw DoxieDocsError("'extra_css': \(path) is not copied to the site with the other files of 'custom_dir'; its path must not contain symbolic links or names that start with a dot, and has to match in upper and lower case")
             }
-            return (file, "assets/\(file.lastPathComponent)")
+            return (file, path)
         }
         var owners: [String: Archive] = [:]
         for archive in archives {

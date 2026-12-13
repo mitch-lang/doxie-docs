@@ -48,7 +48,7 @@ struct Book {
         var result = Result()
         result.warnings = archives.flatMap(\.tutorials).map { "\($0): tutorials are not supported" }
         let chapters = try chapters()
-        let index = BookIndex(chapters: chapters, pages: owners.keys, configuration: configuration, drawsDiagrams: drawsDiagrams)
+        let index = BookIndex(chapters: chapters, pages: owners.keys, configuration: configuration, root: root, drawsDiagrams: drawsDiagrams)
         // Reads all pages a second time, so only if necessary.
         lazy var externalLinks = externalLinks(in: owners.sorted { $0.key < $1.key }.map { $1.pages[$0]! })
 
@@ -199,7 +199,8 @@ final class BookIndex {
     /// - Parameters:
     ///   - chapters: The pages that the book contains.
     ///   - pages: All pages of the documentation.
-    init(chapters: [String], pages: some Collection<String>, configuration: Configuration, drawsDiagrams: Bool) {
+    ///   - root: The directory that the paths in the configuration are relative to.
+    init(chapters: [String], pages: some Collection<String>, configuration: Configuration, root: URL, drawsDiagrams: Bool) {
         let locations = Locations(directoryURLs: configuration.directoryURLs)
         self.locations = locations
         self.chapters = Set(chapters)
@@ -207,13 +208,9 @@ final class BookIndex {
         files = Dictionary(uniqueKeysWithValues: pages.map { (locations.file(of: $0), $0) })
         siteURL = configuration.siteURL
         self.drawsDiagrams = drawsDiagrams
-        // A style sheet in the theme's directory is one of its files, and stays there.
-        let base = URL(fileURLWithPath: "/root", isDirectory: true)
-        func components(_ path: String) -> [String] { (path.hasPrefix("/") ? URL(fileURLWithPath: path) : base.appendingPathComponent(path)).standardizedFileURL.pathComponents }
-        let theme = configuration.theme.customDirectory.map(components)
-        let styleSheets = configuration.extraCSS.filter { css in theme.map { !components(css).starts(with: $0) } ?? true }
+        let theme = configuration.theme.customDirectory.map(root.appending)
         siteFiles = Set(["index.html", "404.html", "sitemap.xml", "assets/doxiedocs.css", "assets/doxiedocs.js"]
-            + styleSheets.map { "assets/" + URL(fileURLWithPath: $0).lastPathComponent })
+            + configuration.extraCSS.map { Site.address(ofStyleSheet: root.appending($0), customDirectory: theme) })
         hasSearch = configuration.search
     }
 

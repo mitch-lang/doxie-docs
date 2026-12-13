@@ -207,30 +207,29 @@ package struct SiteBuilder {
                 files[module]?.map(root.appending) ?? contents(of: root.appending(directory)).files.filter { $0.pathExtension == "swift" }
             }
         // Also a symbolic link on the way to the input, which would lead nowhere then.
-        let deleted = output.realComponents
+        let deleted = Place(output)
         // DocC, the templates and dxd follow symbolic links in a catalog, the theme or an archive, which can lead into an earlier book.
         let archives = configuration.sources.compactMap { source in if case .archive(let path) = source { root.appending(path) } else { nil } }
         let theme = [configuration.theme.customDirectory.map(root.appending)].compactMap { $0 }
-        let authored = (catalogs(with: package) + theme + archives).flatMap(Self.entries)
+        let authored = (catalogs(with: package) + theme + archives).flatMap(Self.links)
         // SwiftPM can also read a manifest for a version of Swift, such as Package@swift-6.0.swift. Without a build that needs it,
         // the package must stay whole too.
         let manifests = ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [])
             .filter { $0.hasPrefix("Package") && $0.hasSuffix(".swift") }.map(root.appendingPathComponent)
         let named: [URL] = [root] + inputs + [configurationFile].compactMap { $0 } + manifests
         let all: [URL] = named + sources(of: package) + catalogs(with: package) + shown + code + authored
-        for input in all where input.pathsOnTheWay.contains(where: { $0.starts(with: deleted) }) {
+        for input in all where deleted.contains(partOf: input) {
             throw DoxieDocsError("writing to \(output.path) would delete \(input.path); choose another directory")
         }
-        // The next build would read what is written there, such as the Markdown of a book. The code of a target can be anywhere,
-        // and SwiftPM takes the files of a directory of resources, which it names one by one. A target can be the whole package.
-        let targets = (package?.targets ?? []).map { root.appending($0.path) }.filter { !$0.contains(root) }
-        for input in catalogs(with: package) + archives + targets where input.contains(output) {
+        // The next build would read what is written there, such as the Markdown of a book. The code of a target can be anywhere.
+        // Also where a symbolic link on the way is, which dxd would replace with a directory.
+        for input in catalogs(with: package) + archives + directoriesOfTargets(in: package) where input.contains(partOf: output) {
             throw DoxieDocsError("dxd reads the files in \(input.path), so it cannot write to \(output.path); choose another directory")
         }
-        if let theme = configuration.theme.customDirectory.map(root.appending), theme.contains(output) {
+        if let theme = configuration.theme.customDirectory.map(root.appending), theme.contains(partOf: output) {
             throw DoxieDocsError("the files in \(theme.path) are copied to the site, so the site cannot be in there; choose another directory than \(output.path)")
         }
-        if output.contains(scratch) || scratch.contains(output) {
+        if output.contains(partOf: scratch) || scratch.contains(partOf: output) {
             throw DoxieDocsError("dxd keeps intermediate files in \(scratch.path); choose another directory than \(output.path)")
         }
         guard Self.canReplace(output) else {
@@ -238,9 +237,26 @@ package struct SiteBuilder {
         }
     }
 
-    /// Everything in `directory`, also symbolic links, which it does not follow.
-    private static func entries(of directory: URL) -> [URL] {
-        FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
+    /// The directory and the symbolic links in it, which can lead anywhere. Its other files are only where it is, and if that is
+    /// where the output is, the check that follows refuses it.
+    private static func links(in directory: URL) -> [URL] {
+        let entries = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.isSymbolicLinkKey])?.compactMap { $0 as? URL } ?? []
+        return [directory] + entries.filter { (try? $0.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true }
+    }
+
+    /// The directories whose files SwiftPM reads for the targets: that of each target, unless it is the whole package, and
+    /// those on the way to each of its resources, which SwiftPM names one by one if it processes a directory of them.
+    private func directoriesOfTargets(in package: SwiftPackage?) -> [URL] {
+        (package?.targets ?? []).flatMap { target -> [URL] in
+            let directory = root.appending(target.path)
+            let base = directory.realComponents
+            let resources = (target.resources ?? []).flatMap { resource -> [URL] in
+                let path = URL(fileURLWithPath: resource.path).realComponents
+                guard path.count > base.count, path.starts(with: base) else { return [URL(fileURLWithPath: resource.path)] }
+                return (base.count + 1 ... path.count).map { URL(fileURLWithPath: NSString.path(withComponents: Array(path[..<$0]))) }
+            }
+            return (directory.contains(root) ? [] : [directory]) + resources
+        }
     }
 
     /// Whether `directory` is missing, empty, or one that dxd made.
@@ -414,18 +430,59 @@ extension URL {
 
     var isSymbolicLink: Bool { (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) != nil }
 
-    /// Whether `other` is this directory, or somewhere inside.
-    func contains(_ other: URL) -> Bool { other.realComponents.starts(with: realComponents) }
+    /// Whether `other` is this directory, or somewhere inside, where symbolic links lead.
+    func contains(_ other: URL) -> Bool { Place(self).contains(other) }
+
+    /// Whether `other` or a symbolic link on the way to it is this directory, or somewhere inside.
+    fileprivate func contains(partOf other: URL) -> Bool { Place(self).contains(partOf: other) }
 
     /// The components without symbolic links, also of a path that does not exist.
-    fileprivate var realComponents: [String] { pathsOnTheWay.last ?? ["/"] }
+    fileprivate var realComponents: [String] { Place.walk(to: self).real }
+}
 
-    /// The paths that lead to the file, without symbolic links: those of the directories it is in, of each link on the way, which
-    /// can lead to another, and last, of the file. Deleting any of them would make the file unreachable.
-    fileprivate var pathsOnTheWay: [[String]] {
-        var paths: [[String]] = []
+/// A directory, which knows what is in it, also through symbolic links, and by names in another case or form of Unicode where
+/// the disk ignores those.
+private struct Place {
+    /// How the disk knows a file, whatever its name.
+    struct Identity: Equatable {
+        var device: UInt64
+        var file: UInt64
+
+        init?(_ path: String, followingLinks: Bool) {
+            var info = stat()
+            guard (followingLinks ? stat(path, &info) : lstat(path, &info)) == 0 else { return nil }
+            device = UInt64(truncatingIfNeeded: info.st_dev)
+            file = UInt64(truncatingIfNeeded: info.st_ino)
+        }
+    }
+
+    private let real: [String]
+    private let identity: Identity?
+
+    init(_ directory: URL) {
+        real = Self.walk(to: directory).real
+        identity = Identity(directory.path, followingLinks: true)
+    }
+
+    /// Whether `url` is in the directory, where symbolic links lead.
+    func contains(_ url: URL) -> Bool {
+        let real = Self.walk(to: url).real
+        return Self.walk(to: URL(fileURLWithPath: NSString.path(withComponents: real))).steps.contains(where: isInside)
+    }
+
+    /// Whether `url` or a symbolic link on the way to it is in the directory. Deleting it would make `url` unreachable.
+    func contains(partOf url: URL) -> Bool { Self.walk(to: url).steps.contains(where: isInside) }
+
+    private func isInside(_ step: (components: [String], identity: Identity?)) -> Bool {
+        step.components.starts(with: real) || identity != nil && step.identity == identity
+    }
+
+    /// The files on the way to `url`, with the symbolic links before each resolved: the directories it is in, each link on the
+    /// way, which can lead to another, and last, the file. Deleting any of them would make it unreachable.
+    static func walk(to url: URL) -> (steps: [(components: [String], identity: Identity?)], real: [String]) {
+        var steps: [(components: [String], identity: Identity?)] = []
         var real = ["/"]
-        var rest = absoluteURL.path.split(separator: "/").map(String.init)
+        var rest = url.absoluteURL.path.split(separator: "/").map(String.init)
         var links = 0
         while !rest.isEmpty {
             let component = rest.removeFirst()
@@ -435,9 +492,10 @@ extension URL {
                 continue
             }
             real.append(component)
-            paths.append(real)
+            let path = NSString.path(withComponents: real)
+            steps.append((real, Identity(path, followingLinks: false)))
             // Like the system, which gives up after a number of links, as in a cycle.
-            guard links < 40, let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: NSString.path(withComponents: real)) else {
+            guard steps.last?.identity != nil, links < 40, let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: path) else {
                 continue
             }
             links += 1
@@ -445,6 +503,6 @@ extension URL {
             if destination.hasPrefix("/") { real = ["/"] }
             rest = destination.split(separator: "/").map(String.init) + rest
         }
-        return paths + [real]
+        return (steps, real)
     }
 }

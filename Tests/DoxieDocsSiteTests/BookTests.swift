@@ -212,19 +212,56 @@ func booksOutsideTheDocumentation(output: String) throws {
 }
 
 /// SwiftPM takes the files in a directory of resources, which the next build would read: the whole directory that a target copies,
-/// or each file of one that it processes.
-@Test(arguments: ["copy", "process"]) func booksOutsideResources(rule: String) throws {
+/// or each file of one that it processes, also of a target that is the whole package.
+@Test(arguments: ["copy", "process"], ["Sources/Kit", "."]) func booksOutsideResources(rule: String, target: String) throws {
+    let manifest = "let package = Package(name: \"P\", targets: [.target(name: \"Kit\", path: \"\(target)\", sources: [\"Kit.swift\"], resources: [.\(rule)(\"Assets/Images\")])])"
     let root = try directory(guide([
-        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [.target(name: \"Kit\", resources: [.\(rule)(\"Assets\")])])\n",
-        "Sources/Kit/Kit.swift": "public struct Box {}\n",
-        "Sources/Kit/Assets/logo.txt": "Logo\n",
+        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\n\(manifest)\n",
+        "\(target)/Kit.swift": "public struct Box {}\n",
+        "\(target)/Assets/Images/Logos/logo.txt": "Logo\n",
     ]))
     let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n  - target: Kit\n  - catalog: Guide.docc\n"))
+    let output = root.appendingPathComponent(target).appendingPathComponent("Assets/Images/book")
     let error = #expect(throws: (any Error).self) {
-        try builder.buildBook(to: root.appendingPathComponent("Sources/Kit/Assets/book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
+        try builder.buildBook(to: output, strict: false, options: .init(), path: tools([:]), isRoot: false)
+    }
+    let message = "\(try #require(error))"
+    // SwiftPM names the file, not the directory that the manifest does.
+    #expect(message.contains(/dxd reads the files in \S*\/(Sources\/Kit|Assets), so it cannot write/))
+    #expect(!FileManager.default.fileExists(atPath: output.path))
+}
+
+/// dxd would replace a symbolic link that leads to the output with a directory, where the link is.
+@Test func booksOutsideTargetsThroughLinks() throws {
+    let root = try directory(guide([
+        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [.target(name: \"Kit\")])\n",
+        "Sources/Kit/Kit.swift": "public struct Box {}\n",
+        "elsewhere/.keep": "",
+    ]))
+    try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("Sources/Kit/book").path, withDestinationPath: "../../elsewhere")
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n  - target: Kit\n  - catalog: Guide.docc\n"))
+    let error = #expect(throws: (any Error).self) {
+        try builder.buildBook(to: root.appendingPathComponent("Sources/Kit/book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
     }
     #expect("\(try #require(error))".contains(/dxd reads the files in \S*\/Sources\/Kit, so it cannot write/))
-    #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Sources/Kit/Assets/book").path))
+    #expect(root.appendingPathComponent("Sources/Kit/book").isSymbolicLink)
+}
+
+/// Whether the disk of temporary files ignores case, as a Mac's usually does.
+private let ignoresCase = FileManager.default.fileExists(atPath: FileManager.default.temporaryDirectory.path.uppercased())
+
+/// A name in another case can lead into an earlier book.
+@Test(.enabled(if: ignoresCase)) func booksDoNotReplaceInputsInAnotherCase() throws {
+    let root = try directory(guide([
+        "book/.doxiedocs": "dxd created this directory, and replaces it with each build.\n",
+        "book/art.png": "PNG",
+    ]))
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\nbook:\n  cover: Book/art.png\ndocs:\n  - catalog: Guide.docc\n"))
+    let error = #expect(throws: (any Error).self) {
+        try builder.buildBook(to: root.appendingPathComponent("book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
+    }
+    #expect("\(try #require(error))".contains("would delete \(root.appendingPathComponent("Book/art.png").path)"))
+    #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("book/art.png").path))
 }
 
 /// A symbolic link on the way to an input can lead through an earlier book to somewhere else.
@@ -262,12 +299,14 @@ func booksOutsideTheDocumentation(output: String) throws {
 /// The website writes some files itself, as its settings say.
 @Test func filesThatTheWebsiteWrites() throws {
     func index(_ yaml: String) throws -> BookIndex {
-        BookIndex(chapters: [], pages: [], configuration: try Configuration(yaml: "site_name: S\ndocs:\n  - catalog: Guide.docc\n" + yaml), drawsDiagrams: false)
+        let configuration = try Configuration(yaml: "site_name: S\ndocs:\n  - catalog: Guide.docc\n" + yaml)
+        return BookIndex(chapters: [], pages: [], configuration: configuration, root: URL(fileURLWithPath: "/project"), drawsDiagrams: false)
     }
-    let styled = try index("extra_css: [theme/custom.css, styles/more.css]\ntheme:\n  custom_dir: theme\n")
+    let styled = try index("extra_css: [theme/custom.css, styles/more.css, /project/theme/other.css]\ntheme:\n  custom_dir: theme\n")
     #expect(styled.isWrittenBySite("assets/more.css"))
-    // One of the files of the theme, which stays where it is in it.
+    // Files of the theme, which stay where they are in it.
     #expect(!styled.isWrittenBySite("assets/custom.css"))
+    #expect(!styled.isWrittenBySite("assets/other.css"))
     #expect(styled.isWrittenBySite("pagefind/pagefind.js"))
     #expect(try !index("search: false\n").isWrittenBySite("pagefind/pagefind.js"))
 }
@@ -619,7 +658,7 @@ func epub() throws {
 /// code.
 @Test(.enabled(if: hasPandoc, "Pandoc is not installed"))
 func numbersAndSpaces() throws {
-    let deep = "# Deep\n\nFar down.\n\n- a\n\n  3. c\n  4. d\n\n- b\n\n  3. ```\n     x\n     ```\n\n- e\n\n  1. f\n\n- g\n\n  1. h\n\n  7) i\n\n1. j\n2. k\n\n1) l\n\nStyles: _red_*blue* and __bold__**more**.\n\nCode: ` foo`, `a  ` and ` \"\\`.\n\n- term Alone: The definition.\n\n| A | B |\n| - | - |\n| 1 | 2 |\n"
+    let deep = "# Deep\n\nFar down.\n\n- a\n\n  3. c\n  4. d\n\n- b\n\n  3. ```\n     x\n     ```\n\n- e\n\n  1. f\n\n- g\n\n  1. h\n\n  7) i\n\n1. j\n2. k\n\n1) l\n\nStyles: _red_*blue* and __bold__**more**.\n\nCode: ` foo`, `a  ` and ` \"\\`.\n\n- term Alone: The definition.\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\ntable: after\n"
     let root = try guideWithoutDiagrams(["Guide.docc/Deep.md": deep])
     #expect(try buildBook(root, path: path, strict: false).errors == [])
     let book = root.appendingPathComponent("book")
@@ -658,6 +697,7 @@ func numbersAndSpaces() throws {
     let html = try convert("html")
     #expect(html.contains("<dt>Alone</dt>\n<dd>\n<p>The definition.</p>"))
     #expect(!html.contains("<caption>"))
+    #expect(html.contains("<p>table: after</p>"))
     // Nothing is left of the span in the first item of a list that starts with code.
     #expect(try convert("html").contains("<ol start=\"3\" type=\"1\">\n<li><pre><code>x</code></pre></li>"))
 }

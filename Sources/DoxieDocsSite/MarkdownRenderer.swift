@@ -682,6 +682,8 @@ extension MarkdownRenderer {
             let line = line.drop { $0 == " " || $0 == "\t" }
             guard let first = line.first else { return "" }
             if "#>+-=:(%".contains(first) { return "\\" + line }
+            // Pandoc would make it the caption of a table next to it.
+            if line.hasPrefix("Table:") || line.hasPrefix("table:") { return String(line.prefix(5)) + "\\" + String(line.dropFirst(5)) }
             // An ordered list, such as `1.`, `b)`, or `iv.`.
             if let marker = line.prefixMatch(of: /[A-Za-z0-9]+[.)](?=\s|$)/) {
                 let end = line.index(before: marker.range.upperBound)
