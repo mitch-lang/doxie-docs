@@ -246,10 +246,8 @@ package struct SiteBuilder {
         guard Self.canReplace(output) else {
             throw DoxieDocsError("\(output.path) already exists, and dxd did not create it; choose another directory, or delete it")
         }
-        // Somebody may have put something there since, which a build would delete. Before dxd 0.3, the marker has no list.
-        if let text = try? String(contentsOf: output.appendingPathComponent(Self.marker.name), encoding: .utf8),
-           let list = text.range(of: Self.writtenFiles),
-           let written = (try? JSONDecoder().decode([String].self, from: Data(text[list.upperBound...].utf8))).map(Set.init) {
+        // Somebody may have put something there since, which a build would delete.
+        if let written = Self.readMarker(in: output)?.written {
             if let added = Self.entries(of: output).first(where: { $0 != Self.marker.name && !written.contains($0) }) {
                 throw DoxieDocsError("dxd did not write \(output.appendingPathComponent(added).path), which it would delete; move it, or delete \(output.path)")
             }
@@ -287,7 +285,24 @@ package struct SiteBuilder {
     static func canReplace(_ directory: URL) -> Bool {
         guard FileManager.default.fileExists(atPath: directory.path) else { return true }
         if (try? FileManager.default.contentsOfDirectory(atPath: directory.path))?.isEmpty == true { return true }
-        return (try? String(contentsOf: directory.appendingPathComponent(marker.name), encoding: .utf8))?.hasPrefix(marker.content) == true
+        return readMarker(in: directory) != nil
+    }
+
+    /// What the marker in an output says.
+    private struct Marker {
+        /// The files that dxd wrote, which a marker from before dxd 0.3 does not list.
+        var written: Set<String>?
+    }
+
+    /// - Returns: `nil` if there is no marker, or a broken one.
+    private static func readMarker(in directory: URL) -> Marker? {
+        guard let text = try? String(contentsOf: directory.appendingPathComponent(marker.name), encoding: .utf8) else { return nil }
+        if text == marker.content { return Marker() }
+        let start = marker.content + writtenFiles
+        guard text.hasPrefix(start), let written = try? JSONDecoder().decode([String].self, from: Data(text.dropFirst(start.count).utf8)) else {
+            return nil
+        }
+        return Marker(written: Set(written))
     }
 }
 

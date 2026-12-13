@@ -611,6 +611,24 @@ func anEmptyResultIsAnError(files: [String: String]) throws {
 }
 
 /// Not even a file that nobody can delete gets in the way of the new site, or damages the old one.
+/// A broken marker does not say what dxd wrote, so the directory can have anything.
+@Test func brokenMarkers() throws {
+    let root = try directory(guide())
+    let yaml = "docs:\n  - catalog: Guide.docc\n"
+    let site = root.appendingPathComponent("site")
+    let marker = site.appendingPathComponent(".doxiedocs")
+    _ = try build(root, yaml)
+    try write(String(try text(marker).dropLast(20)), to: marker)
+    try write("x", to: site.appendingPathComponent("added.txt"))
+    let error = #expect(throws: (any Error).self) { try build(root, yaml) }
+    #expect("\(try #require(error))".contains("already exists, and dxd did not create it"))
+    #expect(FileManager.default.fileExists(atPath: site.appendingPathComponent("added.txt").path))
+    // One from before dxd 0.3 has no list.
+    try write("dxd created this directory, and replaces it with each build.\n", to: marker)
+    #expect(try build(root, yaml).pages > 0)
+    #expect(!FileManager.default.fileExists(atPath: site.appendingPathComponent("added.txt").path))
+}
+
 /// dxd knows which files it wrote, also with a line break in the name.
 @Test func namesWithLineBreaks() throws {
     let root = try directory(guide(["theme/odd\nname.txt": "x"]))

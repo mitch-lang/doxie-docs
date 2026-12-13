@@ -196,6 +196,10 @@ extension Site {
     /// The IDs on a page as the website writes it, also those of the templates, if the website has the page.
     func ids(onPage path: String, findLink: @escaping (String) -> Reference?) throws -> Set<String>? {
         guard owners[path] != nil else { return nil }
+        // A file of the theme can take the place of the page, unless it is a symbolic link, which the website leaves out.
+        if let own = ownFiles.first(where: { $0.path == locations.file(of: path) && !$0.file.isSymbolicLink }) {
+            return HTMLScanner(try Data(contentsOf: own.file)).ids
+        }
         let (page, _) = try page(at: path, search: configuration.search, findLink: findLink)
         return HTMLScanner(Data(templates.render(page).utf8)).ids
     }

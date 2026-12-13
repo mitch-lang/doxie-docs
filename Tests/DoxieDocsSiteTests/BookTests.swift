@@ -571,6 +571,21 @@ func booksDoNotReplaceCodeOfModules(modules: String) throws {
     #expect(try !text(root.appendingPathComponent("book/book.md")).contains("images/"))
 }
 
+/// A file of the theme can take the place of a page on the website, with other headings.
+@Test func headingsOnPagesOfTheTheme() throws {
+    let root = try directory([
+        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"Kit\", targets: [.target(name: \"Kit\")])\n",
+        "Sources/Kit/Kit.swift": "/// A box.\npublic struct Box {\n    /// Opens it.\n    public func open() {}\n}\n",
+        "Sources/Kit/Kit.docc/Kit.md": "# ``Kit``\n\nThe module.\n\n## Topics\n\n- <doc:Article>\n- ``Box``\n",
+        "Sources/Kit/Kit.docc/Article.md": "# Article\n\nAn article.\n\nSee [its own](/documentation/kit/box#own) and [its methods](/documentation/kit/box#topics).\n",
+        "theme/documentation/kit/box/index.html": "<h1 id=\"own\">Box</h1>\n",
+    ])
+    let outcome = try buildBook(root, "site_url: https://example.org/kit\ntheme:\n  custom_dir: theme\ndocs:\n  - target: Kit\n", strict: false)
+    #expect(outcome.errors + outcome.warnings == ["/documentation/kit/article: there is no heading 'topics' on /documentation/kit/box"])
+    let markdown = try text(root.appendingPathComponent("book/book.md"))
+    #expect(markdown.contains("See [its own](https://example.org/kit/documentation/kit/box/#own) and [its methods](https://example.org/kit/documentation/kit/box/)."))
+}
+
 /// Pages of symbols are only chapters if asked for. Otherwise, links to them lead to the website.
 @Test func symbols() throws {
     let root = try directory([

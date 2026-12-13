@@ -358,7 +358,8 @@ extension Block {
     fileprivate var listKind: String? {
         switch self {
         case .orderedList: "ordered"
-        case .unorderedList: "unordered"
+        // A list of links too.
+        case .unorderedList, .links: "unordered"
         default: nil
         }
     }

@@ -289,6 +289,11 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(try markdown([list, tabs, list].joined(separator: ",")) == "1.  a\n\n**One**\n\n1.  a" + separator + "1.  a\n")
         let empty = #"{"type": "tabNavigator", "tabs": [{"title": "One", "content": []}]}"#
         #expect(try markdown([empty, list].joined(separator: ",")) == "**One**\n\n1.  a\n")
+        // A list of links is a bullet list too.
+        let links = #"{"type": "links", "style": "list", "items": ["o"]}"#
+        let bullets = #"{"type": "unorderedList", "items": [{"content": [\#(paragraph("a"))]}]}"#
+        #expect(try markdown([bullets, links, bullets].joined(separator: ","), references: topic("o", "/documentation/kit/other"))
+            == ["-   a", "-   [Title \\<o>](#kit-other)", "-   a"].joined(separator: separator) + "\n")
         // Pandoc would make the definition of a single term the caption of a table after it.
         let terms = #"{"type": "termList", "items": [{"term": {"inlineContent": [{"type": "text", "text": "a"}]}, "definition": {"content": [\#(paragraph("b"))]}}]}"#
         let table = #"{"type": "table", "header": "row", "rows": [[[\#(paragraph("c"))]], [[\#(paragraph("d"))]]]}"#
