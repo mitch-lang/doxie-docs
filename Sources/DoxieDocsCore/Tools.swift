@@ -8,7 +8,14 @@ package let doxieDocsVersion = "0.2.0"
 /// - Parameter path: The directories to look in, as in the environment variable `PATH`.
 package func executable(_ name: String, path: String? = ProcessInfo.processInfo.environment["PATH"]) -> URL? {
     // A relative directory is relative to the current one.
-    (path ?? "").split(separator: ":").map { URL(fileURLWithPath: "\($0)/\(name)").standardizedFileURL }.first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    (path ?? "").split(separator: ":").map { URL(fileURLWithPath: "\($0)/\(name)").standardizedFileURL }.first(where: isProgram)
+}
+
+/// `isExecutableFile` is also true for a directory that can be searched.
+private func isProgram(_ file: URL) -> Bool {
+    var isDirectory: ObjCBool = false
+    return FileManager.default.fileExists(atPath: file.path, isDirectory: &isDirectory) && !isDirectory.boolValue
+        && FileManager.default.isExecutableFile(atPath: file.path)
 }
 
 /// The command that runs DocC.
@@ -28,5 +35,5 @@ func docc(path: String?) -> String {
     if let docc = executable("docc", path: path) { return docc.path }
     guard let swift = executable("swift", path: path) else { return "docc" }
     let docc = swift.resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("docc")
-    return FileManager.default.isExecutableFile(atPath: docc.path) ? docc.path : "docc"
+    return isProgram(docc) ? docc.path : "docc"
 }
