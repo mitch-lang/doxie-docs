@@ -435,6 +435,7 @@ extension MarkdownRenderer {
         let text = { (text: String) in alone ? Self.guarded(Self.escape(text)) : Self.escape(text) }
         let variants = media.variants.map { (url: Self.absolute($0.url), traits: $0.traits) }
         let lights = variants.filter { !$0.traits.contains("dark") }
+        let darkVariants = variants.filter { $0.traits.contains("dark") }
         guard let first = lights.first ?? variants.first else { return "" }
         let alt = media.alt ?? ""
         guard first.url.hasPrefix("/") else {
@@ -445,12 +446,13 @@ extension MarkdownRenderer {
         // The first variant that the archive has, with a warning about those before it, such as for another scale.
         let local = { (variants: [(url: String, traits: [String])]) in variants.filter { $0.url.hasPrefix("/") } }
         var light: (file: String, traits: [String])?
-        for variant in local(lights.isEmpty ? variants : lights) {
+        // A dark one only if the archive has none of the others.
+        for variant in local(lights + darkVariants) {
             if let file = file(variant.url) { light = (file, variant.traits); break }
         }
         guard let light else { return text(alt) }
         let scale = light.traits.first { $0.hasSuffix("x") }
-        let darks = local(variants.filter { $0.traits.contains("dark") })
+        let darks = local(darkVariants)
         let isSameScale = { (variant: (url: String, traits: [String])) in variant.traits.first { $0.hasSuffix("x") } == scale }
         var dark: String?
         for variant in darks.filter(isSameScale) + darks.filter({ !isSameScale($0) }) {
@@ -489,7 +491,9 @@ extension MarkdownRenderer {
             if !picture.isEmpty { chunks.append(picture) }
         }
         let address = url.hasPrefix("/") ? file(url, copy: false).flatMap(book.address(ofFile:)) : url
-        if let address, !isUnsafe(address) { chunks.append("[\(Self.escape(media.alt ?? "Video"))](\(Self.destination(address)))") }
+        // Text that a reader can see, for the link.
+        let label = media.alt.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } ?? "Video"
+        if let address, !isUnsafe(address) { chunks.append("[\(Self.escape(label))](\(Self.destination(address)))") }
         if chunks.isEmpty {
             warn("the book shows neither a poster of the video '\(video.identifier)' nor a link to it on the website")
             if let alt = media.alt { chunks.append(Self.guarded(Self.escape(alt))) }

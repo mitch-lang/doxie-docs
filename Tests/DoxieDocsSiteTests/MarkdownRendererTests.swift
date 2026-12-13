@@ -392,6 +392,11 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
             ("/images/missing.png", "1x"), ("/images/a@2x.png", "2x"), ("/images/d.png", "1x dark"), ("/images/missing-d@2x.png", "2x dark"), ("/images/e@2x.png", "2x dark")))
         #expect(variants.markdown.hasSuffix(#"\#n![](images/a%402x.png){.light-only}`<img src="images/e%402x.png" alt="" class="dark-only" />`{=html}\#n"#))
         #expect(variants.renderer.warnings == ["the file images/missing.png is missing", "the file images/missing-d@2x.png is missing"])
+        // A dark one, if the archive has none of the others.
+        let onlyDark = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(alone)]}]"#,
+                                   references: media("image", ("/images/missing.png", "1x"), ("/images/d.png", "1x dark")))
+        #expect(onlyDark.markdown.hasSuffix("\n![](images/d.png)\\ \n"))
+        #expect(onlyDark.renderer.warnings == ["the file images/missing.png is missing"])
         // An image on the web that could run code is only its description.
         let unsafe = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(alone)]}]"#,
                                  references: media("image", ("javascript:alert(1)", "1x"), extra: #""alt": "A", "#))
@@ -455,6 +460,9 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(try markdown(video, references: references) == "![](images/p.png)\\ \n\n[a]{.caption}\n")
         #expect(try markdown(video, references: references, book: book(siteURL: "https://example.org/kit"))
             == "![](images/p.png)\\ \n\n[b](https://example.org/kit/videos/l.mp4)\n\n[a]{.caption}\n")
+        // A link that a reader can see, without a description.
+        #expect(try markdown(video, references: references.replacing(#""alt": "b""#, with: #""alt": " ""#), book: book(siteURL: "https://example.org/kit"))
+            == "![](images/p.png)\\ \n\n[Video](https://example.org/kit/videos/l.mp4)\n\n[a]{.caption}\n")
         // A video on the web that could run code is only its poster.
         let unsafe = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(video)]}]"#,
                                  references: references.replacing("/videos/l.mp4", with: "javascript:alert(1)"))

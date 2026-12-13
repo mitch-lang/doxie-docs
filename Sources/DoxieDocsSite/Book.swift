@@ -465,16 +465,29 @@ struct DiagramTool {
         if diagrams.isEmpty { return }
         let work = try TemporaryDirectory()
         defer { work.remove() }
-        // One file for all diagrams, because the tool starts a browser for each file.
-        let markdown = diagrams.map { "```mermaid\n\($0)\n```\n" }.joined(separator: "\n")
+        // One Markdown file for the diagrams, because the tool starts a browser for each file. In Markdown, it ends a diagram
+        // at a line that ends with three of ` and :, so it gets those diagrams one by one.
+        let numbers = Array(1...diagrams.count)
+        let alone = Set(numbers.filter { diagrams[$0 - 1].split(whereSeparator: \.isNewline).contains { $0.contains(/[`:]{3}\s*$/) } })
+        let together = numbers.filter { !alone.contains($0) }
+        let markdown = together.map { "```mermaid\n\(diagrams[$0 - 1])\n```\n" }.joined(separator: "\n")
         try Data(markdown.utf8).write(to: work.url.appendingPathComponent("diagrams.md"))
-        let options = ["--quiet", "--input", "diagrams.md", "--outputFormat", "png", "--backgroundColor", "transparent", "--scale", "2"]
+        for number in alone.sorted() { try Data(diagrams[number - 1].utf8).write(to: work.url.appendingPathComponent("diagram-\(number).mmd")) }
+        let options = ["--quiet", "--outputFormat", "png", "--backgroundColor", "transparent", "--scale", "2"]
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         for (theme, suffix) in [("default", ""), ("dark", "-dark")] {
-            try run(command + options + ["--theme", theme, "--output", "\(theme).md"], in: work.url, log: log)
-            for number in 1...diagrams.count {
-                // The tool names the pictures after the Markdown file that it writes.
-                let picture = work.url.appendingPathComponent("\(theme)-\(number).png")
+            // The tool names the pictures after the Markdown file that it writes.
+            var pictures = together.enumerated().map { (number: $1, file: "\(theme)-\($0 + 1).png") }
+            if !together.isEmpty {
+                try run(command + options + ["--input", "diagrams.md", "--theme", theme, "--output", "\(theme).md"], in: work.url, log: log)
+            }
+            for number in alone.sorted() {
+                let file = "\(theme)-alone-\(number).png"
+                try run(command + options + ["--input", "diagram-\(number).mmd", "--theme", theme, "--output", file], in: work.url, log: log)
+                pictures.append((number, file))
+            }
+            for (number, file) in pictures {
+                let picture = work.url.appendingPathComponent(file)
                 guard FileManager.default.fileExists(atPath: picture.path) else {
                     throw DoxieDocsError("Mermaid's command-line tool did not draw diagram \(number) in the theme '\(theme)'")
                 }

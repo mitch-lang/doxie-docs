@@ -42,13 +42,15 @@ private func guide(_ files: [String: String] = [:]) -> [String: String] {
     ].merging(files) { $1 }
 }
 
-/// Writes `<name>-<number>.png` for each diagram, as Mermaid's tool does, with the theme inside.
+/// Writes `<name>-<number>.png` for each diagram in Markdown, as Mermaid's tool does, with the theme inside. For a diagram on
+/// its own, it writes the picture with the theme and the diagram inside.
 private let mmdc = #"""
 while [ $# -gt 0 ]; do
-  case "$1" in --output) output="$2"; shift;; --theme) theme="$2"; shift;; esac
+  case "$1" in --output) output="$2"; shift;; --theme) theme="$2"; shift;; --input) input="$2"; shift;; esac
   shift
 done
-count=$(grep -c '^```mermaid' diagrams.md)
+case "$input" in *.mmd) { echo "$theme"; cat "$input"; } > "$output"; exit;; esac
+count=$(grep -c '^```mermaid' "$input")
 number=1
 while [ $number -le $count ]; do echo "$theme" > "${output%.md}-$number.png"; number=$((number + 1)); done
 """#
@@ -572,7 +574,10 @@ func booksDoNotReplaceCodeOfModules(modules: String) throws {
     try FileManager.default.removeItem(at: images)
     try FileManager.default.createSymbolicLink(at: images, withDestinationURL: root.appendingPathComponent("private"))
     let outcome = try buildBook(root, "docs:\n  - archive: Guide.doccarchive\n", path: tools([:]), strict: false)
-    #expect(outcome.warnings.filter { $0.contains("picture") } == ["/documentation/guide: the file images/Guide/picture.svg is missing"])
+    // Both variants, as the book would show the dark one without the other.
+    #expect(outcome.warnings.filter { $0.contains("picture") } == [
+        "/documentation/guide: the file images/Guide/picture.svg is missing", "/documentation/guide: the file images/Guide/picture~dark.svg is missing",
+    ])
     #expect(try !files(in: root.appendingPathComponent("book")).contains { $0.hasPrefix("images/") })
     #expect(try !text(root.appendingPathComponent("book/book.md")).contains("images/"))
 }
@@ -591,6 +596,19 @@ func booksDoNotReplaceCodeOfModules(modules: String) throws {
     _ = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\nsearch: false\n" + yaml)).build(to: site, strict: false)
     let copied = try FileManager.default.contentsOfDirectory(atPath: site.appendingPathComponent("images").path).filter { $0.hasSuffix(".txt") }
     #expect(Set(copied.map { Array($0.utf8) }) == [Array("caf\u{E9}.txt".utf8), Array("cafe\u{301}.txt".utf8)])
+}
+
+/// In Markdown, Mermaid's tool ends a diagram at a line that ends with three of ` and :, so it gets those diagrams alone.
+@Test func diagramsWithEndsOfFences() throws {
+    let diagram = "graph LR\n  a --> b\n  %% marker :::\n  c --> d"
+    let deep = guide()["Guide.docc/Deep.md"]! + "\n```mermaid\n\(diagram)\n```\n\n```mermaid\ngraph TD\n  e --> f\n```\n"
+    let root = try directory(guide(["Guide.docc/Deep.md": deep]))
+    #expect(try buildBook(root).errors == [])
+    let book = root.appendingPathComponent("book/diagrams")
+    #expect(try text(book.appendingPathComponent("diagram-1.png")) == "default\n")
+    #expect(try text(book.appendingPathComponent("diagram-2.png")) == "default\n" + diagram)
+    #expect(try text(book.appendingPathComponent("diagram-2-dark.png")) == "dark\n" + diagram)
+    #expect(try text(book.appendingPathComponent("diagram-3-dark.png")) == "dark\n")
 }
 
 /// The website leaves out a symbolic link, and has the file of a later archive there instead.
@@ -712,7 +730,11 @@ func booksDoNotReplaceCodeOfModules(modules: String) throws {
 
 private let path = ProcessInfo.processInfo.environment["PATH"]
 private let hasPandoc = executable("pandoc", path: path) != nil
-private let hasTypst = executable("typst", path: path) != nil
+/// Typst, and a Pandoc that writes for it, which older versions do not.
+private let hasTypst = executable("typst", path: path) != nil && hasTypstWriter
+private let hasTypstWriter = executable("pandoc", path: path).flatMap { pandoc in
+    try? output(of: [pandoc.path, "--list-output-formats"], in: FileManager.default.temporaryDirectory, log: .standardError)
+}?.split(whereSeparator: \.isNewline).contains("typst") ?? false
 
 /// Pandoc reads a checkbox in front of code with the code as text, unless it is in a paragraph of its own.
 @Test(.enabled(if: hasPandoc)) func checkboxesInFrontOfCode() throws {
@@ -865,7 +887,7 @@ func numbersAndSpaces() throws {
     // Emphasis that follows emphasis stays apart, with nothing in between.
     #expect(styles == ["Emph", "Emph", "Strong", "Strong"])
     // Typst would make one list of two, without anything between.
-    #expect(try convert("typst").contains("+ k\n\n#v(0pt)\n#set enum(start: 1)\n+ l"))
+    if hasTypstWriter { #expect(try convert("typst").contains("+ k\n\n#v(0pt)\n#set enum(start: 1)\n+ l")) }
     // Not the caption of the table.
     let html = try convert("html")
     #expect(html.contains("<dt>Alone</dt>\n<dd>\n<p>The definition.</p>"))
