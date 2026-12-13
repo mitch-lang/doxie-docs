@@ -264,7 +264,10 @@ func booksOutsideTheDocumentation(output: String) throws {
     let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n  - catalog: Guide.docc\n"))
     func build() throws -> SiteBuilder.Outcome { try builder.buildBook(to: book, strict: false, options: .init(), path: tools([:]), isRoot: false) }
     #expect(try build().errors == [])
-    #expect(try text(book.appendingPathComponent(".doxiedocs")).contains("\nThe files that it wrote:\nbook.css\nbook.lua\nbook.md\n"))
+    let marker = try text(book.appendingPathComponent(".doxiedocs"))
+    let list = try #require(marker.range(of: "\nThe files that it wrote:\n"))
+    let written = try JSONDecoder().decode([String].self, from: Data(marker[list.upperBound...].utf8))
+    #expect(Set(["book.css", "book.lua", "book.md"]).isSubset(of: written) && !written.contains(".doxiedocs"))
     try write("public let example = 1\n", to: book.appendingPathComponent("Example.swift"))
     let error = #expect(throws: (any Error).self) { try build() }
     #expect("\(try #require(error))".contains(/dxd did not write \S*\/Sources\/Kit\/book\/Example\.swift, which it would delete/))
@@ -615,6 +618,13 @@ func booksDoNotReplaceCodeOfModules(modules: String) throws {
 private let path = ProcessInfo.processInfo.environment["PATH"]
 private let hasPandoc = executable("pandoc", path: path) != nil
 private let hasTypst = executable("typst", path: path) != nil
+
+/// Pandoc reads a checkbox in front of code with the code as text, unless it is in a paragraph of its own.
+@Test(.enabled(if: hasPandoc)) func checkboxesInFrontOfCode() throws {
+    let json = try pandoc("-   [x]\n\n    ```swift\n    a\n    b\n    ```\n")
+    #expect(json.contains(#"{"t":"CodeBlock","c":[["",["swift"],[]],"a\nb"]}"#))
+    #expect(json.contains("☒"))
+}
 
 /// What Pandoc makes of Markdown, as its JSON.
 private func pandoc(_ markdown: String, to format: String = "json") throws -> String {

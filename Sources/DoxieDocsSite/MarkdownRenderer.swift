@@ -273,12 +273,17 @@ extension MarkdownRenderer {
             let first = marker + String(repeating: " ", count: max(1, 4 - marker.count))
             let checkbox = item.checked.map { $0 ? "[x] " : "[ ] " } ?? ""
             var content = isTight ? self.item(item.content) : blocks(item.content)
+            var startsWithText = false
+            if case .paragraph? = item.content.first { startsWithText = true }
             if index == 0, let start {
                 // In front of a paragraph, or else in a paragraph of its own, which the filter removes.
                 let span = "[]{start=\"\(start)\"}"
-                if case .paragraph? = item.content.first { content = span + content } else { content = span + (content.isEmpty ? "" : "\n\n" + content) }
+                content = span + (startsWithText || content.isEmpty ? content : "\n\n" + content)
+                startsWithText = true
             }
-            let text = content.isEmpty ? String(checkbox.dropLast()) : checkbox + content
+            // The same for a checkbox, which Pandoc would otherwise read with the block after it as text.
+            let text = content.isEmpty || checkbox.isEmpty ? (content.isEmpty ? String(checkbox.dropLast()) : content)
+                : startsWithText ? checkbox + content : String(checkbox.dropLast()) + "\n\n" + content
             return Self.prefixed(text, first: first, rest: String(repeating: " ", count: first.count))
         }
         return items.joined(separator: isTight ? "\n" : "\n\n")
@@ -612,8 +617,21 @@ extension MarkdownRenderer {
     /// A link to the chapter of a page, or else to the page on the website, or else only its text.
     private func link(_ text: String, to page: String, anchor: String?) -> String {
         if let id = book.link(to: page, anchor: anchor, from: path) { return "[\(text)](#\(id))" }
-        if let address = book.address(of: page, anchor: anchor) { return "[\(text)](\(Self.destination(address)))" }
+        if let address = websiteAddress(of: page, anchor: anchor) { return "[\(text)](\(Self.destination(address)))" }
         return text
+    }
+
+    /// The address of a page on the website, with `anchor` if the page has that heading there, or else of its top.
+    /// - Parameter query: Such as `?a=b`, or nothing.
+    private func websiteAddress(of page: String, anchor: String?, query: String = "") -> String? {
+        guard let top = book.address(of: page, anchor: nil, query: query) else { return nil }
+        // Without a name, or with `top`, a browser goes to the top of the page.
+        if let name = anchor?.replacing(/\s+/, with: "-"), !name.isEmpty, name.lowercased() != "top",
+           let anchors = book.anchorsOnWebsite(page), !anchors.contains(name) {
+            warn("there is no heading '\(name)' on \(page)")
+            return top
+        }
+        return book.address(of: page, anchor: anchor, query: query)
     }
 
     /// Where a link that an author wrote without `doc:` leads, or `nil` if there is no such place in the book or on the web.
@@ -625,14 +643,7 @@ extension MarkdownRenderer {
         if isQuoting, !url.hasPrefix("/") { return nil }
         if let page = book.page(atFile: link.file) {
             if let id = book.link(to: page, anchor: link.anchor, from: path) { return "#" + id }
-            // Without a name, or with `top`, a browser goes to the top of the page. Otherwise it should have the heading.
-            var anchor = link.anchor
-            if let name = anchor?.replacing(/\s+/, with: "-"), !name.isEmpty, name.lowercased() != "top",
-               let anchors = book.anchorsOnWebsite(page), !anchors.contains(name) {
-                warn("there is no heading '\(name)' on \(page)")
-                anchor = nil
-            }
-            return book.address(of: page, anchor: anchor, query: String(url.prefix { $0 != "#" }.drop { $0 != "?" }))
+            return websiteAddress(of: page, anchor: link.anchor, query: String(url.prefix { $0 != "#" }.drop { $0 != "?" }))
         }
         // DocC does not check these. The theme of the website can have files there, though.
         if link.file == "documentation" || link.file.hasPrefix("documentation/"), !isSiteFile(link.file) {

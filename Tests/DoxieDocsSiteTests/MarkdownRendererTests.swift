@@ -198,6 +198,10 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         """)
         #expect(try markdown(#"{"type": "unorderedList", "items": [{"checked": true, "content": [\#(paragraph("a"))]}, {"checked": false, "content": []}]}"#)
             == "-   [x] a\n-   [ ]\n")
+        // Otherwise, Pandoc would read the code after the checkbox as text.
+        let listing = #"{"type": "codeListing", "syntax": "swift", "code": ["a", "b"]}"#
+        let task = try markdown(#"{"type": "unorderedList", "items": [{"checked": true, "content": [\#(listing)]}]}"#)
+        #expect(task == "-   [x]\n\n    ```swift\n    a\n    b\n    ```\n")
         // Pandoc's Markdown reader starts a list inside a list item at 1, so the book's filter starts it where the span says.
         let continued = list("orderedList", [paragraph("c"), paragraph("d")], #", "start": 3"#)
         #expect(try markdown(list("unorderedList", [paragraph("a") + ", " + continued])) == """
@@ -502,6 +506,10 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         let gone = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(link("w"))]}]"#, references: web("/documentation/kit/symbol#Gone"), book: anchored)
         #expect(gone.markdown.hasSuffix("[x](https://example.org/kit/documentation/kit/symbol/)\n"))
         #expect(gone.renderer.warnings == ["there is no heading 'Gone' on /documentation/kit/symbol"])
+        // Also a reference that DocC resolved, from an archive that is out of date, or with a template that leaves out a heading.
+        let stale = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(link("o"))]}]"#, references: topic("o", "/documentation/kit/symbol#Gone"), book: anchored)
+        #expect(stale.markdown.hasSuffix("[Title \\<o>](https://example.org/kit/documentation/kit/symbol/)\n"))
+        #expect(stale.renderer.warnings == ["there is no heading 'Gone' on /documentation/kit/symbol"])
         #expect(try markdown(link("w"), references: web("/documentation/kit/symbol?view=source#a%20b"), book: site())
             == "[x](https://example.org/kit/documentation/kit/symbol/?view=source#a-b)\n")
         #expect(try markdown(link("w"), references: web("/downloads/a.zip?b#c"), book: site()) == "[x](https://example.org/kit/downloads/a.zip?b#c)\n")

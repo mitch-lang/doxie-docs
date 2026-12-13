@@ -611,6 +611,15 @@ func anEmptyResultIsAnError(files: [String: String]) throws {
 }
 
 /// Not even a file that nobody can delete gets in the way of the new site, or damages the old one.
+/// dxd knows which files it wrote, also with a line break in the name.
+@Test func namesWithLineBreaks() throws {
+    let root = try directory(guide(["theme/odd\nname.txt": "x"]))
+    let yaml = "theme:\n  custom_dir: theme\ndocs:\n  - catalog: Guide.docc\n"
+    #expect(try build(root, yaml).pages > 0)
+    #expect(try build(root, yaml).pages > 0)
+    #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("site/odd\nname.txt").path))
+}
+
 @Test func thePreviousSiteIsReplacedAsAWhole() throws {
     let root = try directory(guide())
     let yaml = "docs:\n  - catalog: Guide.docc\n"

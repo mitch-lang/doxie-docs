@@ -5,7 +5,8 @@ import Foundation
 package struct SiteBuilder {
     /// A file that marks a directory as one that may be replaced.
     private static let marker = (name: ".doxiedocs", content: "dxd created this directory, and replaces it with each build.\n")
-    /// After this in the marker are the files that dxd wrote, so that it can tell what somebody added since.
+    /// After this in the marker are the files that dxd wrote, as JSON, so that it can tell what somebody added since. Names can
+    /// contain line breaks.
     private static let writtenFiles = "\nThe files that it wrote:\n"
 
     private let root: URL
@@ -101,8 +102,10 @@ package struct SiteBuilder {
 
         var outcome = try write(new, package, work.url)
         if outcome.pages == 0 { return outcome }
-        let written = Self.entries(of: new).joined(separator: "\n")
-        try Data((Self.marker.content + Self.writtenFiles + written + "\n").utf8).write(to: new.appendingPathComponent(Self.marker.name))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
+        let written = try encoder.encode(Self.entries(of: new))
+        try Data((Self.marker.content + Self.writtenFiles).utf8 + written + Data("\n".utf8)).write(to: new.appendingPathComponent(Self.marker.name))
         // Building takes a while.
         try checkCanReplace(output, package: package)
         if let warning = try Self.replace(output, with: new) { outcome.warnings.append(warning) }
@@ -182,8 +185,10 @@ package struct SiteBuilder {
     }
 
     /// The files that articles show by their path, which can be anywhere. They may not exist.
-    func filesShown(with package: SwiftPackage?) -> [URL] {
-        catalogs(with: package).flatMap { Generator.filesShown(in: $0, root: root) }
+    func filesShown(with package: SwiftPackage?) -> [URL] { filesShown(in: catalogs(with: package)) }
+
+    private func filesShown(in catalogs: [URL]) -> [URL] {
+        catalogs.flatMap { Generator.filesShown(in: $0, root: root) }
     }
 
     /// The documentation catalogs that the configuration names, and those of its targets.
@@ -202,7 +207,9 @@ package struct SiteBuilder {
     /// A wrong path must not delete somebody's files.
     private func checkCanReplace(_ output: URL, package: SwiftPackage?) throws {
         // Such as the file of a snippet that a build reads and then would delete, or code of a target or module in an earlier book.
-        let shown = filesShown(with: package).filter { FileManager.default.fileExists(atPath: $0.path) }
+        // Finding them takes a while in a large package.
+        let catalogs = catalogs(with: package)
+        let shown = filesShown(in: catalogs).filter { FileManager.default.fileExists(atPath: $0.path) }
         let (modules, files) = modules(in: package)
         let code = (package?.targets ?? []).flatMap { target in
             target.sources.map { root.appending(target.path).appendingPathComponent($0) } + (target.resources ?? []).map { root.appending($0.path) }
@@ -214,19 +221,19 @@ package struct SiteBuilder {
         // DocC, the templates and dxd follow symbolic links in a catalog, the theme or an archive, which can lead into an earlier book.
         let archives = configuration.sources.compactMap { source in if case .archive(let path) = source { root.appending(path) } else { nil } }
         let theme = [configuration.theme.customDirectory.map(root.appending)].compactMap { $0 }
-        let authored = (catalogs(with: package) + theme + archives).flatMap(Self.links)
+        let authored = (catalogs + theme + archives).flatMap(Self.links)
         // SwiftPM can also read a manifest for a version of Swift, such as Package@swift-6.0.swift. Without a build that needs it,
         // the package must stay whole too.
         let manifests = ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [])
             .filter { $0.hasPrefix("Package") && $0.hasSuffix(".swift") }.map(root.appendingPathComponent)
         let named: [URL] = [root] + inputs + [configurationFile].compactMap { $0 } + manifests
-        let all: [URL] = named + sources(of: package) + catalogs(with: package) + shown + code + authored
+        let all: [URL] = named + sources(of: package) + catalogs + shown + code + authored
         for input in all where deleted.contains(partOf: input) {
             throw DoxieDocsError("writing to \(output.path) would delete \(input.path); choose another directory")
         }
         // The next build would read what is written there, such as the Markdown of a book. The code of a target can be anywhere.
         // Also where a symbolic link on the way is, which dxd would replace with a directory.
-        for input in catalogs(with: package) + archives + [directoryOfTarget(reading: output, in: package)].compactMap({ $0 })
+        for input in catalogs + archives + [directoryOfTarget(reading: output, in: package)].compactMap({ $0 })
         where input.contains(partOf: output) {
             throw DoxieDocsError("dxd reads the files in \(input.path), so it cannot write to \(output.path); choose another directory")
         }
@@ -241,8 +248,8 @@ package struct SiteBuilder {
         }
         // Somebody may have put something there since, which a build would delete. Before dxd 0.3, the marker has no list.
         if let text = try? String(contentsOf: output.appendingPathComponent(Self.marker.name), encoding: .utf8),
-           let list = text.range(of: Self.writtenFiles) {
-            let written = Set(text[list.upperBound...].split(separator: "\n").map(String.init))
+           let list = text.range(of: Self.writtenFiles),
+           let written = (try? JSONDecoder().decode([String].self, from: Data(text[list.upperBound...].utf8))).map(Set.init) {
             if let added = Self.entries(of: output).first(where: { $0 != Self.marker.name && !written.contains($0) }) {
                 throw DoxieDocsError("dxd did not write \(output.appendingPathComponent(added).path), which it would delete; move it, or delete \(output.path)")
             }
