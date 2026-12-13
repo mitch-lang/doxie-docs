@@ -19,6 +19,8 @@ package struct Configuration: Equatable {
     var siteName: String
     /// The address of the site, with a slash at the end.
     var siteURL: String?
+    /// Where the site is on its domain, with a slash at the end.
+    var basePath: String { siteURL.flatMap { URLComponents(string: $0)?.percentEncodedPath } ?? "/" }
     var sources: [Source]
     /// The modules that `@Snippet` finds code in. By default, the targets in `Package.swift`, or every directory in `Sources`.
     var modules: [String: String]?

@@ -130,7 +130,22 @@ Pass `--no-links` to leave links out.
 `dxd build` turns DocC documentation into a website with full-text search, diagrams, and your own look. The result is plain
 files that work on any web server, at any address. It is new and not part of a release yet.
 
-Install the `dxd` command as described [above](#use-it-in-an-xcode-project), and describe the site in `doxie.yml`:
+Install the `dxd` command as described [above](#use-it-in-an-xcode-project). In the directory of your project, create
+`doxie.yml`, and look at the site:
+
+```bash
+dxd init
+```
+
+```bash
+dxd serve
+```
+
+`dxd init` lists the targets and documentation catalogs that it finds, or creates a small catalog to start with. `dxd serve`
+shows the site at http://127.0.0.1:8000, and loads the page again whenever an article, the code, or the theme changes. If
+something is wrong, the page says what. Only your own computer can open this address.
+
+This is what `doxie.yml` can contain:
 
 ```yaml
 site_name: Acme
@@ -140,6 +155,8 @@ docs:
   - target: AcmeAuth                  # articles and symbols of a target in Package.swift
   - archive: build/App.doccarchive    # already built, for example by Xcode
 ```
+
+To get the files for a web server, run:
 
 ```bash
 dxd build
@@ -235,8 +252,8 @@ unknown names with the file and line.
 - A `target` has to compile with `swift build`, and `doxie.yml` has to be next to `Package.swift`. For code that needs iOS,
   build the documentation in Xcode or with `xcodebuild docbuild`, and use `archive`.
 - Tutorials are left out, with a warning for each one. So are images and downloads that are symbolic links.
-- The pages open over HTTP, not from the Finder, because their addresses are directories. To look at a site, run
-  `python3 -m http.server --directory site`.
+- The pages open over HTTP, not from the Finder, because their addresses are directories. `dxd serve` shows them.
+- `dxd serve` does not notice changes in other packages that a `target` depends on. Start it again after those.
 - `swift package dxd` only generates snippets. A plugin cannot compile the package it belongs to.
 - DocC drops HTML in articles, so `Array<Int>` loses `<Int>` unless it is in backticks.
 - Only Swift code gets colors.

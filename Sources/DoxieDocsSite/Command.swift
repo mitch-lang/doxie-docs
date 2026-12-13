@@ -1,27 +1,30 @@
 import DoxieDocsCore
 import Foundation
 
-/// Runs a command found in `PATH`. Whatever it prints goes to standard error.
-func run(_ command: [String], in directory: URL) throws {
-    _ = try run(command, in: directory, output: FileHandle.standardError) {}
+/// Runs a command found in `PATH`. Whatever it prints goes to `log`.
+func run(_ command: [String], in directory: URL, log: FileHandle) throws {
+    _ = try run(command, in: directory, output: log, log: log) {}
 }
 
 /// Runs a command found in `PATH` and returns what it prints to standard output.
-func output(of command: [String], in directory: URL) throws -> String {
+func output(of command: [String], in directory: URL, log: FileHandle) throws -> String {
     let output = Pipe()
-    return try run(command, in: directory, output: output) {
+    return try run(command, in: directory, output: output, log: log) {
         String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     }
 }
 
 /// - Parameter read: Runs before waiting for the command to end, which otherwise gets stuck if its output does not fit in the pipe.
-private func run<Result>(_ command: [String], in directory: URL, output: Any, read: () -> Result) throws -> Result {
+private func run<Result>(_ command: [String], in directory: URL, output: Any, log: FileHandle, read: () -> Result) throws -> Result {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
     process.arguments = command
     process.currentDirectoryURL = directory
     process.standardOutput = output
+    process.standardError = log
     try process.run()
+    RunningTool.shared.process = process
+    defer { RunningTool.shared.process = nil }
     let result = read()
     process.waitUntilExit()
     if process.terminationStatus != 0 {
@@ -29,6 +32,19 @@ private func run<Result>(_ command: [String], in directory: URL, output: Any, re
         throw DoxieDocsError("'\(name.joined(separator: " "))' failed; see its messages above")
     }
     return result
+}
+
+/// The tool that this program is waiting for. Control-C does not reach it, because Foundation puts it in a group of its own.
+final class RunningTool: @unchecked Sendable {
+    static let shared = RunningTool()
+
+    private let lock = NSLock()
+    private var current: Process?
+
+    var process: Process? {
+        get { lock.withLock { current } }
+        set { lock.withLock { current = newValue } }
+    }
 }
 
 struct TemporaryDirectory {

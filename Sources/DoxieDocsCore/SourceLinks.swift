@@ -21,8 +21,7 @@ package final class SourceLinks {
             }
             self.format = format.replacing("{commit}", with: commit)
         } else {
-            let origin = git(["remote", "get-url", "origin"], in: root)
-            guard let origin, let name = gitHubRepository(origin) else {
+            guard let name = gitHubRepository(of: root) else {
                 throw DoxieDocsError("'origin' is not on github.com; pass --link-format")
             }
             self.format = Self.gitHubFormat.replacing("{repository}", with: name).replacing("{commit}", with: commit)
@@ -51,6 +50,14 @@ package final class SourceLinks {
         let lines = excerpt.lines.count == 1 ? "line \(excerpt.lines.lowerBound)" : "lines \(excerpt.lines.lowerBound)–\(excerpt.lines.upperBound)"
         return "[\(name), \(lines)](\(url))"
     }
+}
+
+/// `owner/name` of the repository that `origin` points to, if it is on GitHub.
+package func gitHubRepository(of root: URL) -> String? { git(["remote", "get-url", "origin"], in: root).flatMap(gitHubRepository) }
+
+/// Whether Git leaves out the file at `path`, or `nil` if `root` is not in a repository.
+package func isIgnored(_ path: String, in root: URL) -> Bool? {
+    git(["rev-parse", "--show-toplevel"], in: root) == nil ? nil : git(["check-ignore", path], in: root) != nil
 }
 
 /// `owner/name` from any spelling of a github.com remote. Credentials in the URL are dropped.

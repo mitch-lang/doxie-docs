@@ -25,5 +25,5 @@ struct Search {
     }
 
     /// Writes the index to the directory `pagefind` of the site.
-    func index(_ site: URL) throws { try run(command + ["--quiet", "--site", "."], in: site) }
+    func index(_ site: URL, log: FileHandle = .standardError) throws { try run(command + ["--quiet", "--site", "."], in: site, log: log) }
 }

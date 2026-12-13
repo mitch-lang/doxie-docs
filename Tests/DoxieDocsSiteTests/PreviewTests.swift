@@ -1,0 +1,201 @@
+import DoxieDocsCore
+@testable import DoxieDocsSite
+import Foundation
+import Testing
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+private func page(_ text: String) -> String { "# Guide\n\n@Metadata {\n   @TechnologyRoot\n}\n\n\(text)\n" }
+
+private struct Answer { var status: Int, type: String?, text: String }
+
+/// On Linux, this cannot follow a redirection to a directory, because Foundation removes the slash at the end.
+private func get(_ path: String, from server: PreviewServer, method: String = "GET") async throws -> Answer {
+    var request = URLRequest(url: try #require(URL(string: "http://127.0.0.1:\(server.port)\(path)")))
+    request.httpMethod = method
+    let (data, response) = try await URLSession.shared.data(for: request)
+    let answer = try #require(response as? HTTPURLResponse)
+    return Answer(status: answer.statusCode, type: answer.value(forHTTPHeaderField: "Content-Type"), text: String(decoding: data, as: UTF8.self))
+}
+
+/// What is wrong, as a page in the browser learns it.
+private func problem(_ server: PreviewServer) async throws -> String? {
+    struct Status: Decodable { var problem: String? }
+    return try await JSONDecoder().decode(Status.self, from: Data(get("/.dxd/status", from: server).text.utf8)).problem
+}
+
+/// From the first mistake to the last one, like somebody who writes an article.
+@Test func previewWhileWriting() async throws {
+    let root = try directory([
+        "doxie.yml": "site_nam: A\n", "Guide.docc/Guide.md": page("First."), "Sources/M/S.swift": "func f() {}\n",
+    ])
+    var messages: [String] = []
+    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0) { messages.append($0) }
+    let server = preview.server
+    server.start()
+    /// Changes a file, and builds the site like the program does.
+    func change(_ file: String, _ text: String) throws {
+        try write(text, to: root.appendingPathComponent(file))
+        #expect(preview.waitForChange() == URL(fileURLWithPath: file).lastPathComponent)
+        preview.build()
+    }
+
+    preview.build()
+    #expect(try await problem(server)?.hasSuffix("/doxie.yml:1: error: unknown setting 'site_nam'") == true)
+    let empty = try await get("/", from: server)
+    #expect(empty.status == 503 && empty.text.contains("There is no site yet.") && empty.text.contains("<script data-build=\"\">"))
+
+    let yaml = "site_name: A\nsite_url: https://example.org/kit\nsearch: false\ndocs:\n  - catalog: Guide.docc\n"
+    try change("doxie.yml", yaml)
+    #expect(try await problem(server) == nil)
+    let first = try await get("/kit/documentation/guide/", from: server)
+    #expect(first.status == 200 && first.type == "text/html; charset=utf-8" && first.text.contains("First.") && first.text.contains("<script data-build=\"site-"))
+    #expect(messages.last?.hasPrefix("1 page in ") == true)
+
+    try change("Guide.docc/Guide.md", page("Second."))
+    let second = try await get("/kit/documentation/guide/", from: server)
+    #expect(second.text.contains("Second.") && second.text.suffix(200) == first.text.suffix(200))
+    #expect(second.text.firstMatch(of: /data-build="[^"]*"/)?.0 != first.text.firstMatch(of: /data-build="[^"]*"/)?.0)
+
+    // The last site that worked stays.
+    try change("Guide.docc/Guide.md", page("Third.\n\n@Snippet(path: \"g()\")"))
+    #expect(try await problem(server)?.hasSuffix("Guide.md:9: error: no declaration matches 'g()'") == true)
+    #expect(try await get("/kit/documentation/guide/", from: server).text.contains("Second."))
+    // The code matters as well, and what is new in a directory.
+    try change("Sources/M/G.swift", "func g() { print(\"shown\") }\n")
+    #expect(try await problem(server) == nil)
+    let third = try await get("/kit/documentation/guide/", from: server).text
+    #expect(third.contains("Third."))
+    #if compiler(>=6.2.1)  // Earlier versions of DocC look up snippets differently.
+    #expect(third.contains("shown"))
+    #endif
+
+    try change("doxie.yml", yaml.replacing("/kit", with: "/other") + "theme:\n  custom_dir: theme\n")
+    #expect(try await problem(server)?.contains("'custom_dir': there is no directory") == true)
+    try change("theme/footer.mustache", "<footer>mine</footer>")
+    #expect(try await get("/other/", from: server).text.contains("url=documentation/guide/"))
+    #expect(try await get("/other/documentation/guide/", from: server).text.contains("<footer>mine</footer>"))
+    #expect(try await get("/kit/documentation/guide/", from: server).status == 404)
+    #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("site").path))
+}
+
+/// What the tools print is part of the problem, and the code is only compiled if it is different.
+@Test func previewOfATarget() async throws {
+    let manifest = "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"Kit\", targets: [.target(name: \"A\")])\n"
+    let root = try directory([
+        "Package.swift": manifest, "Sources/A/A.swift": "public struct One {}\n", "Sources/A/A.docc/A.md": "# ``A``\n\nFirst.\n",
+        "doxie.yml": "site_name: A\nsearch: false\ndocs:\n  - target: A\n",
+    ])
+    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0) { _ in }
+    preview.server.start()
+    preview.build()
+    #expect(preview.server.content.problem == nil)
+    let symbols = root.appendingPathComponent(".build/doxiedocs/symbols/A.symbols.json")
+    let compiled = try FileManager.default.attributesOfItem(atPath: symbols.path)[.modificationDate] as? Date
+
+    try write("# ``A``\n\nSecond.\n", to: root.appendingPathComponent("Sources/A/A.docc/A.md"))
+    #expect(preview.waitForChange() == "A.md")
+    preview.build()
+    let page = try await get("/documentation/a/", from: preview.server).text
+    #expect(page.contains("Second.") && page.contains("One"))
+    #expect(try FileManager.default.attributesOfItem(atPath: symbols.path)[.modificationDate] as? Date == compiled)
+
+    try write("public struct One {}\npublic let two: Int = \"\"\n", to: root.appendingPathComponent("Sources/A/A.swift"))
+    #expect(preview.waitForChange() == "A.swift")
+    preview.build()
+    let problem = try #require(preview.server.content.problem)
+    #expect(problem.contains("A.swift:2:") && problem.contains("error: cannot convert value") && problem.hasSuffix("'swift build' failed; see its messages above"))
+
+    try write("public struct One {}\npublic struct Two {}\n", to: root.appendingPathComponent("Sources/A/A.swift"))
+    #expect(preview.waitForChange() == "A.swift")
+    preview.build()
+    #expect(try await get("/documentation/a/two/", from: preview.server).status == 200)
+}
+
+@Test func addressesOfThePreview() throws {
+    let site = try directory([
+        "site/index.html": "home", "site/404.html": "nothing here", "site/a b/index.html": "directory", "site/page.html": "page", "site/a.css": "0123456789",
+        "site/x.unknown": "", "secret": "secret",
+    ]).appendingPathComponent("site")
+    let server = try PreviewServer(port: 0)
+    server.content = .init(site: site, basePath: "/my%20kit/", build: "b")
+    func answer(_ path: String, _ headers: String = "Host: localhost:1", method: String = "GET") throws -> (status: String, headers: [String: String], body: String) {
+        let response = server.response(to: try #require(PreviewServer.Request("\(method) \(path) HTTP/1.1\r\n\(headers)\r\n\r\n")))
+        return (response.status, response.headers, String(decoding: response.body, as: UTF8.self))
+    }
+    for (path, start) in [("/my%20kit/", "home"), ("/my%20kit/?a#b", "home"), ("/my%20kit/a%20b/", "directory"), ("/my%20kit/page.html", "page")] {
+        let answer = try answer(path)
+        #expect(answer.status == "200 OK" && answer.body.hasPrefix(start + "<script data-build=\"b\">"), "\(path)")
+    }
+    for (path, location) in [("/", "/my%20kit/"), ("/my%20kit", "/my%20kit/"), ("/my%20kit/a%20b", "/my%20kit/a%20b/"), ("/my%20kit//a%20b?c=d", "/my%20kit/a%20b/?c=d")] {
+        let answer = try answer(path)
+        #expect(answer.status == "302 Found" && answer.headers["Location"] == location, "\(path)")
+    }
+    for path in ["/my%20kit/page", "/my%20kit/page.html/", "/page.html", "/my%20kit/../secret", "/my%20kit/%2e%2e/secret", "/my%20kit/..%2Fsecret", "/my%20kit/page.html%00"] {
+        let answer = try answer(path)
+        #expect(answer.status == "404 Not Found" && answer.body.hasPrefix("nothing here<script"), "\(path)")
+    }
+    #expect(try answer("/my%20kit/x.unknown").headers["Content-Type"] == "application/octet-stream")
+    #expect(try answer("/my%20kit/", method: "POST").status == "405 Method Not Allowed")
+    // Another website that says it is on this computer.
+    for host in ["Host: example.org", "Host: localhost.example.org", "Host:", "X: localhost"] { #expect(try answer("/my%20kit/", host).status == "403 Forbidden", "\(host)") }
+
+    for (range, status, part) in [
+        ("bytes=2-4", "206 Partial Content", "234"), ("bytes=7-", "206 Partial Content", "789"), ("bytes=-2", "206 Partial Content", "89"),
+        ("bytes=8-99", "206 Partial Content", "89"), ("bytes=-99", "206 Partial Content", "0123456789"), ("bytes=10-", "416 Range Not Satisfiable", ""),
+        ("bytes=5-3", "416 Range Not Satisfiable", ""), ("bytes=99999999999999999999-", "416 Range Not Satisfiable", ""),
+        ("bytes=-", "200 OK", "0123456789"), ("lines=1-2", "200 OK", "0123456789"),
+    ] {
+        let answer = try answer("/my%20kit/a.css", "Host: 127.0.0.1\r\nRange: \(range)")
+        #expect(answer.status == status && answer.body == part, "\(range)")
+    }
+    #expect(try answer("/my%20kit/a.css", "host: 127.0.0.1\r\nrange: bytes=2-4").headers["Content-Range"] == "bytes 2-4/10")
+    for request in ["", "GET\r\n\r\n", "GET / HTTP/2\r\n\r\n", "GET http://example.org/ HTTP/1.1\r\n\r\n"] { #expect(PreviewServer.Request(request) == nil) }
+}
+
+@Test func connectionsToThePreview() async throws {
+    let site = try directory(["index.html": "home", "large.css": String(repeating: "0123456789", count: 1_000_000)])
+    let server = try PreviewServer(port: 0)
+    server.content.site = site
+    server.start()
+    let large = try await get("/large.css", from: server)
+    #expect(large.text.count == 10_000_000 && large.type == "text/css; charset=utf-8")
+    let head = try await get("/large.css", from: server, method: "HEAD")
+    #expect(head.status == 200 && head.text.isEmpty)
+    // Several at once, as a browser does.
+    let answers = try await withThrowingTaskGroup(of: Int.self) { group in
+        for _ in 0..<40 { group.addTask { try await get("/", from: server).status } }
+        return try await group.reduce(into: []) { $0.append($1) }
+    }
+    #expect(answers == Array(repeating: 200, count: 40))
+
+    let error = #expect(throws: (any Error).self) { try PreviewServer(port: server.port) }
+    #expect("\(try #require(error))" == "port \(server.port) is in use; choose another one with '--port'")
+    let missing = #expect(throws: (any Error).self) { try Preview(configuration: site.appendingPathComponent("doxie.yml"), port: 0) { _ in } }
+    #expect("\(try #require(missing))".hasSuffix("/doxie.yml; 'dxd init' creates one"))
+}
+
+@Test func changesInADirectory() throws {
+    let root = try directory(["a/b.md": "1", "a/c.docc/d.md": "1", "a/DoxieDocs.symbols.json": "1", "a/.hidden/e": "1", "f": "1"])
+    let place = root.appendingPathComponent("a")
+    try FileManager.default.createSymbolicLink(at: place.appendingPathComponent("link"), withDestinationURL: root.appendingPathComponent("f"))
+    func change(_ file: String, _ text: String?) throws -> String? {
+        let old = Snapshot(place)
+        let url = root.appendingPathComponent(file)
+        if let text { try write(text, to: url) } else { try FileManager.default.removeItem(at: url) }
+        return Snapshot(place).firstDifference(from: old).map { URL(fileURLWithPath: $0).lastPathComponent }
+    }
+    #expect(Snapshot(place) == Snapshot(place))
+    #expect(try change("a/b.md", "2") == "b.md", "the size is the same, but not the date")
+    #expect(try change("a/c.docc/d.md", "22") == "d.md")
+    #expect(try change("a/new/g.md", "1") == "g.md")
+    #expect(try change("a/new/g.md", nil) == "g.md")
+    #expect(try change("f", "22") == "link", "the link leads to this file")
+    for ignored in ["a/DoxieDocs.symbols.json", "a/.hidden/e", "elsewhere"] { #expect(try change(ignored, "22") == nil, "\(ignored)") }
+
+    let old = Snapshot(place)
+    _ = try change("a/c.docc/d.md", "333")
+    #expect(Snapshot(place) != old && Snapshot(place).withoutCatalogs == old.withoutCatalogs)
+    #expect(Snapshot(root.appendingPathComponent("nothing")).firstDifference(from: Snapshot(root.appendingPathComponent("nothing"))) == nil)
+}
