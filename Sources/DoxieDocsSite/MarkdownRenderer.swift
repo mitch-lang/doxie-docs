@@ -290,8 +290,7 @@ extension MarkdownRenderer {
             // The same for a checkbox, which Pandoc would otherwise read with the block after it as text.
             var text = content.isEmpty || checkbox.isEmpty ? (content.isEmpty ? String(checkbox.dropLast()) : content)
                 : startsWithText ? checkbox + content : String(checkbox.dropLast()) + "\n\n" + content
-            // Pandoc reads `[x]` at the start as a checkbox, even with backslashes, unless something is in front of it.
-            if checkbox.isEmpty, text.prefixMatch(of: /\\\[[ xX]\\\]/) != nil { text = "[]{}" + text }
+            if checkbox.isEmpty { text = Self.withoutCheckbox(text) }
             return Self.prefixed(text, first: first, rest: String(repeating: " ", count: first.count))
         }
         return items.joined(separator: isTight ? "\n" : "\n\n")
@@ -301,7 +300,12 @@ extension MarkdownRenderer {
     private func definition(_ content: [Block]) -> String {
         listDepth += 1
         defer { listDepth -= 1 }
-        return item(content)
+        return Self.withoutCheckbox(item(content))
+    }
+
+    /// Pandoc reads `[x]` at the start of an item as a checkbox, even with backslashes, unless something is in front of it.
+    private static func withoutCheckbox(_ text: String) -> String {
+        text.prefixMatch(of: /\\\[[ xX]\\\]/) != nil ? "[]{}" + text : text
     }
 
     /// The content of a tight list item, or of a definition.

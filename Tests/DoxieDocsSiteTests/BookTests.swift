@@ -726,6 +726,10 @@ private let hasTypst = executable("typst", path: path) != nil
     #expect(try pandoc("-   \\[x\\] is an array\n").contains("☒"))
     let json = try pandoc("-   []{}\\[x\\] is an array\n")
     #expect(!json.contains("☒") && json.contains(#"{"t":"Str","c":"[x]"}"#))
+    // Also in a definition.
+    #expect(try pandoc("a\n\n:   \\[x\\] is an array\n").contains("☒"))
+    let definition = try pandoc("a\n\n:   []{}\\[x\\] is an array\n")
+    #expect(!definition.contains("☒") && definition.contains(#"{"t":"Str","c":"[x]"}"#))
 }
 
 /// What Pandoc makes of Markdown, as its JSON.

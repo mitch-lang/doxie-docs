@@ -281,6 +281,12 @@ func linksThatRunCode(url: String) throws {
     #expect(try html(inactive, references: #""d": {"type": "download", "identifier": "d", "url": "/downloads/a.zip"}"#) == "<p>/downloads/a.zip</p>\n")
 }
 
+/// Without a colon, it is a path, which can have the name of such a scheme.
+@Test func pathsWithTheNamesOfSchemes() {
+    #expect(["data", "javascript", "vbscript/x", "data#a", "data?b=c"].filter(runsCode) == [])
+    #expect(["Data:x", " data:x", "data :x"].allSatisfy(runsCode))
+}
+
 @Test(arguments: ["https://example.com/javascript:x", "mailto:a@example.com", "shortcuts://run", "file.html"])
 func otherLinks(url: String) throws {
     #expect(try html(link("x"), references: #""x": {"type": "link", "identifier": "x", "title": "x", "url": "\#(url)"}"#) == "<p><a href=\"\(url)\">x</a></p>\n")

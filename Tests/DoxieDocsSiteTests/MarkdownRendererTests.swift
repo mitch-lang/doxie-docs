@@ -237,6 +237,9 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         // Pandoc's Markdown reader reads a definition as it reads a list item.
         let defined = #"{"term": {"inlineContent": [{"type": "text", "text": "a"}]}, "definition": {"content": [\#(paragraph("b")), \#(continued)]}}"#
         #expect(try markdown(#"{"type": "termList", "items": [\#(defined)]}"#) == "a\n\n:   b\n    1.  []{start=\"3\"}c\n    2.  d\n")
+        // Text that looks like a checkbox stays text there too.
+        let array = #"{"term": {"inlineContent": [{"type": "text", "text": "a"}]}, "definition": {"content": [\#(paragraph("[x] is an array"))]}}"#
+        #expect(try markdown(#"{"type": "termList", "items": [\#(array)]}"#) == "a\n\n:   []{}\\[x\\] is an array\n")
 
         // Two lists of the same kind in an item need space between them, or they would become one.
         let two = list("unorderedList", [paragraph("a") + ", " + list("orderedList", [paragraph("b")]) + ", " + list("orderedList", [paragraph("c")], #", "start": 7"#)])
