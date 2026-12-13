@@ -43,6 +43,22 @@
     };
     requestAnimationFrame(check);
   });
+  // What changes the height of the page after the browser has decided where the heading of the address is.
+  const pending = [];
+  // Once the images and diagrams above the heading are in place, go to it after all, unless the reader has moved. An image
+  // has no height until it loads, and the browser scrolls before that. An instant scroll does not stop a smooth one in
+  // every browser, so wait for that to end first.
+  const goToTarget = async () => {
+    const target = addressTarget();
+    if (!target || hasMoved) return;
+    const above = [...document.images].filter((image) => image.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING);
+    // A lazy image far above the heading would load only when the reader scrolls back to it.
+    for (const image of above) image.loading = "eager";
+    await Promise.all([...pending, ...above.map((image) => image.decode().catch(() => {}))]);
+    await stopped();
+    if (!hasMoved && target === addressTarget()) target.scrollIntoView({ behavior: "instant" });
+  };
+  addEventListener("hashchange", goToTarget);
 
   // The search finds headings in all tabs, but a page shows only one tab.
   const showTarget = () => {
@@ -185,9 +201,8 @@
         }
       }
     }
-    // A drawing is not as tall as its text, and the browser has already decided where to scroll. Go to the heading of
-    // the address after all, unless the reader has moved. Otherwise keep what the reader is looking at where it is.
-    // An instant scroll does not stop a smooth one in every browser, so wait for that to end first.
+    // A drawing is not as tall as its text. Keep what the reader is looking at where it is, unless the page goes to the
+    // heading of the address afterwards.
     const target = hasMoved ? null : addressTarget();
     const padding = parseFloat(getComputedStyle(page).scrollPaddingTop) || 0;
     const main = document.getElementById("dxd-main") ?? document.body;
@@ -202,9 +217,7 @@
       diagram.replaceWith(figure);
     }
     if (marker) scrollBy({ top: marker.getBoundingClientRect().top - before, behavior: "instant" });
-    if (!target) return;
-    await stopped();
-    if (!hasMoved && target === addressTarget()) target.scrollIntoView({ behavior: "instant" });
   };
-  if (diagrams.length && dataset.mermaid) draw().catch((error) => console.error("The diagrams could not be drawn:", error));
+  if (diagrams.length && dataset.mermaid) pending.push(draw().catch((error) => console.error("The diagrams could not be drawn:", error)));
+  goToTarget();
 }
