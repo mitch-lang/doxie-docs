@@ -253,6 +253,9 @@ package struct Store {
     #expect(try index.resolve("Store").excerpt(.declaration, style: style).lines == 3...24)
     let file = root.appendingPathComponent("Sources/M/Store.swift")
     #expect(try Excerpt(of: .region("reset"), in: file, path: "Store.swift", style: style).lines == 21...22)
+    let upper = root.appendingPathComponent("Sources/M/Upper.SWIFT")
+    try FileManager.default.copyItem(at: file, to: upper)
+    #expect(try Excerpt(of: .region("reset"), in: upper, path: "Upper.SWIFT", style: style).code == ["/// Starts again.", "func reset() { count = 0 }"])
 }
 
 @Test func onlyAccessLevelsCanBeHidden() throws {

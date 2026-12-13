@@ -46,7 +46,8 @@ extension Excerpt {
         }
         // Markers and line numbers come from the file as it is. Only the code that is shown leaves modifiers out.
         let utf8 = Array(text.utf8)
-        let hidden = file.pathExtension == "swift" ? style.omissions(in: Parser.parse(source: text), utf8: utf8) : []
+        let isSwift = file.pathExtension.lowercased() == "swift"
+        let hidden = isSwift && !style.hiddenAccessLevels.isEmpty ? style.omissions(in: Parser.parse(source: text), utf8: utf8) : []
         let lines = style.lines(of: utf8, 0..<utf8.count, omitting: hidden)
         let selected = switch selection {
         case .all: lines.raw[...]
