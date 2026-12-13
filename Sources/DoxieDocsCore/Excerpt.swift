@@ -35,11 +35,11 @@ private func marker(in line: String) -> String? {
 extension Excerpt {
     /// Reads a whole file, a named region, or a line range.
     /// - Parameter path: The file as the author wrote it, for messages.
-    init(of selection: Reference.Selection, in file: URL, path: String) throws(DoxieDocsError) {
+    init(of selection: Reference.Selection, in file: URL, path: String, style: SnippetStyle = SnippetStyle()) throws(DoxieDocsError) {
         guard let text = try? String(contentsOf: file, encoding: .utf8) else {
             throw DoxieDocsError("cannot read '\(path)' (looked in \(file.standardizedFileURL.path))")
         }
-        let lines = splitLines(text)
+        let lines = splitLines(text.styled(style, swift: file.pathExtension == "swift"))
         let selected = switch selection {
         case .all: lines[...]
         case .region(let name): try region(name, in: lines, path: path)

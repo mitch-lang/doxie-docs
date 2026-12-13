@@ -44,25 +44,47 @@ struct Declaration {
 
     var line: Int { file.line(at: node.positionAfterSkippingLeadingTrivia.utf8Offset) }
 
-    func excerpt(_ part: Reference.Part) throws(DoxieDocsError) -> Excerpt {
+    func excerpt(_ part: Reference.Part, style: SnippetStyle = SnippetStyle()) throws(DoxieDocsError) -> Excerpt {
         let start = node.positionAfterSkippingLeadingTrivia.utf8Offset
         let end = node.endPositionBeforeTrailingTrivia.utf8Offset
+        // The documentation comment is part of the leading trivia, after which the declaration starts.
+        let head = style.documentationComments ? documentationStart ?? start : start
         switch part {
-        case .declaration: return try excerpt(start..<end)
-        case .signature: return try excerpt(start..<(body?.open.positionAfterSkippingLeadingTrivia.utf8Offset ?? end))
+        case .declaration: return try excerpt(head..<end, style: style)
+        case .signature: return try excerpt(head..<(body?.open.positionAfterSkippingLeadingTrivia.utf8Offset ?? end), style: style)
         case .body:
             guard let body else { throw DoxieDocsError("'\(reference)' has no body") }
-            return try excerpt(body.open.endPositionBeforeTrailingTrivia.utf8Offset..<body.close.positionAfterSkippingLeadingTrivia.utf8Offset)
+            return try excerpt(
+                body.open.endPositionBeforeTrailingTrivia.utf8Offset..<body.close.positionAfterSkippingLeadingTrivia.utf8Offset,
+                style: style
+            )
         }
     }
 
-    private func excerpt(_ range: Range<Int>) throws(DoxieDocsError) -> Excerpt {
+    /// Where the documentation comment starts: the `///` lines or `/** */` blocks right above the declaration, with
+    /// nothing but single line breaks and indentation between them.
+    private var documentationStart: Int? {
+        var offset = node.positionAfterSkippingLeadingTrivia.utf8Offset
+        var start: Int?
+        for piece in node.leadingTrivia.reversed() {
+            offset -= piece.sourceLength.utf8Length
+            switch piece {
+            case .docLineComment, .docBlockComment: start = offset
+            case .spaces, .tabs, .newlines(1), .carriageReturns(1), .carriageReturnLineFeeds(1): continue
+            default: return start
+            }
+        }
+        return start
+    }
+
+    private func excerpt(_ range: Range<Int>, style: SnippetStyle) throws(DoxieDocsError) -> Excerpt {
         // Include the first line's indentation so that it takes part in removing common indentation.
         var start = range.lowerBound
         while start > 0, [UInt8(ascii: " "), UInt8(ascii: "\t")].contains(file.utf8[start - 1]) { start -= 1 }
         if start > 0, file.utf8[start - 1] != UInt8(ascii: "\n") { start = range.lowerBound }
 
-        let text = String(decoding: file.utf8[start..<range.upperBound], as: UTF8.self)
+        let omissions = style.omissions(in: file.syntax, utf8: file.utf8, within: start..<range.upperBound)
+        let text = String(decoding: removing(omissions, from: file.utf8[start..<range.upperBound]), as: UTF8.self)
         let lines = splitLines(text).map { line in String(line.reversed().drop(while: \.isWhitespace).reversed()) }
         return try Excerpt(file: file.url, rawLines: lines[...], firstLine: file.line(at: start))
     }

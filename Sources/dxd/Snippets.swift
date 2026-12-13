@@ -36,6 +36,13 @@ struct Snippets: ParsableCommand {
     @Flag(name: .customLong("no-links"), help: "Do not link each snippet to its source.")
     var noLinks = false
 
+    @Flag(help: "Show the documentation comment above a declaration or a signature.")
+    var documentationComments = false
+
+    @Option(name: .customLong("hide-access-level"), help: ArgumentHelp(
+        "An access level to leave out of the code, such as 'package'. Can be repeated.", valueName: "level"))
+    var hiddenAccessLevels: [String] = []
+
     @Option(help: ArgumentHelp("A JSON file with the Swift files of each module, from the package plugin.", visibility: .hidden))
     var sources: String?
 
@@ -56,6 +63,9 @@ struct Snippets: ParsableCommand {
         if let repeated = names.first(where: { name in names.count { $0 == name } > 1 }) {
             throw ValidationError("Module '\(repeated)' is given more than once.")
         }
+        for level in hiddenAccessLevels {
+            do { _ = try SnippetStyle.accessLevel(level) } catch { throw ValidationError(error.description) }
+        }
     }
 
     func run() throws {
@@ -64,7 +74,8 @@ struct Snippets: ParsableCommand {
             ? Generator.packageModules(root: root)
             : Dictionary(uniqueKeysWithValues: modules.map { ($0.name, $0.directory) })
         let sources = try sources.map { try JSONDecoder().decode([String: [String]].self, from: Data(contentsOf: URL(fileURLWithPath: $0))) }
-        let generator = try Generator(root: root, modules: directories, sources: sources ?? [:], links: try links(root: root))
+        let style = SnippetStyle(documentationComments: documentationComments, hiddenAccessLevels: Set(hiddenAccessLevels))
+        let generator = try Generator(root: root, modules: directories, sources: sources ?? [:], links: try links(root: root), style: style)
 
         let catalogs = catalogs.isEmpty ? generator.catalogs() : catalogs.map { URL(fileURLWithPath: $0) }
         if catalogs.isEmpty { throw ValidationError("No documentation catalog found. Pass its path, or the modules with --module.") }

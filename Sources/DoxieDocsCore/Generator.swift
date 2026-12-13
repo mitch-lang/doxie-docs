@@ -11,16 +11,21 @@ package final class Generator {
     private let modules: [String: URL]
     private let sources: [String: [URL]]
     private let links: SourceLinks?
+    private let style: SnippetStyle
     private lazy var index = Result { () throws(DoxieDocsError) in try SymbolIndex(modules: modules, sources: sources, root: root) }
 
     /// - Parameters:
     ///   - root: The directory that file paths in articles are relative to.
     ///   - modules: The source directory of each module, relative to `root` or absolute.
     ///   - sources: The Swift files of a module, if it does not consist of all that are in its directory.
-    package init(root: URL, modules: [String: String], sources: [String: [String]] = [:], links: SourceLinks?) throws(DoxieDocsError) {
+    ///   - style: How snippets show code.
+    package init(
+        root: URL, modules: [String: String], sources: [String: [String]] = [:], links: SourceLinks?, style: SnippetStyle = SnippetStyle()
+    ) throws(DoxieDocsError) {
         func url(_ path: String) -> URL { path.hasPrefix("/") ? URL(fileURLWithPath: path) : root.appendingPathComponent(path) }
         self.root = root
         self.links = links
+        self.style = style
         self.modules = modules.mapValues(url)
         self.sources = sources.mapValues { $0.map(url) }
         for (module, directory) in self.modules.sorted(by: { $0.key < $1.key }) where !isDirectory(directory) {
@@ -126,11 +131,11 @@ package final class Generator {
     private func resolve(_ reference: Reference) throws(DoxieDocsError) -> Excerpt {
         switch reference {
         case .symbol(let symbol, let part):
-            return try index.get().resolve(symbol).excerpt(part)
+            return try index.get().resolve(symbol).excerpt(part, style: style)
         case .file(let path, let selection):
             // It would contain itself, and grow each time.
             if root.appendingPathComponent(path).lastPathComponent == Self.outputName { throw DoxieDocsError("dxd generates '\(path)', so an article cannot show it") }
-            return try Excerpt(of: selection, in: root.appendingPathComponent(path), path: path)
+            return try Excerpt(of: selection, in: root.appendingPathComponent(path), path: path, style: style)
         }
     }
 
