@@ -220,10 +220,10 @@ package struct Starter {
     }
 
     /// The article that shows the workflow.
-    static let publishingURL = "https://mitch-lang.github.io/doxie-docs/documentation/doxiedocs/publishingongithubpages/"
+    static let publishingURL = "https://doxiedocs.com/documentation/doxiedocs/publishingongithubpages/"
 
     /// The article that describes `doxie.yml`.
-    static let settingsURL = "https://mitch-lang.github.io/doxie-docs/documentation/doxiedocs/buildingawebsite/"
+    static let settingsURL = "https://doxiedocs.com/documentation/doxiedocs/buildingawebsite/"
 
     /// The address of a repository's site on GitHub Pages.
     static func pagesURL(_ repository: String) -> String {
