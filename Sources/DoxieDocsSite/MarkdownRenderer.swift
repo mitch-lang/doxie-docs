@@ -103,7 +103,7 @@ extension MarkdownRenderer {
                 return label + [Self.fenced(declaration.tokens.map(\.text).joined(), language: "swift")]
             }
         case .parameters(let parameters):
-            let items = parameters.map { Self.definition(Self.code($0.name), item($0.content)) }
+            let items = parameters.map { Self.definition(Self.code($0.name), definition($0.content)) }
             return [heading(2, "Parameters", anchor: "parameters"), Self.join(items)]
         case .content(let content):
             return [blocks(content)]
@@ -206,7 +206,7 @@ extension MarkdownRenderer {
         case .unorderedList(let list):
             return items(list, marker: { _ in "-" })
         case .termList(let terms):
-            return Self.join(terms.map { Self.definition(paragraph($0.term.inlineContent), item($0.definition.content)) })
+            return Self.join(terms.map { Self.definition(paragraph($0.term.inlineContent), definition($0.definition.content)) })
         case .table(let table):
             return self.table(table)
         case .row(let row):
@@ -274,6 +274,13 @@ extension MarkdownRenderer {
         return items.joined(separator: isTight ? "\n" : "\n\n")
     }
 
+    /// Pandoc's Markdown reader reads a definition as it reads a list item.
+    private func definition(_ content: [Block]) -> String {
+        listDepth += 1
+        defer { listDepth -= 1 }
+        return item(content)
+    }
+
     /// The content of a tight list item, or of a definition.
     private func item(_ content: [Block]) -> String {
         guard content.isTight, case .paragraph(let first)? = content.first else { return blocks(content) }
@@ -323,7 +330,9 @@ extension [Block] {
     fileprivate var isTight: Bool {
         guard case .paragraph(let first)? = first else { return isEmpty }
         if first.count == 1, case .image = first[0] { return false }
-        return dropFirst().allSatisfy { $0.listKind != nil }
+        // Two lists of the same kind need space between them, or they would become one.
+        let lists = dropFirst()
+        return lists.allSatisfy { $0.listKind != nil } && !zip(lists, lists.dropFirst()).contains { $0.listKind == $1.listKind }
     }
 }
 
@@ -613,22 +622,18 @@ extension MarkdownRenderer {
     static func code(_ code: String) -> String {
         let code = code.replacing("\n", with: " ")
         if code.isEmpty { return "" }
-        // Pandoc's Markdown reader would drop spaces at the ends, so the book writes such code for each format.
+        // Pandoc's Markdown reader would drop spaces at the ends, so the book's filter puts in the code from the span.
         if code.first!.isWhitespace || code.last!.isWhitespace {
-            let html: HTML = "<code>\(code)</code>"
-            let typst = "#raw(\"" + code.replacing("\\", with: "\\\\").replacing("\"", with: "\\\"") + "\");"
-            return raw(html.source, format: "html") + raw(typst, format: "typst")
+            let encoded = code.addingPercentEncoding(withAllowedCharacters: letters) ?? ""
+            return "[\(Self.code(code.trimmingCharacters(in: .whitespaces)))]{code=\"\(encoded)\"}"
         }
         let fence = String(repeating: "`", count: longestRun(of: "`", in: code) + 1)
         let space = code.hasPrefix("`") || code.hasSuffix("`") ? " " : ""
         return fence + space + code + space + fence
     }
 
-    /// Text that Pandoc only puts into one format. Both kinds start and end with other characters than a backtick.
-    private static func raw(_ text: String, format: String) -> String {
-        let fence = String(repeating: "`", count: longestRun(of: "`", in: text) + 1)
-        return fence + text + fence + "{=\(format)}"
-    }
+    /// Pandoc reads an attribute with only these as it is.
+    private static let letters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
 
     static func fenced(_ code: String, language: String) -> String {
         let fence = String(repeating: "`", count: max(3, longestRun(of: "`", in: code) + 1))

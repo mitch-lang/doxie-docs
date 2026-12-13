@@ -118,6 +118,22 @@ func booksOutsideTheDocumentation(output: String) throws {
     #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(output).path))
 }
 
+/// A target finds its catalog anywhere in its directory, also in an earlier book.
+@Test func booksDoNotReplaceCatalogs() throws {
+    let root = try directory(guide([
+        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [.target(name: \"Kit\")])\n",
+        "Sources/Kit/Kit.swift": "public struct Box {}\n",
+        "Sources/Kit/book/.doxiedocs": "dxd created this directory, and replaces it with each build.\n",
+        "Sources/Kit/book/Kit.docc/Kit.md": "# ``Kit``\n\nKit.\n",
+    ]))
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n  - target: Kit\n"))
+    let error = #expect(throws: (any Error).self) {
+        try builder.buildBook(to: root.appendingPathComponent("Sources/Kit/book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
+    }
+    #expect("\(try #require(error))".contains("would delete"))
+    #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("Sources/Kit/book/Kit.docc/Kit.md").path))
+}
+
 /// DocC lists articles that no group lists in a group of its own. Pages that its index leaves out come at the end of the book,
 /// after those of all documentation sets.
 @Test func chaptersOfSeveralCatalogs() throws {
@@ -386,7 +402,7 @@ func epub() throws {
 /// code.
 @Test(.enabled(if: hasPandoc, "Pandoc is not installed"))
 func numbersAndSpaces() throws {
-    let deep = "# Deep\n\nFar down.\n\n- a\n\n  3. c\n  4. d\n\n- b\n\n  3. ```\n     x\n     ```\n\n- e\n\n  1. f\n\nCode: ` foo`, `a  ` and ` \"\\`.\n"
+    let deep = "# Deep\n\nFar down.\n\n- a\n\n  3. c\n  4. d\n\n- b\n\n  3. ```\n     x\n     ```\n\n- e\n\n  1. f\n\n- g\n\n  1. h\n\n  7) i\n\nCode: ` foo`, `a  ` and ` \"\\`.\n"
     let root = try guideWithoutDiagrams(["Guide.docc/Deep.md": deep])
     #expect(try buildBook(root, path: path, strict: false).errors == [])
     let book = root.appendingPathComponent("book")
@@ -394,14 +410,29 @@ func numbersAndSpaces() throws {
         try run([executable("pandoc", path: path)!.path, "book.md", "--from=markdown", "--lua-filter=book.lua", "--wrap=none", "--to=\(format)", "--output=out"], in: book, log: .standardError)
         return try text(book.appendingPathComponent("out"))
     }
-    let html = try convert("html")
-    #expect(html.matches(of: /<ol start="3"/).count == 2)
-    #expect(html.contains("<ol type=\"1\">\n<li>f</li>"))
-    #expect(!html.contains("start=\"3\"><li></li>") && !html.contains("data-start"))
-    #expect(html.contains(#"<code> foo</code>, <code>a  </code> and <code> &quot;\</code>"#))
-    let typst = try convert("typst")
-    #expect(typst.matches(of: /start: 3/).count == 2)
-    #expect(typst.contains(#"#raw(" foo");, #raw("a  "); and #raw(" \"\\");"#))
+    // What Pandoc reads, which all formats get.
+    let json = try JSONSerialization.jsonObject(with: Data(convert("json").utf8))
+    var starts: [Int] = []
+    var codes: [String] = []
+    var spans: [Any] = []
+    func visit(_ node: Any) {
+        if let list = node as? [Any] { list.forEach(visit) }
+        guard let object = node as? [String: Any] else { return }
+        let content = object["c"] as? [Any]
+        switch object["t"] as? String {
+        case "OrderedList": starts.append((content![0] as! [Any])[0] as! Int)
+        case "Code": codes.append(content![1] as! String)
+        case "Span": spans.append(object)
+        default: break
+        }
+        object.values.forEach(visit)
+    }
+    visit(json)
+    #expect(starts == [3, 3, 1, 1, 7])
+    #expect(codes.filter { $0.first == " " || $0.last == " " } == [" foo", "a  ", #" "\"#])
+    #expect(spans.isEmpty)
+    // Nothing is left of the span in the first item of a list that starts with code.
+    #expect(try convert("html").contains("<ol start=\"3\" type=\"1\">\n<li><pre><code>x</code></pre></li>"))
 }
 
 /// Pandoc puts a table into a figure, which Typst keeps on one page, unless the book says otherwise. The rows on the next pages

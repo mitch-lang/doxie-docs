@@ -33,7 +33,8 @@ another format, run Pandoc yourself in the `book` directory:
 pandoc book.md --toc --lua-filter=book.lua --output book.docx
 ```
 
-The filter `book.lua` sets the number of a list inside a list item, which Pandoc's Markdown always starts at 1.
+The filter `book.lua` puts in what Pandoc's Markdown cannot say: the number of a list inside a list item, which it always
+starts at 1, and spaces at the ends of code.
 
 ## Light and dark
 

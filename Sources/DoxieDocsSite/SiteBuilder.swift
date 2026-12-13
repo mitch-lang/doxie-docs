@@ -195,7 +195,7 @@ package struct SiteBuilder {
 
     /// A wrong path must not delete somebody's files.
     private func checkCanReplace(_ output: URL, package: SwiftPackage?) throws {
-        for input in [root] + inputs + sources(of: package) where output.contains(input) {
+        for input in [root] + inputs + sources(of: package) + catalogs(with: package) where output.contains(input) {
             throw DoxieDocsError("writing to \(output.path) would delete \(input.path); choose another directory")
         }
         // The next build would read what is written there, such as the Markdown of a book. The code of a target can be anywhere.

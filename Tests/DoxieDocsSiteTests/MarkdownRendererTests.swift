@@ -214,6 +214,22 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
 
         let term = #"{"term": {"inlineContent": [{"type": "text", "text": "- a"}]}, "definition": {"content": [\#(paragraph("b")), \#(paragraph("c"))]}}"#
         #expect(try markdown(#"{"type": "termList", "items": [\#(term)]}"#) == "\\- a\n\n:   b\n\n    c\n")
+        // Pandoc's Markdown reader reads a definition as it reads a list item.
+        let defined = #"{"term": {"inlineContent": [{"type": "text", "text": "a"}]}, "definition": {"content": [\#(paragraph("b")), \#(continued)]}}"#
+        #expect(try markdown(#"{"type": "termList", "items": [\#(defined)]}"#) == "a\n\n:   b\n    1.  []{start=\"3\"}c\n    2.  d\n")
+
+        // Two lists of the same kind in an item need space between them, or they would become one.
+        let two = list("unorderedList", [paragraph("a") + ", " + list("orderedList", [paragraph("b")]) + ", " + list("orderedList", [paragraph("c")], #", "start": 7"#)])
+        #expect(try markdown(two) == """
+        -   a
+
+            1.  b
+
+            <!-- -->
+
+            1.  []{start="7"}c
+
+        """)
     }
 
     @Test func tables() throws {
@@ -423,10 +439,12 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(unsafe.renderer.warnings == ["the link to 'javascript:alert(1)' is left out, because it can run code"])
     }
 
-    /// Pandoc's Markdown reader would drop the spaces at the ends, so the book writes such code for each format.
+    /// Pandoc's Markdown reader would drop the spaces at the ends, so the book's filter puts in the code from the span. Without
+    /// the filter, the code is still there.
     @Test func codeWithSpacesAtTheEnds() {
-        #expect(MarkdownRenderer.code(" a`b") == #"``<code> a`b</code>``{=html}``#raw(" a`b");``{=typst}"#)
-        #expect(MarkdownRenderer.code("<\"\\> ") == #"`<code>&lt;&quot;\&gt; </code>`{=html}`#raw("<\"\\> ");`{=typst}"#)
+        #expect(MarkdownRenderer.code(" a`b") == #"[``a`b``]{code="%20a%60b"}"#)
+        #expect(MarkdownRenderer.code("<\"\\> ") == #"[`<"\>`]{code="%3C%22%5C%3E%20"}"#)
+        #expect(MarkdownRenderer.code("  ") == #"[]{code="%20%20"}"#)
         #expect(MarkdownRenderer.code("a b") == "`a b`")
     }
 

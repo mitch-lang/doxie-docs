@@ -1,5 +1,6 @@
--- Pandoc's Markdown reader starts a list inside a list item at 1. dxd writes where such a list starts in an empty span in
--- its first item, and this puts it there.
+-- Puts in what Pandoc's Markdown cannot say, which dxd writes in empty spans, or in spans around the code.
+
+-- Pandoc's Markdown reader starts a list inside a list item at 1.
 function OrderedList(list)
   local first = list.content[1] and list.content[1][1]
   if not (first and first.content) then return nil end
@@ -10,5 +11,13 @@ function OrderedList(list)
       if #first.content == 0 then list.content[1]:remove(1) end
       return list
     end
+  end
+end
+
+-- Pandoc's Markdown reader drops the spaces at the ends of code. The span has the code with percent encoding.
+function Span(span)
+  local code = span.attributes.code
+  if code then
+    return pandoc.Code((code:gsub("%%(%x%x)", function(hex) return string.char(tonumber(hex, 16)) end)))
   end
 end
