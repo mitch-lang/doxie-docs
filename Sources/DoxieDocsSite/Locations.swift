@@ -37,10 +37,8 @@ struct Locations {
         return up.isEmpty && down.isEmpty ? "./" : up + down
     }
 
-    /// A link that an author wrote as a path or an anchor, rather than with `doc:`.
+    /// A link that does not lead to another site.
     struct LocalLink {
-        /// As the author wrote it.
-        var url: String
         /// Where it leads, relative to the site. Without a slash at the end of the link, this can also be a directory.
         var file: String
         var anchor: String?
@@ -48,26 +46,46 @@ struct Locations {
 
     /// Finds out where a browser goes from `page`.
     ///
+    /// - Parameter page: A file of the site.
     /// - Returns: `nil` if `url` leads to another site.
     func localLink(_ url: String, from page: String) -> LocalLink? {
-        if url.hasPrefix("//") || url.prefixMatch(of: /[A-Za-z][A-Za-z0-9+.\-]*:/) != nil { return nil }
-        let parts = url.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
-        let anchor = parts.count > 1 ? parts[1].removingPercentEncoding ?? parts[1] : nil
-        let location = parts[0].prefix { $0 != "?" }
-        if location.isEmpty { return LocalLink(url: url, file: file(of: page), anchor: anchor) }
-        var components = location.hasPrefix("/") ? [] : file(of: page).split(separator: "/").dropLast().map(String.init)
-        for component in location.split(separator: "/") where component != "." {
+        // All of this looks at bytes, because a large site has millions of links.
+        let bytes = url.utf8
+        if bytes.starts(with: "//".utf8) || Self.hasScheme(bytes) { return nil }
+        let anchor = bytes.firstIndex(of: UInt8(ascii: "#")).map { Self.decode(url[bytes.index(after: $0)...]) }
+        let location = bytes.prefix { $0 != UInt8(ascii: "#") && $0 != UInt8(ascii: "?") }
+        if location.isEmpty { return LocalLink(file: page, anchor: anchor) }
+        let slash = UInt8(ascii: "/")
+        var components = location.first == slash ? [] : page.utf8.split(separator: slash).dropLast().map { String(Substring($0)) }
+        var isDirectory = location.last == slash
+        for component in location.split(separator: slash).map(Substring.init) {
+            isDirectory = location.last == slash || component == "." || component == ".."
+            if component == "." { continue }
             // Too many of them leave the site. They stay in the path, where they match no file.
             if component == "..", let last = components.last, last != ".." {
                 components.removeLast()
             } else {
-                components.append(component.removingPercentEncoding ?? String(component))
+                components.append(Self.decode(component))
             }
         }
-        if location.hasSuffix("/") || location.hasSuffix(".") && [".", ".."].contains(location.split(separator: "/").last) || components.isEmpty {
-            components.append("index.html")
+        if isDirectory || components.isEmpty { components.append("index.html") }
+        return LocalLink(file: components.joined(separator: "/"), anchor: anchor)
+    }
+
+    /// Whether the URL begins like `https:`.
+    private static func hasScheme(_ url: String.UTF8View) -> Bool {
+        for (index, byte) in url.enumerated() {
+            switch byte {
+            case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"): continue
+            case UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "+"), UInt8(ascii: "-"), UInt8(ascii: "."): if index == 0 { return false }
+            default: return byte == UInt8(ascii: ":") && index > 0
+            }
         }
-        return LocalLink(url: url, file: components.joined(separator: "/"), anchor: anchor)
+        return false
+    }
+
+    private static func decode(_ text: Substring) -> String {
+        text.utf8.contains(UInt8(ascii: "%")) ? text.removingPercentEncoding ?? String(text) : String(text)
     }
 
     private func encode(_ text: String, allowed: CharacterSet) -> String {

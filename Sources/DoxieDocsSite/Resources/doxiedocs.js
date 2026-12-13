@@ -32,6 +32,8 @@
     target.scrollIntoView();
   };
   addEventListener("hashchange", showTarget);
+  // There is no such event for a link to the address that is already open.
+  document.addEventListener("click", (event) => { if (event.target.closest?.("a")?.href === location.href) showTarget(); });
   showTarget();
 
   // Search
@@ -132,11 +134,7 @@
       stops[(stops.indexOf(document.activeElement) + step + stops.length) % stops.length].focus();
     });
     // A click on the backdrop, or on a result that is on the current page.
-    dialog.addEventListener("click", (event) => {
-      const link = event.target.closest("a");
-      if (link || event.target === dialog) dialog.close();
-      if (link?.href === location.href) showTarget(); // The address does not change, so there is no event for it.
-    });
+    dialog.addEventListener("click", (event) => { if (event.target === dialog || event.target.closest("a")) dialog.close(); });
   }
 
   // Diagrams. There is one drawing for each color scheme, so that a switch or a printout needs no new one.

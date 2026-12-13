@@ -10,7 +10,6 @@ final class PageRenderer {
 
     /// The IDs on this page.
     private var anchors: Set<String> = []
-    private(set) var localLinks: [Locations.LocalLink] = []
     /// The images, videos, and downloads of the archive that this page refers to, relative to the site.
     private(set) var files: Set<String> = []
     private(set) var warnings: [String] = []
@@ -492,22 +491,13 @@ extension PageRenderer {
 
     /// The address for a link that an author wrote without `doc:`, or `nil` if it does not work on this page.
     private func address(_ url: String) -> String? {
-        guard var link = locations.localLink(url, from: path) else { return url }
-        guard url.hasPrefix("/") else {
-            // Relative to the page that the summary belongs to.
-            if isQuoting { return nil }
-            localLinks.append(link)
-            return url
-        }
+        guard let link = locations.localLink(url, from: locations.file(of: path)) else { return url }
+        // Relative to the page that the summary belongs to.
+        guard url.hasPrefix("/") else { return isQuoting ? nil : url }
         // The site is not necessarily at the root of its domain.
         let suffix = url.drop { $0 != "?" && $0 != "#" }
         let target = link.file == "index.html" ? "/" : "/" + link.file.replacing(/\/index\.html$/, with: "")
-        if target == "/" || hasPage(target) {
-            link.file = locations.file(of: target)
-            localLinks.append(link)
-            return locations.link(from: path, toPage: target) + suffix
-        }
-        localLinks.append(link)
+        if target == "/" || hasPage(target) { return locations.link(from: path, toPage: target) + suffix }
         return locations.link(from: path, toFile: link.file) + suffix
     }
 

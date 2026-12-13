@@ -37,11 +37,12 @@ struct Site {
         styleSheets = try configuration.extraCSS.map { path in
             let file = root.appending(path)
             guard FileManager.default.fileExists(atPath: file.path), !isDirectory(file) else { throw DoxieDocsError("'extra_css': there is no file \(file.path)") }
+            if file.isSymbolicLink { throw DoxieDocsError("'extra_css': \(file.path) is a symbolic link; replace it with the file itself") }
             // It stays next to the files that it refers to, such as fonts.
             if let customDirectory, customDirectory.contains(file) {
                 let path = DoxieDocsCore.path(of: file, in: customDirectory)
                 guard ownFiles.contains(where: { $0.path == path }) else {
-                    throw DoxieDocsError("'extra_css': \(path) is not copied to the site with the other files of 'custom_dir'; its path must not contain names that start with a dot, and has to match in upper and lower case")
+                    throw DoxieDocsError("'extra_css': \(path) is not copied to the site with the other files of 'custom_dir'; its path must not contain symbolic links or names that start with a dot, and has to match in upper and lower case")
                 }
                 return (file, path)
             }
@@ -65,7 +66,6 @@ struct Site {
     /// - Returns: What is missing or broken on the site.
     func write(to directory: URL, search: Bool) throws -> (pages: Int, warnings: [String]) {
         var warnings = archives.flatMap(\.tutorials).map { "\($0): tutorials are not supported" }
-        var localLinks: [(page: String, link: Locations.LocalLink)] = []
         var files: [(page: String, file: String)] = []
         var summaries: [String: String] = [:]
 
@@ -96,7 +96,6 @@ struct Site {
             summaries[path] = page.description
             try write(templates.render(page), to: directory.appendingPathComponent(locations.file(of: path)))
             warnings += renderer.warnings.map { "\(path): \($0)" }
-            localLinks += renderer.localLinks.map { (path, $0) }
             files += renderer.files.sorted().map { (path, $0) }
         }
         try write(home(summaries, search: search), to: directory.appendingPathComponent(locations.file(of: "/")))
@@ -118,36 +117,47 @@ struct Site {
 
         // Not 'fileExists', which ignores the case on a Mac, but not where the site will be.
         let written = Set(contents(of: directory).files.map { DoxieDocsCore.path(of: $0, in: directory) })
-        for (page, file) in files where !written.contains(file) { warnings.append("\(page): the file \(file) is missing") }
-        for (page, link) in localLinks where !written.contains(link.file) && !written.contains(link.file + "/index.html") {
-            warnings.append("\(page): the link '\(link.url)' leads to nothing on this site")
-        }
-        warnings += try linksToMissingHeadings(in: directory)
+        // A link leads to a download, so that it is checked with the other links.
+        for (page, file) in files where !written.contains(file) && !file.hasPrefix("downloads/") { warnings.append("\(page): the file \(file) is missing") }
+        warnings += try brokenLinks(in: directory, files: written)
         return (owners.count, warnings)
     }
 
-    /// Looks at the finished pages, because a template can leave out parts of a page, and a file of the theme can replace it.
-    private func linksToMissingHeadings(in directory: URL) throws -> [String] {
-        let pages = owners.keys.sorted()
-        let files = Dictionary(uniqueKeysWithValues: pages.map { (locations.file(of: $0), $0) })
-        var anchors: [String: Set<String>] = [:]
-        var links: [(page: String, target: String, anchor: String)] = []
-        for page in pages {
-            let html = HTMLScanner(try Data(contentsOf: directory.appendingPathComponent(locations.file(of: page))))
-            anchors[page] = html.ids
-            for url in html.linksToAnchors {
+    /// Follows the links on the finished pages, because a template or a file of the theme can add and leave out links and headings.
+    private func brokenLinks(in directory: URL, files: Set<String>) throws -> [String] {
+        let paths = Dictionary(uniqueKeysWithValues: owners.keys.map { (locations.file(of: $0), $0) })
+        func isPage(_ file: String) -> Bool { file.hasSuffix(".html") }
+        var problems: [String: Set<String>] = [:]
+        func report(_ problem: String, on file: String) { problems[problem, default: []].insert(paths[file] ?? file) }
+
+        var ids: [String: Set<String>] = [:]
+        var links: [(file: String, target: String, anchor: String)] = []
+        for file in files where isPage(file) {
+            let html = HTMLScanner(try Data(contentsOf: directory.appendingPathComponent(file)))
+            ids[file] = html.ids
+            for var url in html.links {
+                if url.hasPrefix("/") {
+                    // Something else on the same domain.
+                    guard url.hasPrefix(basePath) else { continue }
+                    url = "/" + url.dropFirst(basePath.count)
+                }
+                guard let link = locations.localLink(url, from: file) else { continue }
+                guard let target = [link.file, link.file + "/index.html"].first(where: files.contains) else {
+                    report("a link leads to /\(link.file), which is not on this site", on: file)
+                    continue
+                }
                 // Without a name, or with this one, a browser goes to the top of the page.
-                guard let link = locations.localLink(url, from: page), let anchor = link.anchor, !anchor.isEmpty, anchor.lowercased() != "top",
-                      let target = files[link.file] ?? files[link.file + "/index.html"] else { continue }
-                links.append((page, target, anchor))
+                if let anchor = link.anchor, !anchor.isEmpty, anchor.lowercased() != "top", isPage(target) { links.append((file, target, anchor)) }
             }
         }
-        var warnings: [String] = []
-        for (page, target, anchor) in links where anchors[target]?.contains(anchor) != true {
-            let warning = "\(page): there is no heading '\(anchor)' on \(target)"
-            if !warnings.contains(warning) { warnings.append(warning) }
+        for (file, target, anchor) in links where ids[target]?.contains(anchor) != true {
+            report("there is no heading '\(anchor)' on \(target == file ? "this page" : paths[target] ?? target)", on: file)
         }
-        return warnings
+        return problems.flatMap { problem, pages in
+            let warnings = pages.sorted().map { "\($0): \(problem)" }
+            // A mistake in a template is on all pages.
+            return warnings.count > 10 ? ["\(warnings[0]) (and \(warnings.count - 1) more pages)"] : warnings
+        }.sorted()
     }
 
     private static func ownFiles(of directory: URL) -> [(file: URL, path: String)] {
@@ -246,6 +256,9 @@ extension Site {
         return templates.render(page)
     }
 
+    /// Where the site is on its domain, with a slash at the end.
+    private var basePath: String { configuration.siteURL.flatMap { URLComponents(string: $0)?.percentEncodedPath } ?? "/" }
+
     /// A server shows this page at any address, so relative links would not work.
     private func notFound(search: Bool) -> String {
         var page = page("/", search: search)
@@ -253,7 +266,7 @@ extension Site {
         page.title = "Page not found"
         page.path = nil
         page.sidebar = ""
-        page.root = configuration.siteURL.flatMap { URLComponents(string: $0)?.percentEncodedPath } ?? "/"
+        page.root = basePath
         return templates.render(page)
     }
 

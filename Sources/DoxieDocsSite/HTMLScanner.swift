@@ -1,12 +1,12 @@
 import Foundation
 
-/// Finds the IDs of a page, and its links to IDs.
+/// Finds the IDs and the links of a page like a browser does.
 ///
 /// This reads bytes, because a regular expression takes minutes for a site with thousands of pages.
 struct HTMLScanner {
     private(set) var ids: Set<String> = []
-    /// The links that contain a `#`, in the order of the page.
-    private(set) var linksToAnchors: [String] = []
+    /// The addresses in `<a>` and `<area>`, in the order of the page.
+    private(set) var links: [String] = []
 
     private var rest: ArraySlice<UInt8>
 
@@ -14,41 +14,56 @@ struct HTMLScanner {
         rest = [UInt8](html)[...]
         while let start = rest.firstIndex(of: UInt8(ascii: "<")) {
             rest = rest[(start + 1)...]
-            let tag = name()
-            if tag.isEmpty { continue }
-            while let next = rest.first, next != UInt8(ascii: ">") {
-                let attribute = name()
-                if attribute.isEmpty {
-                    // White space, or the slash at the end of a tag.
-                    rest = rest.dropFirst()
-                    continue
-                }
-                guard let value = value() else { continue }
-                if attribute == "id" {
-                    ids.insert(Self.unescape(value))
-                } else if attribute == "href", tag == "a", value.contains(UInt8(ascii: "#")) {
-                    linksToAnchors.append(Self.unescape(value))
-                }
+            if rest.starts(with: "!--".utf8) {
+                skipComment()
+            } else if let first = rest.first, Self.isLetter(first) {
+                readTag()
             }
-            // In code, this character usually means something else.
-            while tag == "script", let next = rest.firstIndex(of: UInt8(ascii: "<")), !rest[next...].starts(with: "</".utf8) {
-                rest = rest[(next + 1)...]
-            }
+        }
+    }
+
+    private mutating func skipComment() {
+        // The shortest one is "<!-->".
+        rest = rest.dropFirst()
+        while let dash = rest.firstIndex(of: UInt8(ascii: "-")) {
+            rest = rest[dash...]
+            if rest.starts(with: "-->".utf8) { return }
+            rest = rest.dropFirst()
         }
         rest = []
     }
 
-    /// Reads the name of a tag or an attribute. Empty if there is none.
-    private mutating func name() -> String {
-        let name = rest.prefix { byte in
-            switch byte {
-            case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"), UInt8(ascii: "0")...UInt8(ascii: "9"),
-                 UInt8(ascii: "-"), UInt8(ascii: ":"): true
-            default: false
+    private mutating func readTag() {
+        let tag = name()
+        while let next = rest.first, next != UInt8(ascii: ">") {
+            if Self.isSpace(next) || next == UInt8(ascii: "/") {
+                rest = rest.dropFirst()
+                continue
+            }
+            let attribute = name()
+            guard let value = value() else { continue }
+            if attribute == "id" {
+                ids.insert(Self.decode(value))
+            } else if attribute == "href", tag == "a" || tag == "area" {
+                links.append(Self.decode(value).trimmingCharacters(in: .whitespacesAndNewlines))
             }
         }
-        rest = rest[name.endIndex...]
-        return String(decoding: name, as: UTF8.self).lowercased()
+        // These contain only text, up to their own end.
+        guard ["script", "style", "textarea", "title"].contains(tag) else { return }
+        while let next = rest.firstIndex(of: UInt8(ascii: "<")) {
+            rest = rest[next...]
+            if rest.starts(with: "</".utf8), String(decoding: rest.dropFirst(2).prefix(tag.utf8.count), as: UTF8.self).lowercased() == tag { return }
+            rest = rest.dropFirst()
+        }
+    }
+
+    /// Reads the name of a tag or an attribute, and at least one character.
+    private mutating func name() -> String {
+        let end = rest.dropFirst().firstIndex {
+            Self.isSpace($0) || $0 == UInt8(ascii: "/") || $0 == UInt8(ascii: ">") || $0 == UInt8(ascii: "=")
+        } ?? rest.endIndex
+        defer { rest = rest[end...] }
+        return String(decoding: rest[..<end], as: UTF8.self).lowercased()
     }
 
     /// Reads the equals sign and the value of an attribute, if it has one.
@@ -56,7 +71,7 @@ struct HTMLScanner {
         let sign = rest.drop(while: Self.isSpace)
         guard sign.first == UInt8(ascii: "=") else { return nil }
         rest = sign.dropFirst().drop(while: Self.isSpace)
-        if let quote = rest.first, [UInt8(ascii: "\""), UInt8(ascii: "'")].contains(quote) {
+        if let quote = rest.first, quote == UInt8(ascii: "\"") || quote == UInt8(ascii: "'") {
             let value = rest.dropFirst().prefix { $0 != quote }
             rest = rest[value.endIndex...].dropFirst()
             return value
@@ -67,10 +82,30 @@ struct HTMLScanner {
     }
 
     private static func isSpace(_ byte: UInt8) -> Bool { byte == 0x20 || (0x09...0x0D).contains(byte) }
+    private static func isLetter(_ byte: UInt8) -> Bool { (0x41...0x5A).contains(byte) || (0x61...0x7A).contains(byte) }
 
-    private static func unescape(_ value: ArraySlice<UInt8>) -> String {
+    // MARK: - Characters
+
+    /// Replaces character references such as `&amp;`, `&#233;`, and `&eacute;`. Others of the 2,231 names stay as they are.
+    private static func decode(_ value: ArraySlice<UInt8>) -> String {
         let text = String(decoding: value, as: UTF8.self)
         if !value.contains(UInt8(ascii: "&")) { return text }
-        return [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")].reduce(text) { $0.replacing($1.0, with: $1.1) }
+        return text.replacing(/&(?:#([0-9]+)|#[xX]([0-9A-Fa-f]+)|([A-Za-z0-9]+));/) { match in
+            let number = match.1.flatMap { UInt32($0) } ?? match.2.flatMap { UInt32($0, radix: 16) }
+            let character = number.flatMap(Unicode.Scalar.init) ?? match.3.flatMap { characters[String($0)] }
+            return character.map { String($0) } ?? String(match.0)
+        }
     }
+
+    private static let characters: [String: Unicode.Scalar] = {
+        // From U+00A0 to U+00FF.
+        let names = """
+            nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot
+            cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml
+            Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig
+            agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute
+            ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml
+            """.split { $0.isWhitespace }.enumerated().map { (String($1), Unicode.Scalar(UInt8(0xA0 + $0))) }
+        return Dictionary(uniqueKeysWithValues: names + [("amp", "&"), ("lt", "<"), ("gt", ">"), ("quot", "\""), ("apos", "'")])
+    }()
 }

@@ -210,6 +210,36 @@ private func convert(_ catalog: String, in root: URL) throws {
     #expect(try build(root, yaml, strict: false).warnings == ["/documentation/guide/deep: there is no heading 'Nothing' on /documentation/guide/middle"] + warnings)
 }
 
+@Test func linksOfTheTheme() throws {
+    let root = try directory(guide(["theme/about/index.html": "<p id=team>", "theme/data.txt": ""]))
+    let yaml = "docs:\n  - catalog: Guide.docc\ntheme:\n  custom_dir: theme\n"
+    func onAllPages(_ problem: String) -> [String] {
+        ["/documentation/guide/deep", "/documentation/guide/middle", "/documentation/guide", "404.html"].map { "\($0): \(problem)" }
+    }
+    func warnings(_ link: String) throws -> [String] {
+        try write("<!-- <a href='nothing' id='old'> --><a href='\(link)'>x</a>", to: root.appendingPathComponent("theme/footer.mustache"))
+        return try build(root, yaml, strict: false).warnings
+    }
+    for good in ["{{root}}about/#team", "{{root}}about#team", "{{root}}", "{{root}}data.txt#line=2", "#dxd-main", "https://example.org/nothing"] {
+        #expect(try warnings(good) == [], "\(good)")
+    }
+    #expect(try warnings("{{root}}missing/#team") == onAllPages("a link leads to /missing/index.html, which is not on this site"))
+    #expect(try warnings("{{root}}about/#nobody") == onAllPages("there is no heading 'nobody' on about/index.html"))
+    // The first page, which only leads to the documentation.
+    #expect(try warnings("{{root}}#contact") == onAllPages("there is no heading 'contact' on index.html"))
+    #expect(try warnings("#old") == onAllPages("there is no heading 'old' on this page"))
+    // Below the address of the site, or next to it.
+    #expect(try warnings("/project/missing") == onAllPages("a link leads to /missing, which is not on this site"))
+    #expect(try warnings("/blog/") == [])
+
+    try write("<a href='../#top'>x</a><a href='#nothing'>x</a><a href='../about'>x</a>", to: root.appendingPathComponent("theme/about/index.html"))
+    #expect(try warnings("#dxd-main") == ["about/index.html: there is no heading 'nothing' on this page"])
+    // One mistake in a template, and not a warning for each page.
+    for number in 1...9 { try write("# Page \(number)\n\nText.\n", to: root.appendingPathComponent("Guide.docc/Page\(number).md")) }
+    try write("", to: root.appendingPathComponent("theme/about/index.html"))
+    #expect(try warnings("{{root}}missing") == ["/documentation/guide: a link leads to /missing, which is not on this site (and 12 more pages)"])
+}
+
 @Test func filesOfSeveralDocumentationSets() throws {
     let root = try directory(guide(["Other.docc/Other.md": "# Other\n\n@Metadata {\n   @TechnologyRoot\n}\n\nText.\n"]))
     try convert("Guide", in: root)
@@ -323,6 +353,11 @@ func whatOtherSitesShow(directoryURLs: Bool) throws {
     func message(_ yaml: String) throws -> String { "\(try #require(#expect(throws: (any Error).self) { try build(root, yaml) }))" }
     #expect(try message(yaml + "  - nothing.css\n").contains("'extra_css': there is no file "))
     #expect(try message(yaml + "  - styles\n").contains("'extra_css': there is no file "))
+    for file in ["theme/linked.css", "styles/linked.css"] {
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent(file), withDestinationURL: root.appendingPathComponent("styles/more & more.css"))
+        #expect(try message(yaml + "  - \(file)\n").hasSuffix("/\(file) is a symbolic link; replace it with the file itself"))
+    }
+    try FileManager.default.removeItem(at: root.appendingPathComponent("theme/linked.css"))
     try write("d {}", to: root.appendingPathComponent("theme/.css/hidden.css"))
     #expect(try message(yaml + "  - theme/.css/hidden.css\n").contains("'extra_css': .css/hidden.css is not copied to the site"))
     #expect(try message("docs:\n  - catalog: Guide.docc\ntheme:\n  custom_dir: nothing\n").contains("'custom_dir': there is no directory "))
@@ -385,8 +420,13 @@ func linksWithoutDoc(directoryURLs: Bool) throws {
     ]))
     let outcome = try build(root, "directory_urls: \(directoryURLs)\ndocs:\n  - catalog: Guide.docc\n", strict: false)
     let page = "/documentation/guide/deep: "
-    #expect(Set(outcome.warnings) == Set(bad.dropFirst().map { page + "the link '\($0)' leads to nothing on this site" } + [
-        page + "there is no heading 'Nothing' on /documentation/guide/deep", page + "there is no heading 'Nothing' on /documentation/guide/middle",
+    let targets = [
+        "documentation/guide/\(directoryURLs ? "deep/" : "")missing.html", "missing", directoryURLs ? "../missing" : "../../missing",
+        "documentation/guide/\(directoryURLs ? "deep/" : "")Middle", "images", "images/index.html", "documentation/Guide/Middle",
+        "documentation/guide/" + (directoryURLs ? "middle/index.html/index.html" : "middle.html/index.html"), "../index.html",
+    ]
+    #expect(Set(outcome.warnings) == Set(targets.map { page + "a link leads to /\($0), which is not on this site" } + [
+        page + "there is no heading 'Nothing' on this page", page + "there is no heading 'Nothing' on /documentation/guide/middle",
     ]))
 }
 

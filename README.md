@@ -146,8 +146,9 @@ dxd build
 ```
 
 This generates the snippets, runs DocC, and writes the pages to `site`. Add that directory to `.gitignore`. Broken links are
-reported with the page that they are on, and `--strict` makes them fail the build. A failed build leaves the previous site in
-place.
+reported with the page that they are on, and `--strict` makes them fail the build. This includes the links in your own
+templates and HTML files. A link to something else on the same domain has to be a complete URL. A failed build leaves the
+previous site in place.
 
 | Other settings | |
 |---|---|
