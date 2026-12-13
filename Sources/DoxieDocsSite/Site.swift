@@ -74,11 +74,10 @@ struct Site {
         sections = archives.flatMap(\.navigation).map { Section(root: $0, path: $0.path!, trails: $0.trails()) }
     }
 
-    /// - Parameters:
-    ///   - search: Whether the site gets a search index.
-    ///   - index: Writes the search index into the site, before its links are checked, as a page can lead to its files.
-    /// - Returns: What is missing or broken on the site.
-    func write(to directory: URL, search: Bool, index: (URL) throws -> Void = { _ in }) throws -> (pages: Int, warnings: [String]) {
+    /// - Parameter search: Whether the site gets a search index.
+    /// - Returns: What is missing on the site. ``brokenLinks(in:checksSearch:)`` checks the links, once the search index is
+    ///   there too.
+    func write(to directory: URL, search: Bool) throws -> (pages: Int, warnings: [String]) {
         var warnings = archives.flatMap(\.tutorials).map { "\($0): tutorials are not supported" }
         var files: [(page: String, file: String)] = []
         var summaries: [String: String] = [:]
@@ -108,18 +107,23 @@ struct Site {
         for (file, path) in styleSheets where customDirectory?.contains(file) != true {
             warnings += try copy(file, to: path, in: directory)
         }
-        try index(directory)
 
-        // Not 'fileExists', which ignores the case on a Mac, but not where the site will be.
-        let written = Set(contents(of: directory).files.map { DoxieDocsCore.path(of: $0, in: directory) })
+        let written = Self.files(in: directory)
         // A link leads to a download, so that it is checked with the other links.
         for (page, file) in files where !written.contains(file) && !file.hasPrefix("downloads/") { warnings.append("\(page): the file \(file) is missing") }
-        warnings += try brokenLinks(in: directory, files: written)
         return (owners.count, warnings)
     }
 
+    /// Not 'fileExists', which ignores the case on a Mac, but not where the site will be.
+    private static func files(in directory: URL) -> Set<String> {
+        Set(contents(of: directory).files.map { DoxieDocsCore.path(of: $0, in: directory) })
+    }
+
     /// Follows the links on the finished pages, because a template or a file of the theme can add and leave out links and headings.
-    private func brokenLinks(in directory: URL, files: Set<String>) throws -> [String] {
+    ///
+    /// - Parameter checksSearch: Whether to check the links to the files of the search index, which has to be written then.
+    func brokenLinks(in directory: URL, checksSearch: Bool) throws -> [String] {
+        let files = Self.files(in: directory)
         let paths = Dictionary(uniqueKeysWithValues: owners.keys.map { (locations.file(of: $0), $0) })
         func isPage(_ file: String) -> Bool { [".html", ".htm"].contains(where: file.lowercased().hasSuffix) }
         /// Without the way to the site, or `nil` for something else on the same domain.
@@ -143,6 +147,7 @@ struct Site {
             }
             for url in html.links {
                 guard let link = local(url).flatMap({ locations.localLink($0, from: start) }) else { continue }
+                if !checksSearch, link.file.hasPrefix("pagefind/") { continue }
                 // A server shows this page at any address.
                 if start == "404.html", let first = url.first, !"/#?".contains(first) {
                     report("the link '\(url)' only works at the top of the site; write '{{root}}' in front of it", on: file)

@@ -52,4 +52,9 @@ func searchIndex() throws {
               to: root.appendingPathComponent("Guide.docc/Guide.md"))
     let outcome = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: A\ndocs:\n  - catalog: Guide.docc\n")).build(to: site, strict: true)
     #expect(outcome.warnings == ["/documentation/guide: a link leads to /pagefind/other.js, which is not on this site"])
+    // A strict build that has failed already writes no index, and does not check the links to it.
+    try write("# Guide\n\n@Metadata {\n   @TechnologyRoot\n   @CustomMetadata(key: \"layout\", value: \"nowhere\")\n}\n\nText.\n\n[Style](/pagefind/pagefind-ui.css)\n",
+              to: root.appendingPathComponent("Guide.docc/Guide.md"))
+    let failed = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: A\ndocs:\n  - catalog: Guide.docc\n")).build(to: site, strict: true)
+    #expect(failed.warnings.count == 1 && failed.warnings.first?.contains("there is no layout 'nowhere'") == true, "\(failed.warnings)")
 }
