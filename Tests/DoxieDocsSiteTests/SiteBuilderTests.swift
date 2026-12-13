@@ -155,7 +155,7 @@ private func convert(_ catalog: String, in root: URL) throws {
     #else
     let docc = ["docc"]
     #endif
-    try run(docc + ["convert", "\(catalog).docc", "--output-dir", "\(catalog).doccarchive"], in: root)
+    try run(docc + ["convert", "\(catalog).docc", "--output-dir", "\(catalog).doccarchive"], in: root, log: .standardError)
 }
 
 @Test func archivesFromElsewhere() throws {
@@ -628,6 +628,10 @@ func anEmptyResultIsAnError(files: [String: String]) throws {
     // The administrator, as whom tests run in a container, can delete everything.
     if geteuid() != 0 {
         #expect(outcome.warnings.count == 1 && outcome.warnings.first?.contains("could not delete the previous site") == true)
+        // So that it can be deleted after the tests.
+        for path in try FileManager.default.subpathsOfDirectory(atPath: root.path) where path.hasSuffix("/locked") {
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.appendingPathComponent(path).path)
+        }
     }
 }
 

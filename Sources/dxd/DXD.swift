@@ -6,7 +6,7 @@ struct DXD: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "dxd",
         abstract: "Shows production Swift code in DocC articles, and builds websites from DocC documentation.",
-        subcommands: [Snippets.self, Build.self],
+        subcommands: [Snippets.self, Init.self, Serve.self, Build.self],
         defaultSubcommand: Snippets.self
     )
 }

@@ -130,7 +130,7 @@ struct Site {
         /// Without the way to the site, or `nil` for something else on the same domain.
         func local(_ url: String) -> String? {
             guard url.hasPrefix("/") else { return url }
-            return url.hasPrefix(basePath) ? "/" + url.dropFirst(basePath.count) : nil
+            return url.hasPrefix(configuration.basePath) ? "/" + url.dropFirst(configuration.basePath.count) : nil
         }
         var problems: [String: Set<String>] = [:]
         func report(_ problem: String, on file: String) { problems[problem, default: []].insert(paths[file] ?? file) }
@@ -142,7 +142,7 @@ struct Site {
             ids[file] = html.ids
             var start = file
             if var base = html.base {
-                if let site = configuration.siteURL, base.hasPrefix(site) { base = basePath + base.dropFirst(site.count) }
+                if let site = configuration.siteURL, base.hasPrefix(site) { base = configuration.basePath + base.dropFirst(site.count) }
                 guard let link = local(base).flatMap({ locations.localLink($0, from: file) }) else { continue }
                 start = link.file
             }
@@ -267,9 +267,6 @@ extension Site {
         return templates.render(page)
     }
 
-    /// Where the site is on its domain, with a slash at the end.
-    private var basePath: String { configuration.siteURL.flatMap { URLComponents(string: $0)?.percentEncodedPath } ?? "/" }
-
     /// A server shows this page at any address, so relative links would not work.
     private func notFound(search: Bool) -> String {
         var page = page("/", search: search)
@@ -277,7 +274,7 @@ extension Site {
         page.title = "Page not found"
         page.path = nil
         page.sidebar = ""
-        page.root = basePath
+        page.root = configuration.basePath
         return templates.render(page)
     }
 

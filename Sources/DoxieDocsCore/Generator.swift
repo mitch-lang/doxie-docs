@@ -68,6 +68,21 @@ package final class Generator {
         }
     }
 
+    /// The files that articles in `catalog` show by their path. They may not exist.
+    package static func filesShown(in catalog: URL, root: URL) -> [URL] {
+        articles(in: catalog).flatMap { article in
+            findSnippetDirectives(in: (try? String(contentsOf: article, encoding: .utf8)) ?? "").compactMap { _, result in
+                guard let path = (try? result.get())?.arguments["path"], case .file(let file, _)? = try? Reference(path) else { return nil }
+                let url = root.appendingPathComponent(file)
+                return url.lastPathComponent == outputName ? nil : url
+            }
+        }
+    }
+
+    private static func articles(in catalog: URL) -> [URL] {
+        contents(of: catalog).files.filter { ["md", "tutorial"].contains($0.pathExtension) }
+    }
+
     private struct Snippet {
         var authoredPath: String
         var excerpt: Excerpt
@@ -81,7 +96,7 @@ package final class Generator {
         var snippets: [String: Snippet] = [:]
         var outcome = Outcome()
         var unlinked: Set<String> = []
-        for article in contents(of: catalog).files where ["md", "tutorial"].contains(article.pathExtension) {
+        for article in Self.articles(in: catalog) {
             for (line, result) in findSnippetDirectives(in: try String(contentsOf: article, encoding: .utf8)) {
                 do throws(DoxieDocsError) {
                     let arguments = try result.get().arguments
@@ -110,8 +125,12 @@ package final class Generator {
 
     private func resolve(_ reference: Reference) throws(DoxieDocsError) -> Excerpt {
         switch reference {
-        case .symbol(let symbol, let part): try index.get().resolve(symbol).excerpt(part)
-        case .file(let path, let selection): try Excerpt(of: selection, in: root.appendingPathComponent(path), path: path)
+        case .symbol(let symbol, let part):
+            return try index.get().resolve(symbol).excerpt(part)
+        case .file(let path, let selection):
+            // It would contain itself, and grow each time.
+            if root.appendingPathComponent(path).lastPathComponent == Self.outputName { throw DoxieDocsError("dxd generates '\(path)', so an article cannot show it") }
+            return try Excerpt(of: selection, in: root.appendingPathComponent(path), path: path)
         }
     }
 

@@ -1,9 +1,15 @@
 import Foundation
 import Testing
 
+/// Contains the temporary directories of this run, and is gone at its end.
+private let temporary: URL = {
+    atexit { try? FileManager.default.removeItem(at: temporary) }
+    return FileManager.default.temporaryDirectory.appendingPathComponent("DoxieDocsTests-\(UUID().uuidString)")
+}()
+
 /// Writes `files` to a fresh temporary directory.
 func temporaryDirectory(_ files: [String: String]) throws -> URL {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent("DoxieDocs-\(UUID().uuidString)")
+    let root = temporary.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     for (path, text) in files { try write(text, to: root.appendingPathComponent(path)) }
     return root
