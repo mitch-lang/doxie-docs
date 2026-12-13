@@ -24,7 +24,6 @@ struct Site {
         var trails: [String: [Int]]
     }
 
-    /// - Parameter root: The directory that the paths in the configuration are relative to.
     /// Where the website puts a style sheet: with the other files of the theme if it is one of them, so that it stays next to the
     /// files that it refers to, such as fonts, or else in `assets`.
     static func address(ofStyleSheet file: URL, customDirectory: URL?) -> String {
@@ -32,6 +31,25 @@ struct Site {
         return "assets/\(file.lastPathComponent)"
     }
 
+    /// The files of `extra_css`, with their place on the site, which the website copies there.
+    ///
+    /// - Parameters:
+    ///   - root: The directory that the paths in the configuration are relative to.
+    ///   - ownFiles: The files of the custom directory that the website copies.
+    static func styleSheets(of configuration: Configuration, root: URL, customDirectory: URL?, ownFiles: [(file: URL, path: String)]) throws -> [(file: URL, path: String)] {
+        try configuration.extraCSS.map { path in
+            let file = root.appending(path)
+            guard FileManager.default.fileExists(atPath: file.path), !isDirectory(file) else { throw DoxieDocsError("'extra_css': there is no file \(file.path)") }
+            if file.isSymbolicLink { throw DoxieDocsError("'extra_css': \(file.path) is a symbolic link; replace it with the file itself") }
+            let path = address(ofStyleSheet: file, customDirectory: customDirectory)
+            if let customDirectory, customDirectory.contains(file), !ownFiles.contains(where: { $0.path == path }) {
+                throw DoxieDocsError("'extra_css': \(path) is not copied to the site with the other files of 'custom_dir'; its path must not contain symbolic links or names that start with a dot, and has to match in upper and lower case")
+            }
+            return (file, path)
+        }
+    }
+
+    /// - Parameter root: The directory that the paths in the configuration are relative to.
     init(_ configuration: Configuration, root: URL, archives: [Archive]) throws {
         self.configuration = configuration
         locations = Locations(directoryURLs: configuration.directoryURLs)
@@ -41,16 +59,7 @@ struct Site {
         let ownFiles = customDirectory.map(Self.ownFiles) ?? []
         self.ownFiles = ownFiles
         templates = try Templates(customDirectory: customDirectory)
-        styleSheets = try configuration.extraCSS.map { path in
-            let file = root.appending(path)
-            guard FileManager.default.fileExists(atPath: file.path), !isDirectory(file) else { throw DoxieDocsError("'extra_css': there is no file \(file.path)") }
-            if file.isSymbolicLink { throw DoxieDocsError("'extra_css': \(file.path) is a symbolic link; replace it with the file itself") }
-            let path = Self.address(ofStyleSheet: file, customDirectory: customDirectory)
-            if let customDirectory, customDirectory.contains(file), !ownFiles.contains(where: { $0.path == path }) {
-                throw DoxieDocsError("'extra_css': \(path) is not copied to the site with the other files of 'custom_dir'; its path must not contain symbolic links or names that start with a dot, and has to match in upper and lower case")
-            }
-            return (file, path)
-        }
+        styleSheets = try Self.styleSheets(of: configuration, root: root, customDirectory: customDirectory, ownFiles: ownFiles)
         var owners: [String: Archive] = [:]
         for archive in archives {
             for path in archive.pages.keys.sorted() {

@@ -183,6 +183,9 @@ private func paragraph(_ text: String) -> String { #"{"type": "paragraph", "inli
     // A heading after the tabs cannot have the ID of one, which the book knows too.
     let afterTabs = #"{"type": "heading", "level": 2, "text": "tabs-1-1", "anchor": "tabs-1-1"}"#
     #expect(try html(tabs + "," + afterTabs).hasSuffix("<h2 id=\"tabs-1-1-2\">tabs-1-1</h2>\n"))
+    let nested = #"{"type": "tabNavigator", "tabs": [{"title": "One", "content": [\#(tabs)]}, {"title": "Two", "content": []}]}"#
+    let afterNested = #"{"type": "heading", "level": 2, "text": "tabs-1-2", "anchor": "tabs-1-2"}"#
+    #expect(try html(nested + "," + afterNested).hasSuffix("<h2 id=\"tabs-1-2-2\">tabs-1-2</h2>\n"))
     let result = try html(tabs + "," + tabs)
     #expect(result.hasPrefix("""
     <div class="tabs">

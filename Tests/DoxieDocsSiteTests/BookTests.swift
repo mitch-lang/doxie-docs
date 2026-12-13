@@ -271,6 +271,30 @@ func booksOutsideTheDocumentation(output: String) throws {
     }
 }
 
+/// A symbolic link in a directory that a target excludes can lead to one that it does not.
+@Test(arguments: [true, false]) func booksThroughLinksInExcludedDirectories(documentsTarget: Bool) throws {
+    let target = ".target(name: \"Kit\", exclude: [\"Excluded\"], resources: [.process(\"Assets\")])"
+    let root = try directory(guide([
+        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [\(target)])\n",
+        "Sources/Kit/Kit.swift": "public struct Box {}\n",
+        "Sources/Kit/Assets/logo.txt": "Logo\n",
+        "Sources/Kit/Excluded/notes.txt": "Notes\n",
+    ]))
+    try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("Sources/Kit/Excluded/link").path, withDestinationPath: "../Assets")
+    let documented = documentsTarget ? "  - target: Kit\n" : ""
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n\(documented)  - catalog: Guide.docc\n"))
+    let error = #expect(throws: (any Error).self) {
+        try builder.buildBook(to: root.appendingPathComponent("Sources/Kit/Excluded/link/book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
+    }
+    let message = "\(try #require(error))"
+    if documentsTarget {
+        #expect(message.contains(/dxd reads the files in \S*\/Sources\/Kit, so it cannot write/))
+    } else {
+        #expect(message.contains(/SwiftPM builds the files in \S*\/Sources\/Kit\/Assets into the package/))
+    }
+    #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Sources/Kit/Assets/book").path))
+}
+
 /// SwiftPM finds the only target of a kind also right in `Sources`, without a directory of its own.
 @Test func booksInResourcesOfALoneTarget() throws {
     let root = try directory(guide([
@@ -405,12 +429,16 @@ private let ignoresCase = FileManager.default.fileExists(atPath: FileManager.def
 
 /// The website writes some files itself, as its settings say.
 @Test func filesThatTheWebsiteWrites() throws {
+    let root = try directory(["theme/custom.css": "", "theme/other.css": "", "styles/more.css": "", "styles/folder.css/a.css": ""])
     func index(_ yaml: String) throws -> BookIndex {
         let configuration = try Configuration(yaml: "site_name: S\ndocs:\n  - catalog: Guide.docc\n" + yaml)
-        return BookIndex(chapters: [], pages: [], configuration: configuration, root: URL(fileURLWithPath: "/project"), drawsDiagrams: false)
+        return BookIndex(chapters: [], pages: [], configuration: configuration, root: root, drawsDiagrams: false)
     }
-    let styled = try index("extra_css: [theme/custom.css, styles/more.css, /project/theme/other.css]\ntheme:\n  custom_dir: theme\n")
+    let styled = try index("extra_css: [theme/custom.css, styles/more.css, \(root.path)/theme/other.css]\ntheme:\n  custom_dir: theme\n")
     #expect(styled.isWrittenBySite("assets/more.css"))
+    // The website is not built with a style sheet that is missing, or a directory.
+    #expect(try !index("extra_css: [styles/more.css, styles/missing.css]\n").isWrittenBySite("assets/more.css"))
+    #expect(try !index("extra_css: [styles/folder.css]\n").isWrittenBySite("assets/folder.css"))
     // Files of the theme, which stay where they are in it.
     #expect(!styled.isWrittenBySite("assets/custom.css"))
     #expect(!styled.isWrittenBySite("assets/other.css"))

@@ -231,9 +231,11 @@ extension MarkdownRenderer {
             return blocks(row.columns.flatMap(\.content))
         case .tabs(let tabs):
             tabNavigators += 1
+            // Tabs in a tab have the next number.
+            let number = tabNavigators
             // A book cannot hide the content of the other tabs.
             return Self.join(tabs.enumerated().flatMap { index, tab in
-                _ = heading(0, "", anchor: "tabs-\(tabNavigators)-\(index + 1)", isWritten: false)
+                _ = heading(0, "", anchor: "tabs-\(number)-\(index + 1)", isWritten: false)
                 return ["**\(Self.escape(tab.title))**", blocks(tab.content)]
             })
         case .links(let links):

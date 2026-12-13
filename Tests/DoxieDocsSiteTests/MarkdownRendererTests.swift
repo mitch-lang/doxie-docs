@@ -342,6 +342,9 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         // The tabs on the website have IDs, which the headings after them cannot have.
         let afterTabs = #"{"type": "heading", "level": 2, "text": "tabs-1-2", "anchor": "tabs-1-2"}"#
         #expect(try markdown(tabs + ", " + afterTabs).hasSuffix("## tabs-1-2 {#kit-page--tabs-1-2-2}\n"))
+        // Tabs in a tab have the next number, and those after them the one before.
+        let nested = #"{"type": "tabNavigator", "tabs": [{"title": "One", "content": [\#(tabs)]}, {"title": "Two", "content": []}]}"#
+        #expect(try markdown(nested + ", " + afterTabs).hasSuffix("## tabs-1-2 {#kit-page--tabs-1-2-2}\n"))
         let small = #"{"type": "small", "inlineContent": [{"type": "text", "text": "e"}]}"#
         #expect(try markdown([row, tabs, small, #"{"type": "thematicBreak"}"#].joined(separator: ",")) == """
         a

@@ -245,8 +245,9 @@ final class BookIndex {
         siteURL = configuration.siteURL
         self.drawsDiagrams = drawsDiagrams
         let theme = configuration.theme.customDirectory.map(root.appending)
-        siteFiles = Set(["index.html", "404.html", "sitemap.xml", "assets/doxiedocs.css", "assets/doxiedocs.js"]
-            + configuration.extraCSS.map { Site.address(ofStyleSheet: root.appending($0), customDirectory: theme) })
+        // Without them, the website is not built.
+        let styleSheets = try? Site.styleSheets(of: configuration, root: root, customDirectory: theme, ownFiles: theme.map(Site.ownFiles) ?? [])
+        siteFiles = Set(["index.html", "404.html", "sitemap.xml", "assets/doxiedocs.css", "assets/doxiedocs.js"] + (styleSheets ?? []).map(\.path))
         hasSearch = configuration.search
     }
 

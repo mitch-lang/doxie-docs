@@ -271,7 +271,12 @@ package struct SiteBuilder {
     }
 
     /// Whether `directory` is missing, empty, or has only what dxd wrote there, so that a repository can leave it out.
-    static func hasOnlyWhatItWrote(_ directory: URL) -> Bool { canReplace(directory) && addedEntry(in: directory) == nil }
+    static func hasOnlyWhatItWrote(_ directory: URL) -> Bool {
+        guard canReplace(directory) else { return false }
+        // A marker from before dxd 0.3 does not say what dxd wrote, so somebody could have added anything.
+        guard let marker = readMarker(in: directory) else { return true }
+        return marker.written != nil && addedEntry(in: directory) == nil
+    }
 
     /// The files and directories in `directory`, relative to it, in order.
     private static func entries(of directory: URL) -> [String] {
@@ -290,8 +295,9 @@ package struct SiteBuilder {
     private func directoryOfTarget(reading output: URL, in package: SwiftPackage?) -> URL? {
         for target in package?.targets ?? [] {
             let directory = root.appending(target.path)
+            // Where the output is, as a symbolic link in an excluded directory can lead elsewhere.
             if !directory.contains(root), directory.contains(partOf: output),
-               !target.excluded.contains(where: { directory.appending($0).contains(partOf: output) }) {
+               !target.excluded.contains(where: { directory.appending($0).contains(output) }) {
                 return directory
             }
         }
@@ -303,7 +309,8 @@ package struct SiteBuilder {
     private func resource(containing output: URL, in resources: [SwiftPackage.DeclaredResources]) -> URL? {
         for target in resources {
             let directory = root.appending(target.directory)
-            let isExcluded = target.excluded.contains { directory.appending($0).contains(partOf: output) }
+            // Where the output is, as a symbolic link in an excluded directory can lead elsewhere.
+            let isExcluded = target.excluded.contains { directory.appending($0).contains(output) }
             for resource in target.resources where directory.appending(resource.path).contains(partOf: output) {
                 if !(resource.isProcessed && isExcluded) { return directory.appending(resource.path) }
             }
