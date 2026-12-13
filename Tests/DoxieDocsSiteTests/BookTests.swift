@@ -211,6 +211,51 @@ func booksOutsideTheDocumentation(output: String) throws {
     #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("Sources/Kit/book/data.json").path))
 }
 
+/// SwiftPM describes a directory that a target copies, not the files in it.
+@Test func booksOutsideResources() throws {
+    let root = try directory(guide([
+        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [.target(name: \"Kit\", resources: [.copy(\"Assets\")])])\n",
+        "Sources/Kit/Kit.swift": "public struct Box {}\n",
+        "Sources/Kit/Assets/book/.doxiedocs": "dxd created this directory, and replaces it with each build.\n",
+        "Sources/Kit/Assets/book/added.json": "{}\n",
+    ]))
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n  - target: Kit\n  - catalog: Guide.docc\n"))
+    let error = #expect(throws: (any Error).self) {
+        try builder.buildBook(to: root.appendingPathComponent("Sources/Kit/Assets/book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
+    }
+    #expect("\(try #require(error))".contains(/dxd reads the files in \S*\/Sources\/Kit\/Assets, so it cannot write/))
+    #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("Sources/Kit/Assets/book/added.json").path))
+}
+
+/// The manifest of the package can be a symbolic link too.
+@Test func booksDoNotReplaceTheManifest() throws {
+    let root = try directory(guide([
+        "book/.doxiedocs": "dxd created this directory, and replaces it with each build.\n",
+        "book/Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [.target(name: \"Kit\")])\n",
+        "Sources/Kit/Kit.swift": "public struct Box {}\n",
+    ]))
+    try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("Package.swift").path, withDestinationPath: "book/Package.swift")
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n  - target: Kit\n  - catalog: Guide.docc\n"))
+    let error = #expect(throws: (any Error).self) {
+        try builder.buildBook(to: root.appendingPathComponent("book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
+    }
+    #expect("\(try #require(error))".contains("would delete \(root.appendingPathComponent("Package.swift").path)"))
+    #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("book/Package.swift").path))
+}
+
+/// The website writes some files itself, as its settings say.
+@Test func filesThatTheWebsiteWrites() throws {
+    func index(_ yaml: String) throws -> BookIndex {
+        BookIndex(chapters: [], pages: [], configuration: try Configuration(yaml: "site_name: S\ndocs:\n  - catalog: Guide.docc\n" + yaml), drawsDiagrams: false)
+    }
+    let styled = try index("extra_css: [theme/custom.css, styles/more.css]\ntheme:\n  custom_dir: theme\n")
+    #expect(styled.isWrittenBySite("assets/more.css"))
+    // One of the files of the theme, which stays where it is in it.
+    #expect(!styled.isWrittenBySite("assets/custom.css"))
+    #expect(styled.isWrittenBySite("pagefind/pagefind.js"))
+    #expect(try !index("search: false\n").isWrittenBySite("pagefind/pagefind.js"))
+}
+
 /// The configuration can be a symbolic link too.
 @Test func booksDoNotReplaceTheConfiguration() throws {
     let root = try directory(guide([

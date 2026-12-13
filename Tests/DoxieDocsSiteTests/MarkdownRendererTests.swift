@@ -24,7 +24,7 @@ private func chapter(
     // website. The theme has two files.
     let siteFile = { (path: String) -> URL? in
         let isInFolder = ["images", "videos", "downloads"].contains(path.prefix { $0 != "/" })
-        let isOfTheme = ["documentation/reference.pdf", "guide.pdf"].contains(path)
+        let isOfTheme = ["documentation/reference.pdf", "guide.pdf", "examples/index.html"].contains(path)
         return !path.contains("missing") && (isInFolder || isOfTheme) ? URL(fileURLWithPath: "/archive").appendingPathComponent(path) : nil
     }
     let archiveFile = { (path: String) in path.contains("/Other/") ? nil : siteFile(path) }
@@ -462,6 +462,7 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         // The theme of the website can have files there, and elsewhere.
         #expect(try markdown(link("w"), references: web("/documentation/reference.pdf"), book: site()) == "[x](https://example.org/kit/documentation/reference.pdf)\n")
         #expect(try markdown(link("w"), references: web("/guide.pdf"), book: site()) == "[x](https://example.org/kit/guide.pdf)\n")
+        #expect(try markdown(link("w"), references: web("/examples"), book: site()) == "[x](https://example.org/kit/examples)\n")
         // The website writes some files itself.
         #expect(try markdown(link("w"), references: web("/sitemap.xml"), book: site()) == "[x](https://example.org/kit/sitemap.xml)\n")
         let unknown = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(link("w"))]}]"#, references: web("/missing.pdf"), book: site())

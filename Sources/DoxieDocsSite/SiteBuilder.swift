@@ -212,7 +212,10 @@ package struct SiteBuilder {
         var checked: Set<String> = []
         // DocC and the templates follow symbolic links in a catalog or the theme, which can lead into an earlier book.
         let authored = (catalogs(with: package) + [configuration.theme.customDirectory.map(root.appending)].compactMap { $0 }).flatMap(Self.entries)
-        let named: [URL] = [root] + inputs + [configurationFile].compactMap { $0 }
+        // SwiftPM can also read a manifest for a version of Swift, such as Package@swift-6.0.swift.
+        let manifests = package == nil ? [] : ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [])
+            .filter { $0.hasPrefix("Package") && $0.hasSuffix(".swift") }.map(root.appendingPathComponent)
+        let named: [URL] = [root] + inputs + [configurationFile].compactMap { $0 } + manifests
         let all: [URL] = named + sources(of: package) + catalogs(with: package) + shown + code + authored
         for input in all where input.standardizedFileURL.withDirectories.contains(where: { url in
             checked.insert(url.path).inserted && url.resolvedComponents.starts(with: deleted)
@@ -221,7 +224,8 @@ package struct SiteBuilder {
         }
         // The next build would read what is written there, such as the Markdown of a book. The code of a target can be anywhere.
         let archives = configuration.sources.compactMap { source in if case .archive(let path) = source { root.appending(path) } else { nil } }
-        for input in catalogs(with: package) + archives where input.contains(output) {
+        let resources = (package?.targets ?? []).flatMap { ($0.resources ?? []).map { root.appending($0.path) } }
+        for input in catalogs(with: package) + archives + resources where input.contains(output) {
             throw DoxieDocsError("dxd reads the files in \(input.path), so it cannot write to \(output.path); choose another directory")
         }
         if let theme = configuration.theme.customDirectory.map(root.appending), theme.contains(output) {

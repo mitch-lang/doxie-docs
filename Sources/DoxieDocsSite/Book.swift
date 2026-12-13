@@ -176,8 +176,9 @@ final class BookIndex {
     private let files: [String: String]
     private let siteURL: String?
     private let drawsDiagrams: Bool
-    /// The files that the website writes itself, besides its pages. The search index is in `pagefind`.
+    /// The files that the website writes itself, besides its pages.
     private let siteFiles: Set<String>
+    private let hasSearch: Bool
 
     /// The ID of each chapter and heading, by `page` or `page#anchor`.
     private var ids: [String: String] = [:]
@@ -203,15 +204,20 @@ final class BookIndex {
         files = Dictionary(uniqueKeysWithValues: pages.map { (locations.file(of: $0), $0) })
         siteURL = configuration.siteURL
         self.drawsDiagrams = drawsDiagrams
-        // A style sheet in the theme's directory is one of its files.
+        // A style sheet in the theme's directory is one of its files, and stays there.
+        let base = URL(fileURLWithPath: "/root", isDirectory: true)
+        func components(_ path: String) -> [String] { (path.hasPrefix("/") ? URL(fileURLWithPath: path) : base.appendingPathComponent(path)).standardizedFileURL.pathComponents }
+        let theme = configuration.theme.customDirectory.map(components)
+        let styleSheets = configuration.extraCSS.filter { css in theme.map { !components(css).starts(with: $0) } ?? true }
         siteFiles = Set(["index.html", "404.html", "sitemap.xml", "assets/doxiedocs.css", "assets/doxiedocs.js"]
-            + configuration.extraCSS.map { "assets/" + URL(fileURLWithPath: $0).lastPathComponent })
+            + styleSheets.map { "assets/" + URL(fileURLWithPath: $0).lastPathComponent })
+        hasSearch = configuration.search
     }
 
     func hasPage(_ page: String) -> Bool { pages.contains(page) }
 
     /// Whether the website writes `file` itself, which is neither a page nor a file of an archive or the theme.
-    func isWrittenBySite(_ file: String) -> Bool { siteFiles.contains(file) || file.hasPrefix("pagefind/") }
+    func isWrittenBySite(_ file: String) -> Bool { siteFiles.contains(file) || hasSearch && file.hasPrefix("pagefind/") }
 
     /// The page that a link to a file of the website leads to. The link can also name the page as DocC does, without the
     /// `.html` that the website adds with `directory_urls: false`.

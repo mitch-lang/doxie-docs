@@ -601,7 +601,7 @@ extension MarkdownRenderer {
         // The website copies these from the archive.
         if ["images", "videos", "downloads"].contains(link.file.prefix { $0 != "/" }) {
             if !isAvailable(link.file, inBook: false) { return nil }
-        } else if siteFile(link.file) == nil, !book.isWrittenBySite(link.file) {
+        } else if siteFile(link.file) == nil, siteFile(link.file + "/index.html") == nil, !book.isWrittenBySite(link.file) {
             // Nor from the theme, nor of the website itself.
             warn("the website has no file \(link.file) for the link to '\(url)'")
             return nil
