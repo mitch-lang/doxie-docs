@@ -23,8 +23,10 @@ private func chapter(
     // The archive has all files in its folders, except those named `missing`, and those of another archive, which are on the
     // website. The theme has two files.
     let siteFile = { (path: String) -> URL? in
-        let isInFolder = ["images", "videos", "downloads"].contains(path.prefix { $0 != "/" })
-        let isOfTheme = ["documentation/reference.pdf", "documentation/examples/index.html", "guide.pdf", "examples/index.html"].contains(path)
+        let isInFolder = ["images", "videos", "downloads"].contains(path.prefix { $0 != "/" }) && path.split(separator: "/").last?.contains(".") == true
+            && !path.hasSuffix("/index.html")
+        let isOfTheme = ["documentation/reference.pdf", "documentation/examples/index.html", "guide.pdf", "examples/index.html", "downloads/examples/index.html"]
+            .contains(path)
         return !path.contains("missing") && (isInFolder || isOfTheme) ? URL(fileURLWithPath: "/archive").appendingPathComponent(path) : nil
     }
     let archiveFile = { (path: String) in path.contains("/Other/") ? nil : siteFile(path) }
@@ -277,6 +279,14 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(try markdown([list, tabs, list].joined(separator: ",")) == "1.  a\n\n**One**\n\n1.  a" + separator + "1.  a\n")
         let empty = #"{"type": "tabNavigator", "tabs": [{"title": "One", "content": []}]}"#
         #expect(try markdown([empty, list].joined(separator: ",")) == "**One**\n\n1.  a\n")
+        // Pandoc would make the definition of a single term the caption of a table after it.
+        let terms = #"{"type": "termList", "items": [{"term": {"inlineContent": [{"type": "text", "text": "a"}]}, "definition": {"content": [\#(paragraph("b"))]}}]}"#
+        let table = #"{"type": "table", "header": "row", "rows": [[[\#(paragraph("c"))]], [[\#(paragraph("d"))]]]}"#
+        let caption = try markdown([terms, table].joined(separator: ","))
+        #expect(caption == "a\n\n:   b" + separator + "| c |\n| :-- |\n| d |\n")
+        let termsInTabs = #"{"type": "tabNavigator", "tabs": [{"title": "One", "content": [\#(terms)]}]}"#
+        let tableInRow = #"{"type": "row", "numberOfColumns": 1, "columns": [{"size": 1, "content": [\#(table)]}]}"#
+        #expect(try markdown([termsInTabs, tableInRow].joined(separator: ",")) == "**One**\n\na\n\n:   b" + separator + "| c |\n| :-- |\n| d |\n")
     }
 
     /// A broken archive can have a link whose title has the link itself.
@@ -471,6 +481,7 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(try markdown(link("w"), references: web("/guide.pdf"), book: site()) == "[x](https://example.org/kit/guide.pdf)\n")
         #expect(try markdown(link("w"), references: web("/examples"), book: site()) == "[x](https://example.org/kit/examples)\n")
         #expect(try markdown(link("w"), references: web("/documentation/examples"), book: site()) == "[x](https://example.org/kit/documentation/examples)\n")
+        #expect(try markdown(link("w"), references: web("/downloads/examples"), book: site()) == "[x](https://example.org/kit/downloads/examples)\n")
         // The website writes some files itself.
         #expect(try markdown(link("w"), references: web("/sitemap.xml"), book: site()) == "[x](https://example.org/kit/sitemap.xml)\n")
         let unknown = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(link("w"))]}]"#, references: web("/missing.pdf"), book: site())

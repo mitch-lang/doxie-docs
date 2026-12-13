@@ -211,31 +211,47 @@ func booksOutsideTheDocumentation(output: String) throws {
     #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("Sources/Kit/book/data.json").path))
 }
 
-/// SwiftPM describes a directory that a target copies, not the files in it.
-@Test func booksOutsideResources() throws {
+/// SwiftPM takes the files in a directory of resources, which the next build would read: the whole directory that a target copies,
+/// or each file of one that it processes.
+@Test(arguments: ["copy", "process"]) func booksOutsideResources(rule: String) throws {
     let root = try directory(guide([
-        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [.target(name: \"Kit\", resources: [.copy(\"Assets\")])])\n",
+        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [.target(name: \"Kit\", resources: [.\(rule)(\"Assets\")])])\n",
         "Sources/Kit/Kit.swift": "public struct Box {}\n",
-        "Sources/Kit/Assets/book/.doxiedocs": "dxd created this directory, and replaces it with each build.\n",
-        "Sources/Kit/Assets/book/added.json": "{}\n",
+        "Sources/Kit/Assets/logo.txt": "Logo\n",
     ]))
     let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n  - target: Kit\n  - catalog: Guide.docc\n"))
     let error = #expect(throws: (any Error).self) {
         try builder.buildBook(to: root.appendingPathComponent("Sources/Kit/Assets/book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
     }
-    #expect("\(try #require(error))".contains(/dxd reads the files in \S*\/Sources\/Kit\/Assets, so it cannot write/))
-    #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("Sources/Kit/Assets/book/added.json").path))
+    #expect("\(try #require(error))".contains(/dxd reads the files in \S*\/Sources\/Kit, so it cannot write/))
+    #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Sources/Kit/Assets/book").path))
 }
 
-/// The manifest of the package can be a symbolic link too.
-@Test func booksDoNotReplaceTheManifest() throws {
+/// A symbolic link on the way to an input can lead through an earlier book to somewhere else.
+@Test func booksDoNotReplaceLinksOnTheWay() throws {
+    let root = try directory(guide([
+        "Docs/original.png": "PNG",
+        "book/.doxiedocs": "dxd created this directory, and replaces it with each build.\n",
+    ]))
+    try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("book/art.png").path, withDestinationPath: "../Docs/original.png")
+    try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("Docs/cover.png").path, withDestinationPath: "../book/art.png")
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\nbook:\n  cover: Docs/cover.png\ndocs:\n  - catalog: Guide.docc\n"))
+    let error = #expect(throws: (any Error).self) {
+        try builder.buildBook(to: root.appendingPathComponent("book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
+    }
+    #expect("\(try #require(error))".contains("would delete \(root.appendingPathComponent("Docs/cover.png").path)"))
+    #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("book/art.png").path))
+}
+
+/// The manifest of the package can be a symbolic link too, also if the build does not need the package.
+@Test(arguments: ["  - target: Kit\n", ""]) func booksDoNotReplaceTheManifest(target: String) throws {
     let root = try directory(guide([
         "book/.doxiedocs": "dxd created this directory, and replaces it with each build.\n",
         "book/Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [.target(name: \"Kit\")])\n",
         "Sources/Kit/Kit.swift": "public struct Box {}\n",
     ]))
     try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("Package.swift").path, withDestinationPath: "book/Package.swift")
-    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n  - target: Kit\n  - catalog: Guide.docc\n"))
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n\(target)  - catalog: Guide.docc\n"))
     let error = #expect(throws: (any Error).self) {
         try builder.buildBook(to: root.appendingPathComponent("book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
     }
@@ -603,7 +619,7 @@ func epub() throws {
 /// code.
 @Test(.enabled(if: hasPandoc, "Pandoc is not installed"))
 func numbersAndSpaces() throws {
-    let deep = "# Deep\n\nFar down.\n\n- a\n\n  3. c\n  4. d\n\n- b\n\n  3. ```\n     x\n     ```\n\n- e\n\n  1. f\n\n- g\n\n  1. h\n\n  7) i\n\n1. j\n2. k\n\n1) l\n\nStyles: _red_*blue* and __bold__**more**.\n\nCode: ` foo`, `a  ` and ` \"\\`.\n"
+    let deep = "# Deep\n\nFar down.\n\n- a\n\n  3. c\n  4. d\n\n- b\n\n  3. ```\n     x\n     ```\n\n- e\n\n  1. f\n\n- g\n\n  1. h\n\n  7) i\n\n1. j\n2. k\n\n1) l\n\nStyles: _red_*blue* and __bold__**more**.\n\nCode: ` foo`, `a  ` and ` \"\\`.\n\n- term Alone: The definition.\n\n| A | B |\n| - | - |\n| 1 | 2 |\n"
     let root = try guideWithoutDiagrams(["Guide.docc/Deep.md": deep])
     #expect(try buildBook(root, path: path, strict: false).errors == [])
     let book = root.appendingPathComponent("book")
@@ -638,6 +654,10 @@ func numbersAndSpaces() throws {
     #expect(styles == ["Emph", "Emph", "Strong", "Strong"])
     // Typst would make one list of two, without anything between.
     #expect(try convert("typst").contains("+ k\n\n#v(0pt)\n+ l"))
+    // Not the caption of the table.
+    let html = try convert("html")
+    #expect(html.contains("<dt>Alone</dt>\n<dd>\n<p>The definition.</p>"))
+    #expect(!html.contains("<caption>"))
     // Nothing is left of the span in the first item of a list that starts with code.
     #expect(try convert("html").contains("<ol start=\"3\" type=\"1\">\n<li><pre><code>x</code></pre></li>"))
 }

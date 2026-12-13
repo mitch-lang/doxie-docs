@@ -206,27 +206,25 @@ package struct SiteBuilder {
         } + modules.flatMap { module, directory in
                 files[module]?.map(root.appending) ?? contents(of: root.appending(directory)).files.filter { $0.pathExtension == "swift" }
             }
-        // Also a symbolic link on the way to the input, which would lead nowhere then. Inputs share directories, and a large
-        // package has many files, so each path is resolved once.
-        let deleted = output.standardizedFileURL.resolvedComponents
-        var checked: Set<String> = []
+        // Also a symbolic link on the way to the input, which would lead nowhere then.
+        let deleted = output.realComponents
         // DocC, the templates and dxd follow symbolic links in a catalog, the theme or an archive, which can lead into an earlier book.
         let archives = configuration.sources.compactMap { source in if case .archive(let path) = source { root.appending(path) } else { nil } }
         let theme = [configuration.theme.customDirectory.map(root.appending)].compactMap { $0 }
         let authored = (catalogs(with: package) + theme + archives).flatMap(Self.entries)
-        // SwiftPM can also read a manifest for a version of Swift, such as Package@swift-6.0.swift.
-        let manifests = package == nil ? [] : ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [])
+        // SwiftPM can also read a manifest for a version of Swift, such as Package@swift-6.0.swift. Without a build that needs it,
+        // the package must stay whole too.
+        let manifests = ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [])
             .filter { $0.hasPrefix("Package") && $0.hasSuffix(".swift") }.map(root.appendingPathComponent)
         let named: [URL] = [root] + inputs + [configurationFile].compactMap { $0 } + manifests
         let all: [URL] = named + sources(of: package) + catalogs(with: package) + shown + code + authored
-        for input in all where input.standardizedFileURL.withDirectories.contains(where: { url in
-            checked.insert(url.path).inserted && url.resolvedComponents.starts(with: deleted)
-        }) {
+        for input in all where input.pathsOnTheWay.contains(where: { $0.starts(with: deleted) }) {
             throw DoxieDocsError("writing to \(output.path) would delete \(input.path); choose another directory")
         }
-        // The next build would read what is written there, such as the Markdown of a book. The code of a target can be anywhere.
-        let resources = (package?.targets ?? []).flatMap { ($0.resources ?? []).map { root.appending($0.path) } }
-        for input in catalogs(with: package) + archives + resources where input.contains(output) {
+        // The next build would read what is written there, such as the Markdown of a book. The code of a target can be anywhere,
+        // and SwiftPM takes the files of a directory of resources, which it names one by one. A target can be the whole package.
+        let targets = (package?.targets ?? []).map { root.appending($0.path) }.filter { !$0.contains(root) }
+        for input in catalogs(with: package) + archives + targets where input.contains(output) {
             throw DoxieDocsError("dxd reads the files in \(input.path), so it cannot write to \(output.path); choose another directory")
         }
         if let theme = configuration.theme.customDirectory.map(root.appending), theme.contains(output) {
@@ -417,20 +415,36 @@ extension URL {
     var isSymbolicLink: Bool { (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) != nil }
 
     /// Whether `other` is this directory, or somewhere inside.
-    /// The URL and those of the directories that it is in.
-    var withDirectories: [URL] {
-        let components = pathComponents
-        return components.indices.map { URL(fileURLWithPath: NSString.path(withComponents: Array(components[...$0]))) }
-    }
+    func contains(_ other: URL) -> Bool { other.realComponents.starts(with: realComponents) }
 
-    func contains(_ other: URL) -> Bool {
-        other.standardizedFileURL.resolvedComponents.starts(with: standardizedFileURL.resolvedComponents)
-    }
+    /// The components without symbolic links, also of a path that does not exist.
+    fileprivate var realComponents: [String] { pathsOnTheWay.last ?? ["/"] }
 
-    /// The components without symbolic links. Foundation resolves them only if the whole path exists.
-    fileprivate var resolvedComponents: [String] {
-        FileManager.default.fileExists(atPath: path)
-            ? resolvingSymlinksInPath().pathComponents
-            : deletingLastPathComponent().resolvedComponents + [lastPathComponent]
+    /// The paths that lead to the file, without symbolic links: those of the directories it is in, of each link on the way, which
+    /// can lead to another, and last, of the file. Deleting any of them would make the file unreachable.
+    fileprivate var pathsOnTheWay: [[String]] {
+        var paths: [[String]] = []
+        var real = ["/"]
+        var rest = absoluteURL.path.split(separator: "/").map(String.init)
+        var links = 0
+        while !rest.isEmpty {
+            let component = rest.removeFirst()
+            if component == "." { continue }
+            if component == ".." {
+                if real.count > 1 { real.removeLast() }
+                continue
+            }
+            real.append(component)
+            paths.append(real)
+            // Like the system, which gives up after a number of links, as in a cycle.
+            guard links < 40, let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: NSString.path(withComponents: real)) else {
+                continue
+            }
+            links += 1
+            real.removeLast()
+            if destination.hasPrefix("/") { real = ["/"] }
+            rest = destination.split(separator: "/").map(String.init) + rest
+        }
+        return paths + [real]
     }
 }

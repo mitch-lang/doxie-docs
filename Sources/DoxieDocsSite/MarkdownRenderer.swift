@@ -181,8 +181,11 @@ extension MarkdownRenderer {
         var chunks: [String] = []
         var previous: Block?
         for block in blocks {
-            // Otherwise, Markdown would make one list of two that follow each other. Typst would too, without anything between.
-            if let previous, let kind = previous.lastListKind, kind == block.firstListKind { chunks.append("```{=typst}\n#v(0pt)\n```") }
+            // Otherwise, Markdown would make one list of two that follow each other, and the definition of a single term the
+            // caption of a table after it. Typst would make one list too, without anything between.
+            if let previous, previous.lastListKind.map({ $0 == block.firstListKind }) ?? false || previous.endsWithTerms && block.startsWithTable {
+                chunks.append("```{=typst}\n#v(0pt)\n```")
+            }
             chunks.append(self.block(block))
             previous = block
         }
@@ -364,6 +367,25 @@ extension Block {
         case .row(let row): row.columns.flatMap(\.content).last?.lastListKind
         case .tabs(let tabs): tabs.last?.content.last?.lastListKind
         default: listKind
+        }
+    }
+
+    /// Whether the Markdown of the block starts with a table.
+    fileprivate var startsWithTable: Bool {
+        switch self {
+        case .table: true
+        case .row(let row): row.columns.flatMap(\.content).first?.startsWithTable ?? false
+        default: false
+        }
+    }
+
+    /// Whether the Markdown of the block ends with a list of terms.
+    fileprivate var endsWithTerms: Bool {
+        switch self {
+        case .termList: true
+        case .row(let row): row.columns.flatMap(\.content).last?.endsWithTerms ?? false
+        case .tabs(let tabs): tabs.last?.content.last?.endsWithTerms ?? false
+        default: false
         }
     }
 }
@@ -609,7 +631,8 @@ extension MarkdownRenderer {
         }
         // The website copies these from the archive.
         if ["images", "videos", "downloads"].contains(link.file.prefix { $0 != "/" }) {
-            if !isAvailable(link.file, inBook: false) { return nil }
+            let index = link.file + "/index.html"
+            if !isAvailable(siteFile(link.file) == nil && siteFile(index) != nil ? index : link.file, inBook: false) { return nil }
         } else if !isSiteFile(link.file), !book.isWrittenBySite(link.file) {
             // Nor from the theme, nor of the website itself.
             warn("the website has no file \(link.file) for the link to '\(url)'")
