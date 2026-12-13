@@ -1,4 +1,7 @@
 site_name: DoxieDocs
 site_url: https://doxiedocs.com
+theme:
+  custom_dir: Docs/theme
+extra_css: [Docs/theme/logo.css]
 docs:
   - catalog: Docs/DoxieDocs.docc
