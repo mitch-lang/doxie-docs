@@ -613,13 +613,50 @@ func anEmptyResultIsAnError(files: [String: String]) throws {
 }
 
 /// Not even a file that nobody can delete gets in the way of the new site, or damages the old one.
+/// A broken marker does not say what dxd wrote, so the directory can have anything.
+@Test func brokenMarkers() throws {
+    let root = try directory(guide())
+    let yaml = "docs:\n  - catalog: Guide.docc\n"
+    let site = root.appendingPathComponent("site")
+    let marker = site.appendingPathComponent(".doxiedocs")
+    _ = try build(root, yaml)
+    try write(String(try text(marker).dropLast(20)), to: marker)
+    try write("x", to: site.appendingPathComponent("added.txt"))
+    let error = #expect(throws: (any Error).self) { try build(root, yaml) }
+    #expect("\(try #require(error))".contains("already exists, and dxd did not create it"))
+    #expect(FileManager.default.fileExists(atPath: site.appendingPathComponent("added.txt").path))
+    // One from an older dxd has no list.
+    try write("dxd created this directory, and replaces it with each build.\n", to: marker)
+    #expect(try build(root, yaml).pages > 0)
+    #expect(!FileManager.default.fileExists(atPath: site.appendingPathComponent("added.txt").path))
+}
+
+/// A file that somebody added can have the name of one that dxd wrote, in another Unicode form.
+@Test(.enabled(if: tellsEncodingsApart)) func namesInAnotherUnicodeForm() throws {
+    let root = try directory(guide(["theme/caf\u{E9}.txt": "x"]))
+    let yaml = "theme:\n  custom_dir: theme\ndocs:\n  - catalog: Guide.docc\n"
+    #expect(try build(root, yaml).pages > 0)
+    try write("y", to: root.appendingPathComponent("site/cafe\u{301}.txt"))
+    let error = #expect(throws: (any Error).self) { try build(root, yaml) }
+    #expect("\(try #require(error))".contains("dxd did not write"))
+}
+
+/// dxd knows which files it wrote, also with a line break in the name.
+@Test func namesWithLineBreaks() throws {
+    let root = try directory(guide(["theme/odd\nname.txt": "x"]))
+    let yaml = "theme:\n  custom_dir: theme\ndocs:\n  - catalog: Guide.docc\n"
+    #expect(try build(root, yaml).pages > 0)
+    #expect(try build(root, yaml).pages > 0)
+    #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("site/odd\nname.txt").path))
+}
+
 @Test func thePreviousSiteIsReplacedAsAWhole() throws {
     let root = try directory(guide())
     let yaml = "docs:\n  - catalog: Guide.docc\n"
     let site = root.appendingPathComponent("site")
     _ = try build(root, yaml)
-    try write("x", to: site.appendingPathComponent("locked/file"))
-    let locked = site.appendingPathComponent("locked").path
+    // A directory that dxd wrote, whose files cannot be deleted then.
+    let locked = site.appendingPathComponent("assets").path
     try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked)
     let outcome = try build(root, yaml)
     #expect(outcome.pages == 3)
@@ -628,7 +665,7 @@ func anEmptyResultIsAnError(files: [String: String]) throws {
     if geteuid() != 0 {
         #expect(outcome.warnings.count == 1 && outcome.warnings.first?.contains("could not delete the previous site") == true)
         // So that it can be deleted after the tests.
-        for path in try FileManager.default.subpathsOfDirectory(atPath: root.path) where path.hasSuffix("/locked") {
+        for path in try FileManager.default.subpathsOfDirectory(atPath: root.path) where path.hasSuffix("/assets") {
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.appendingPathComponent(path).path)
         }
     }

@@ -49,6 +49,37 @@ struct NavigationNode: Decodable {
     var children: [NavigationNode]?
 }
 
+extension Archive {
+    /// The pictures, videos and downloads, with their paths in the archive. They are all inside: the walk does not follow
+    /// symbolic links to directories, and an archive can come from somebody else.
+    ///
+    /// On Linux, two can have paths that differ only in how their letters are encoded, which are the same to `String`.
+    func files() -> [(path: String, file: URL)] {
+        var files: [(path: String, file: URL)] = []
+        for folder in ["images", "videos", "downloads"] {
+            let directory = url.appendingPathComponent(folder)
+            guard !directory.isSymbolicLink else { continue }
+            files += contents(of: directory).files.map { (path(of: $0, in: url), $0) }
+        }
+        return files
+    }
+}
+
+/// The links to other websites on all pages, by their identifier.
+///
+/// DocC leaves out the URL and the text of a link in the first paragraph of an article, but includes them in the pages that
+/// show this paragraph as a summary.
+func externalLinks(in pages: [URL]) -> [String: Reference] {
+    var links: [String: Reference] = [:]
+    for page in pages {
+        let references = (try? decode(RenderNode.self, from: page))?.references ?? [:]
+        for case (let identifier, .link(let url, let title, let content)) in references where links[identifier] == nil {
+            links[identifier] = .link(url: url, title: title, content: content)
+        }
+    }
+    return links
+}
+
 func decode<Value: Decodable>(_ type: Value.Type, from file: URL) throws -> Value {
     do {
         return try JSONDecoder().decode(type, from: Data(contentsOf: file))

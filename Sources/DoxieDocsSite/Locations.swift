@@ -92,3 +92,14 @@ struct Locations {
         text.addingPercentEncoding(withAllowedCharacters: allowed) ?? text
     }
 }
+
+/// Whether a browser runs code when it opens `url`.
+func runsCode(_ url: String) -> Bool {
+    // A browser ignores these characters in front of the scheme, and some of them inside it.
+    let scalars = Array(url.unicodeScalars.filter { $0.value > 0x20 })
+    // Without a colon, it is a path, such as `data`.
+    guard let colon = scalars.firstIndex(of: ":") else { return false }
+    var scheme = String.UnicodeScalarView()
+    scheme.append(contentsOf: scalars[..<colon])
+    return ["javascript", "data", "vbscript"].contains(String(scheme).lowercased())
+}

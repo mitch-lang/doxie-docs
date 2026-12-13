@@ -59,7 +59,7 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     try git("remote", "add", "origin", "git@github.com:Acme/Kit.git", in: root)
     #expect(try Starter(root: root).create() == [".gitignore", Starter.workflowFile, "doxie.yml"])
     #expect(try text(root.appendingPathComponent(Starter.workflowFile)) == Starter.workflow(branch: "trunk", buildsTargets: false))
-    #expect(try text(root.appendingPathComponent(".gitignore")) == ".build/\n/site/\nDoxieDocs.symbols.json\n")
+    #expect(try text(root.appendingPathComponent(".gitignore")) == ".build/\n/site/\n/book/\nDoxieDocs.symbols.json\n")
     #expect(try Configuration(contentsOf: root.appendingPathComponent("doxie.yml")).siteURL == "https://acme.github.io/Kit/")
 
     // In a directory of a repository that ignores one of them already.
@@ -67,9 +67,47 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     try write("", to: part.appendingPathComponent("Docs.docc/Docs.md"))
     try write("*.symbols.json\n", to: root.appendingPathComponent(".gitignore"))
     #expect(try Starter(root: part).create() == [".gitignore", "doxie.yml"])
-    #expect(try text(part.appendingPathComponent(".gitignore")) == "/site/\n")
+    #expect(try text(part.appendingPathComponent(".gitignore")) == "/site/\n/book/\n")
+    #expect(isIgnored("book/book.md", in: part) == true)
     #expect(isIgnored("site/index.html", in: part) == true)
     #expect(isIgnored("Sources/site/S.swift", in: part) == false)
+}
+
+/// A rule for some of the files in an output is not enough.
+@Test func rulesForSomeFiles() throws {
+    let rules = "*.html\n*.css\n*.md\n*.symbols.json\n"
+    let root = try directory(["Docs.docc/Docs.md": "", ".gitignore": rules])
+    try git("init", "--quiet", in: root)
+    #expect(try Starter(root: root).create() == [".gitignore", "doxie.yml"])
+    #expect(try text(root.appendingPathComponent(".gitignore")) == rules + "/site/\n/book/\n")
+}
+
+/// So could an output in which somebody put something since dxd wrote it.
+@Test func documentationAddedToAnOutput() throws {
+    let marker = "dxd created this directory, and replaces it with each build.\n\nThe files that it wrote:\n[\"book.md\"]\n"
+    let written = try directory(["Docs.docc/Docs.md": "", "book/.doxiedocs": marker, "book/book.md": ""])
+    try git("init", "--quiet", in: written)
+    _ = try Starter(root: written).create()
+    #expect(try text(written.appendingPathComponent(".gitignore")) == "/site/\n/book/\nDoxieDocs.symbols.json\n")
+    let added = try directory(["book/.doxiedocs": marker, "book/book.md": "", "book/Guide.docc/Guide.md": ""])
+    try git("init", "--quiet", in: added)
+    _ = try Starter(root: added).create()
+    #expect(try text(added.appendingPathComponent(".gitignore")) == "/site/\nDoxieDocs.symbols.json\n")
+    #expect(try Configuration(contentsOf: added.appendingPathComponent("doxie.yml")).sources == [.catalog("book/Guide.docc")])
+    // A marker from an older dxd does not say what dxd wrote.
+    let legacy = try directory(["book/.doxiedocs": "dxd created this directory, and replaces it with each build.\n", "book/Guide.docc/Guide.md": ""])
+    try git("init", "--quiet", in: legacy)
+    _ = try Starter(root: legacy).create()
+    #expect(try text(legacy.appendingPathComponent(".gitignore")) == "/site/\nDoxieDocs.symbols.json\n")
+}
+
+/// A directory with the name of an output, which dxd did not make, could contain documentation.
+@Test func documentationInADirectoryNamedBook() throws {
+    let root = try directory(["book/Guide.docc/Guide.md": ""])
+    try git("init", "--quiet", in: root)
+    #expect(try Starter(root: root).create() == [".gitignore", "doxie.yml"])
+    #expect(try text(root.appendingPathComponent(".gitignore")) == "/site/\nDoxieDocs.symbols.json\n")
+    #expect(try Configuration(contentsOf: root.appendingPathComponent("doxie.yml")).sources == [.catalog("book/Guide.docc")])
 }
 
 @Test func filesThatTheStarterFinds() throws {
@@ -89,7 +127,7 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
         try content.write(to: ignored)
         #expect(try Starter(root: root).create() == [".gitignore", "doxie.yml"])
         let end = content.isEmpty || content.last == 10 ? "" : "\n"
-        #expect(try Data(contentsOf: ignored) == content + Data("\(end)/site/\nDoxieDocs.symbols.json\n".utf8))
+        #expect(try Data(contentsOf: ignored) == content + Data("\(end)/site/\n/book/\nDoxieDocs.symbols.json\n".utf8))
     }
 
     // The administrator, as whom tests run in a container, can read everything.
@@ -296,7 +334,7 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     let article = try text(catalog.appendingPathComponent("BuildingAWebsite.md"))
     #expect(article.contains("@Snippet(path: \"./doxie.yml\")"))
     let text = try article + text(catalog.appendingPathComponent("../../doxie.yml").standardized)
-    for key in ["site_name", "site_url", "docs", "modules", "link_format", "directory_urls", "search", "theme", "extra_css"] {
+    for key in ["site_name", "site_url", "docs", "modules", "link_format", "directory_urls", "search", "theme", "extra_css", "book"] {
         #expect(text.contains("`\(key)") || text.contains("\n\(key):"), "\(key)")
     }
 }

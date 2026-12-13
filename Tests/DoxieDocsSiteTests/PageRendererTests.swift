@@ -180,6 +180,12 @@ private func paragraph(_ text: String) -> String { #"{"type": "paragraph", "inli
 
     """)
     let tabs = #"{"type": "tabNavigator", "tabs": [{"title": "A & B", "content": [\#(paragraph("a"))]}, {"title": "C", "content": []}]}"#
+    // A heading after the tabs cannot have the ID of one, which the book knows too.
+    let afterTabs = #"{"type": "heading", "level": 2, "text": "tabs-1-1", "anchor": "tabs-1-1"}"#
+    #expect(try html(tabs + "," + afterTabs).hasSuffix("<h2 id=\"tabs-1-1-2\">tabs-1-1</h2>\n"))
+    let nested = #"{"type": "tabNavigator", "tabs": [{"title": "One", "content": [\#(tabs)]}, {"title": "Two", "content": []}]}"#
+    let afterNested = #"{"type": "heading", "level": 2, "text": "tabs-1-2", "anchor": "tabs-1-2"}"#
+    #expect(try html(nested + "," + afterNested).hasSuffix("<h2 id=\"tabs-1-2-2\">tabs-1-2</h2>\n"))
     let result = try html(tabs + "," + tabs)
     #expect(result.hasPrefix("""
     <div class="tabs">
@@ -236,6 +242,16 @@ private func topic(_ identifier: String, _ url: String, _ fields: String = "") -
     #""\#(identifier)": {"type": "topic", "identifier": "\#(identifier)", "kind": "article", "title": "Title <\#(identifier)>", "url": "\#(url)"\#(fields)}"#
 }
 
+/// A broken archive can have a link whose title has the link itself.
+@Test func linkInItsOwnTitle() throws {
+    let references = #""e": {"type": "link", "identifier": "e", "title": "E", "titleInlineContent": [{"type": "text", "text": "See "}, {"type": "reference", "identifier": "e", "isActive": true}], "url": "https://example.com/"}"#
+    let abstract = #""abstract": [{"type": "reference", "identifier": "e", "isActive": true}]"#
+    let (html, renderer) = try page(abstract + #", "primaryContentSections": [{"kind": "content", "content": [\#(link("e"))]}]"#, references: references)
+    #expect(html.contains(#"<p><a href="https://example.com/">See E</a></p>"#))
+    #expect(renderer.summary() == "See E")
+    #expect(renderer.warnings == ["the title of the link 'e' contains the link itself"])
+}
+
 private func link(_ identifier: String, _ fields: String = "") -> String {
     #"{"type": "paragraph", "inlineContent": [{"type": "reference", "identifier": "\#(identifier)", "isActive": true\#(fields)}]}"#
 }
@@ -263,6 +279,18 @@ func linksThatRunCode(url: String) throws {
         #expect(html.hasSuffix("<p>text</p>\n"))
         #expect(renderer.warnings.count == 1 && renderer.warnings.first?.hasSuffix("is left out, because it can run code") == true)
     }
+}
+
+/// DocC makes a link inactive where it leads nowhere, such as to the page itself.
+@Test func inactiveDownloads() throws {
+    let inactive = #"{"type": "paragraph", "inlineContent": [{"type": "reference", "identifier": "d", "isActive": false}]}"#
+    #expect(try html(inactive, references: #""d": {"type": "download", "identifier": "d", "url": "/downloads/a.zip"}"#) == "<p>/downloads/a.zip</p>\n")
+}
+
+/// Without a colon, it is a path, which can have the name of such a scheme.
+@Test func pathsWithTheNamesOfSchemes() {
+    #expect(["data", "javascript", "vbscript/x", "data#a", "data?b=c"].filter(runsCode) == [])
+    #expect(["Data:x", " data:x", "data :x"].allSatisfy(runsCode))
 }
 
 @Test(arguments: ["https://example.com/javascript:x", "mailto:a@example.com", "shortcuts://run", "file.html"])

@@ -16,12 +16,29 @@ func directory(_ files: [String: String]) throws -> URL {
     return root
 }
 
+/// A directory of shell scripts, as a value for `PATH`.
+func tools(_ scripts: [String: String]) throws -> String {
+    let directory = try directory(scripts.mapValues { "#!/bin/sh\n" + $0 })
+    for name in scripts.keys { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.appendingPathComponent(name).path) }
+    return directory.path
+}
+
 func write(_ text: String, to url: URL) throws {
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data(text.utf8).write(to: url)
 }
 
 func text(_ url: URL) throws -> String { try String(contentsOf: url, encoding: .utf8) }
+
+/// Whether the file system tells apart names that differ only in how their letters are encoded, as Linux's do. To `String`, they
+/// are the same.
+let tellsEncodingsApart: Bool = {
+    // Not as keys of a dictionary, which would be the same.
+    guard let directory = try? directory([:]),
+          (try? write("composed", to: directory.appendingPathComponent("caf\u{E9}"))) != nil,
+          (try? write("decomposed", to: directory.appendingPathComponent("cafe\u{301}"))) != nil else { return false }
+    return (try? FileManager.default.contentsOfDirectory(atPath: directory.path).count) == 2
+}()
 
 /// The files below `directory`, relative to it. Includes hidden files.
 func files(in directory: URL) throws -> Set<String> {

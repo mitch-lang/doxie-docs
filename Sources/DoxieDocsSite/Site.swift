@@ -24,6 +24,31 @@ struct Site {
         var trails: [String: [Int]]
     }
 
+    /// Where the website puts a style sheet: with the other files of the theme if it is one of them, so that it stays next to the
+    /// files that it refers to, such as fonts, or else in `assets`.
+    static func address(ofStyleSheet file: URL, customDirectory: URL?) -> String {
+        if let customDirectory, customDirectory.contains(file) { return DoxieDocsCore.path(of: file, in: customDirectory) }
+        return "assets/\(file.lastPathComponent)"
+    }
+
+    /// The files of `extra_css`, with their place on the site, which the website copies there.
+    ///
+    /// - Parameters:
+    ///   - root: The directory that the paths in the configuration are relative to.
+    ///   - ownFiles: The files of the custom directory that the website copies.
+    static func styleSheets(of configuration: Configuration, root: URL, customDirectory: URL?, ownFiles: [(file: URL, path: String)]) throws -> [(file: URL, path: String)] {
+        try configuration.extraCSS.map { path in
+            let file = root.appending(path)
+            guard FileManager.default.fileExists(atPath: file.path), !isDirectory(file) else { throw DoxieDocsError("'extra_css': there is no file \(file.path)") }
+            if file.isSymbolicLink { throw DoxieDocsError("'extra_css': \(file.path) is a symbolic link; replace it with the file itself") }
+            let path = address(ofStyleSheet: file, customDirectory: customDirectory)
+            if let customDirectory, customDirectory.contains(file), !ownFiles.contains(where: { $0.path == path }) {
+                throw DoxieDocsError("'extra_css': \(path) is not copied to the site with the other files of 'custom_dir'; its path must not contain symbolic links or names that start with a dot, and has to match in upper and lower case")
+            }
+            return (file, path)
+        }
+    }
+
     /// - Parameter root: The directory that the paths in the configuration are relative to.
     init(_ configuration: Configuration, root: URL, archives: [Archive]) throws {
         self.configuration = configuration
@@ -34,20 +59,7 @@ struct Site {
         let ownFiles = customDirectory.map(Self.ownFiles) ?? []
         self.ownFiles = ownFiles
         templates = try Templates(customDirectory: customDirectory)
-        styleSheets = try configuration.extraCSS.map { path in
-            let file = root.appending(path)
-            guard FileManager.default.fileExists(atPath: file.path), !isDirectory(file) else { throw DoxieDocsError("'extra_css': there is no file \(file.path)") }
-            if file.isSymbolicLink { throw DoxieDocsError("'extra_css': \(file.path) is a symbolic link; replace it with the file itself") }
-            // It stays next to the files that it refers to, such as fonts.
-            if let customDirectory, customDirectory.contains(file) {
-                let path = DoxieDocsCore.path(of: file, in: customDirectory)
-                guard ownFiles.contains(where: { $0.path == path }) else {
-                    throw DoxieDocsError("'extra_css': \(path) is not copied to the site with the other files of 'custom_dir'; its path must not contain symbolic links or names that start with a dot, and has to match in upper and lower case")
-                }
-                return (file, path)
-            }
-            return (file, "assets/\(file.lastPathComponent)")
-        }
+        styleSheets = try Self.styleSheets(of: configuration, root: root, customDirectory: customDirectory, ownFiles: ownFiles)
         var owners: [String: Archive] = [:]
         for archive in archives {
             for path in archive.pages.keys.sorted() {
@@ -72,26 +84,10 @@ struct Site {
         // Reads all pages a second time, so only if necessary.
         lazy var externalLinks = externalLinks()
 
-        for (path, archive) in owners.sorted(by: { $0.key < $1.key }) {
-            let node = try decode(RenderNode.self, from: archive.pages[path]!)
-            let renderer = PageRenderer(path: path, node: node, locations: locations) { owners[$0] != nil } findLink: { externalLinks[$0] }
-            var page = page(path, search: search)
-            (page.intro, page.content) = renderer.render()
-            page.title = node.metadata.title
-            page.description = renderer.summary().nonEmpty
-            page.image = renderer.cardImage()
-            page.trail = renderer.trail()
-            page.breadcrumbs = renderer.breadcrumbs()
-            page.toc = renderer.toc()
-            page.mermaid = renderer.hasDiagrams ? mermaid(page.root) : nil
-            page.custom = node.metadata.customMetadata ?? [:]
-            page.layout = node.kind == "symbol" ? "symbol" : "article"
-            if let layout = page.custom["layout"] {
-                if templates.layouts.contains(layout) {
-                    page.layout = layout
-                } else {
-                    warnings.append("\(path): there is no layout '\(layout)'; the layouts are \(templates.layouts.joined(separator: ", "))")
-                }
+        for path in owners.keys.sorted() {
+            let (page, renderer) = try page(at: path, search: search) { externalLinks[$0] }
+            if let layout = page.custom["layout"], page.layout != layout {
+                warnings.append("\(path): there is no layout '\(layout)'; the layouts are \(templates.layouts.joined(separator: ", "))")
             }
             summaries[path] = page.description
             try write(templates.render(page), to: directory.appendingPathComponent(locations.file(of: path)))
@@ -104,11 +100,7 @@ struct Site {
         try write(String(decoding: PackageResources.doxiedocs_css, as: UTF8.self), to: directory.appendingPathComponent("assets/doxiedocs.css"))
         try write(String(decoding: PackageResources.doxiedocs_js, as: UTF8.self), to: directory.appendingPathComponent("assets/doxiedocs.js"))
         for archive in archives {
-            for folder in ["images", "videos", "downloads"] {
-                for file in contents(of: archive.url.appendingPathComponent(folder)).files {
-                    warnings += try copy(file, to: path(of: file, in: archive.url), in: directory)
-                }
-            }
+            for (path, file) in archive.files().sorted(by: { $0.path < $1.path }) { warnings += try copy(file, to: path, in: directory) }
         }
         for (file, path) in ownFiles { warnings += try copy(file, to: path, in: directory, replace: true) }
         for (file, path) in styleSheets where customDirectory?.contains(file) != true {
@@ -175,19 +167,12 @@ struct Site {
         }.sorted()
     }
 
-    private static func ownFiles(of directory: URL) -> [(file: URL, path: String)] {
+    static func ownFiles(of directory: URL) -> [(file: URL, path: String)] {
         contents(of: directory).files.filter { $0.pathExtension != Templates.fileExtension }.map { ($0, path(of: $0, in: directory)) }
     }
 
     private func externalLinks() -> [String: Reference] {
-        var links: [String: Reference] = [:]
-        for (path, archive) in owners.sorted(by: { $0.key < $1.key }) {
-            let references = (try? decode(RenderNode.self, from: archive.pages[path]!))?.references ?? [:]
-            for case (let identifier, .link(let url, let title, let content)) in references where links[identifier] == nil {
-                links[identifier] = .link(url: url, title: title, content: content)
-            }
-        }
-        return links
+        DoxieDocsSite.externalLinks(in: owners.sorted { $0.key < $1.key }.map { $1.pages[$0]! })
     }
 
     private func write(_ text: String, to file: URL) throws {
@@ -221,6 +206,55 @@ extension String {
 
 extension Site {
     /// What does not depend on the content of the page.
+    /// The IDs on a page as the website writes it, also those of the templates, if the website has the page.
+    func ids(onPage path: String, findLink: @escaping (String) -> Reference?) throws -> Set<String>? {
+        guard owners[path] != nil else { return nil }
+        // A file of the theme can take the place of the page, unless it is a symbolic link, which the website leaves out.
+        if let own = ownFiles.first(where: { $0.path == locations.file(of: path) && !$0.file.isSymbolicLink }) {
+            return HTMLScanner(try Data(contentsOf: own.file)).ids
+        }
+        let (page, _) = try page(at: path, search: configuration.search, findLink: findLink)
+        return HTMLScanner(Data(templates.render(page).utf8)).ids
+    }
+
+    /// The IDs on a page that the website makes itself, such as `404.html`, or `nil` for another file.
+    func ids(ofGeneratedFile file: String, findLink: @escaping (String) -> Reference?) throws -> Set<String>? {
+        let html: String
+        switch file {
+        case "404.html":
+            html = notFound(search: configuration.search)
+        case locations.file(of: "/"):
+            // It shows the summaries of the documentation sets, if there is more than one.
+            var summaries: [String: String] = [:]
+            for section in sections where sections.count > 1 {
+                summaries[section.path] = try page(at: section.path, search: configuration.search, findLink: findLink).0.description
+            }
+            html = home(summaries, search: configuration.search)
+        default:
+            return nil
+        }
+        return HTMLScanner(Data(html.utf8)).ids
+    }
+
+    /// A page of the documentation, ready for its template.
+    private func page(at path: String, search: Bool, findLink: @escaping (String) -> Reference?) throws -> (Page, PageRenderer) {
+        let node = try decode(RenderNode.self, from: owners[path]!.pages[path]!)
+        let renderer = PageRenderer(path: path, node: node, locations: locations, hasPage: { owners[$0] != nil }, findLink: findLink)
+        var page = page(path, search: search)
+        (page.intro, page.content) = renderer.render()
+        page.title = node.metadata.title
+        page.description = renderer.summary().nonEmpty
+        page.image = renderer.cardImage()
+        page.trail = renderer.trail()
+        page.breadcrumbs = renderer.breadcrumbs()
+        page.toc = renderer.toc()
+        page.mermaid = renderer.hasDiagrams ? mermaid(page.root) : nil
+        page.custom = node.metadata.customMetadata ?? [:]
+        page.layout = node.kind == "symbol" ? "symbol" : "article"
+        if let layout = page.custom["layout"], templates.layouts.contains(layout) { page.layout = layout }
+        return (page, renderer)
+    }
+
     private func page(_ path: String, search: Bool) -> Page {
         var page = Page()
         page.site_name = configuration.siteName

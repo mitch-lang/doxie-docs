@@ -1,0 +1,81 @@
+/* The style of an EPUB that dxd makes. A reader chooses the fonts and colors. */
+
+img {
+  max-width: 100%;
+}
+
+/* A reader in dark mode sees the dark variant of an image. A reader that does not know about dark mode sees the light one. */
+.dark-only {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  .light-only {
+    display: none;
+  }
+
+  .dark-only {
+    display: inline;
+  }
+
+  /* Pandoc colors code for a light page. */
+  code span.kw, code span.cf, code span.im, code span.pp, code span.at {
+    color: #ff7ab2;
+  }
+
+  code span.dt, code span.bu {
+    color: #6bdfff;
+  }
+
+  code span.fu, code span.va, code span.ex {
+    color: #a7ebdd;
+  }
+
+  code span.st, code span.ch, code span.vs, code span.ss, code span.sc {
+    color: #ff8f7e;
+  }
+
+  code span.dv, code span.bn, code span.fl, code span.cn {
+    color: #d9c97c;
+  }
+
+  code span.co, code span.do, code span.an, code span.cv, code span.in, code span.wa {
+    color: #9aa5b1;
+  }
+
+  code span.al, code span.er {
+    color: #ff6b6b;
+  }
+
+  code span.op, code span.ot {
+    color: inherit;
+  }
+}
+
+/* Long lines wrap instead of leaving the page, also within a long word, and code keeps its spaces. Pandoc's own rules keep
+   lines of colored code as they are. */
+pre, code, pre > code.sourceCode {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+blockquote {
+  margin: 1em 0;
+  padding: 0 1em;
+  border-left: 0.25em solid gray;
+}
+
+table {
+  border-collapse: collapse;
+}
+
+th,
+td {
+  border: 1px solid gray;
+  padding: 0.25em 0.5em;
+}
+
+.small,
+.caption {
+  font-size: smaller;
+}

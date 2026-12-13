@@ -5,18 +5,24 @@ import Foundation
 package struct SiteBuilder {
     /// A file that marks a directory as one that may be replaced.
     private static let marker = (name: ".doxiedocs", content: "dxd created this directory, and replaces it with each build.\n")
+    /// After this in the marker are the files that dxd wrote, as JSON, so that it can tell what somebody added since. Names can
+    /// contain line breaks.
+    private static let writtenFiles = "\nThe files that it wrote:\n"
 
     private let root: URL
     private let configuration: Configuration
+    private let configurationFile: URL?
     /// Where the messages of DocC and the other tools go.
     private let log: FileHandle
     /// Where Swift compiles the package. This can be deleted at any time.
     private var scratch: URL { root.appending(".build/doxiedocs") }
 
     /// - Parameter root: The directory that the paths in the configuration are relative to.
-    package init(root: URL, configuration: Configuration, log: FileHandle = .standardError) {
+    /// - Parameter configurationFile: Where the configuration is from, which a build must not delete either.
+    package init(root: URL, configuration: Configuration, configurationFile: URL? = nil, log: FileHandle = .standardError) {
         self.root = root
         self.configuration = configuration
+        self.configurationFile = configurationFile
         self.log = log
     }
 
@@ -32,18 +38,97 @@ package struct SiteBuilder {
     ///
     /// - Parameter strict: Whether to treat warnings like errors.
     package func build(to output: URL, strict: Bool) throws -> Outcome {
+        try replace(output) { new, package, work in try write(to: new, package: package, strict: strict, work: work) }
+    }
+
+    package struct BookOptions {
+        /// Whether the pages of symbols are chapters too, and not only articles.
+        package var symbols = false
+        package var epub = false
+        package var pdf = false
+
+        package init(symbols: Bool = false, epub: Bool = false, pdf: Bool = false) {
+            self.symbols = symbols
+            self.epub = epub
+            self.pdf = pdf
+        }
+    }
+
+    /// Replaces the book in `output`: `book.md` with its pictures, and `book.epub` and `book.pdf` if the options say so. If
+    /// anything fails, the previous book stays as it is.
+    ///
+    /// - Parameters:
+    ///   - strict: Whether to treat warnings like errors.
+    ///   - path: The directories to look for Pandoc and Mermaid's tool in, as in the environment variable `PATH`.
+    /// - Returns: The number of chapters as `pages`.
+    /// - Parameter isRoot: Whether this program runs as root, in which case the diagrams stay code.
+    package func buildBook(
+        to output: URL, strict: Bool, options: BookOptions, path: String? = ProcessInfo.processInfo.environment["PATH"],
+        isRoot: Bool = getuid() == 0
+    ) throws -> Outcome {
+        // Building takes a while, so a missing program should stop it before.
+        let pandoc = options.epub || options.pdf ? try Pandoc(pdf: options.pdf, strict: strict, path: path) : nil
+        // Books are newer than markers that list what dxd wrote, so an output without a list could only be a website, to which
+        // somebody may have added files.
+        return try replace(output, needsList: true) { new, package, work in
+            var outcome = Outcome()
+            let archives = try build(in: work, package: package, strict: strict, outcome: &outcome)
+            if !outcome.errors.isEmpty { return outcome }
+
+            try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
+            let tool = DiagramTool.find(path: path, isRoot: isRoot)
+            let diagrams = try? tool.get()
+            let book = try Book(configuration, root: root, archives: archives, symbols: options.symbols)
+            let result = try book.write(to: new, drawsDiagrams: diagrams != nil)
+            outcome.warnings += result.warnings
+            if case .failure(let problem) = tool, !result.diagrams.isEmpty {
+                outcome.warnings.append("the diagrams stay Mermaid code, because \(problem.reason)")
+            }
+            if strict, !outcome.warnings.isEmpty { return outcome }
+            try diagrams?.draw(result.diagrams, in: new.appendingPathComponent("diagrams"), log: log)
+            if options.epub { try pandoc?.epub(new, log: log) }
+            if options.pdf { try pandoc?.pdf(new, log: log) }
+            outcome.pages = result.chapters
+            return outcome
+        }
+    }
+
+    /// Writes something new with `write`, and puts it in place of `output` if it has pages.
+    ///
+    /// - Parameter needsList: Whether `output` can be replaced only if its marker lists what dxd wrote, which one from an older
+    ///   dxd does not.
+    private func replace(
+        _ output: URL, needsList: Bool = false, with write: (_ new: URL, SwiftPackage?, _ work: URL) throws -> Outcome
+    ) throws -> Outcome {
         let package = try needsPackage ? loadPackage() : nil
-        try checkCanReplace(output, package: package)
+        // SwiftPM builds them into the package, also where the documentation does not need it.
+        var resources = package?.resources ?? []
+        if package == nil, SwiftPackage.exists(in: root) {
+            do {
+                resources = try SwiftPackage.declaredResources(in: root, log: log)
+            } catch {
+                // The targets are in the package.
+                if root.contains(partOf: output) {
+                    throw DoxieDocsError("dxd cannot tell whether \(output.path) is in the resources of a target, as SwiftPM cannot read Package.swift: \(error); fix it, or choose a directory outside \(root.path)")
+                }
+            }
+        }
+        let checkCanReplace = { try self.checkCanReplace(output, package: package, resources: resources, needsList: needsList) }
+        try checkCanReplace()
         let work = try TemporaryDirectory()
         defer { work.remove() }
         let new = Self.temporarySibling(of: output)
         defer { try? FileManager.default.removeItem(at: new) }
 
-        var outcome = try write(to: new, package: package, strict: strict, work: work.url)
+        var outcome = try write(new, package, work.url)
         if outcome.pages == 0 { return outcome }
-        try Data(Self.marker.content.utf8).write(to: new.appendingPathComponent(Self.marker.name))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
+        guard let entries = Self.entries(of: new) else { throw DoxieDocsError("dxd cannot list what it wrote in \(new.path)") }
+        let written = try encoder.encode(entries)
+        try Data((Self.marker.content + Self.writtenFiles).utf8 + written + Data("\n".utf8)).write(to: new.appendingPathComponent(Self.marker.name))
         // Building takes a while.
-        try checkCanReplace(output, package: package)
+        try checkCanReplace()
         if let warning = try Self.replace(output, with: new) { outcome.warnings.append(warning) }
         return outcome
     }
@@ -111,7 +196,8 @@ package struct SiteBuilder {
             case .target: nil
             }
         }
-        return (documentation + configuration.extraCSS + (configuration.theme.customDirectory.map { [$0] } ?? [])).map(root.appending)
+        let others = configuration.extraCSS + [configuration.theme.customDirectory, configuration.book.cover].compactMap { $0 }
+        return (documentation + others).map(root.appending)
     }
 
     /// Where the code is that the documentation describes or shows.
@@ -120,8 +206,15 @@ package struct SiteBuilder {
     }
 
     /// The files that articles show by their path, which can be anywhere. They may not exist.
-    func filesShown(with package: SwiftPackage?) -> [URL] {
-        let catalogs = configuration.sources.flatMap { source -> [URL] in
+    func filesShown(with package: SwiftPackage?) -> [URL] { filesShown(in: catalogs(with: package)) }
+
+    private func filesShown(in catalogs: [URL]) -> [URL] {
+        catalogs.flatMap { Generator.filesShown(in: $0, root: root) }
+    }
+
+    /// The documentation catalogs that the configuration names, and those of its targets.
+    private func catalogs(with package: SwiftPackage?) -> [URL] {
+        configuration.sources.flatMap { source -> [URL] in
             switch source {
             case .archive: return []
             case .catalog(let path): return [root.appending(path)]
@@ -130,24 +223,151 @@ package struct SiteBuilder {
                 return package.catalogs(of: target)
             }
         }
-        return catalogs.flatMap { Generator.filesShown(in: $0, root: root) }
     }
 
     /// A wrong path must not delete somebody's files.
-    private func checkCanReplace(_ output: URL, package: SwiftPackage?) throws {
-        for input in [root] + inputs + sources(of: package) where output.contains(input) {
-            throw DoxieDocsError("building the site in \(output.path) would delete \(input.path); choose another directory")
+    private func checkCanReplace(_ output: URL, package: SwiftPackage?, resources: [SwiftPackage.DeclaredResources], needsList: Bool) throws {
+        // Such as the file of a snippet that a build reads and then would delete, or code of a target or module in an earlier book.
+        // Finding them takes a while in a large package.
+        let catalogs = catalogs(with: package)
+        let shown = filesShown(in: catalogs).filter { FileManager.default.fileExists(atPath: $0.path) }
+        let (modules, files) = modules(in: package)
+        let code = (package?.targets ?? []).flatMap { target in
+            target.sources.map { root.appending(target.path).appendingPathComponent($0) } + (target.resources ?? []).map { root.appending($0.path) }
+        } + modules.flatMap { module, directory in
+                files[module]?.map(root.appending) ?? contents(of: root.appending(directory)).files.filter { $0.pathExtension == "swift" }
+            }
+        // Also a symbolic link on the way to the input, which would lead nowhere then.
+        let deleted = Place(output)
+        // DocC, the templates and dxd follow symbolic links in a catalog, the theme or an archive, which can lead into an earlier book.
+        let archives = configuration.sources.compactMap { source in if case .archive(let path) = source { root.appending(path) } else { nil } }
+        let theme = [configuration.theme.customDirectory.map(root.appending)].compactMap { $0 }
+        let authored = (catalogs + theme + archives).flatMap(Self.links)
+        // SwiftPM can also read a manifest for a version of Swift, such as Package@swift-6.0.swift. Without a build that needs it,
+        // the package must stay whole too.
+        let manifests = ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [])
+            .filter { $0.hasPrefix("Package") && $0.hasSuffix(".swift") }.map(root.appendingPathComponent)
+        let named: [URL] = [root] + inputs + [configurationFile].compactMap { $0 } + manifests
+        // Also where the documentation does not need the package, whose description has the resources.
+        let declared = resources.flatMap { target in target.resources.map(root.appending(target.directory).appending) }
+        // A module of the package is also a target, with the same files. Linux tells apart names that differ only in how their
+        // letters are encoded, which are the same to `String`.
+        var checked: Set<[UInt8]> = []
+        let all = (named + sources(of: package) + catalogs + shown + code + declared + authored)
+            .filter { checked.insert(Array($0.standardizedFileURL.path.utf8)).inserted }
+        for input in all where deleted.contains(partOf: input) {
+            throw DoxieDocsError("writing to \(output.path) would delete \(input.path); choose another directory")
         }
-        if let theme = configuration.theme.customDirectory.map(root.appending), theme.contains(output) {
+        // The next build would read what is written there, such as the Markdown of a book. The code of a target can be anywhere.
+        // Also where a symbolic link on the way is, which dxd would replace with a directory.
+        for input in catalogs + archives + [directoryOfTarget(reading: output, in: package)].compactMap({ $0 })
+        where input.contains(partOf: output) {
+            throw DoxieDocsError("dxd reads the files in \(input.path), so it cannot write to \(output.path); choose another directory")
+        }
+        if let resource = resource(containing: output, in: resources) {
+            throw DoxieDocsError("SwiftPM builds the files in \(resource.path) into the package, so dxd cannot write to \(output.path); choose another directory")
+        }
+        if let theme = configuration.theme.customDirectory.map(root.appending), theme.contains(partOf: output) {
             throw DoxieDocsError("the files in \(theme.path) are copied to the site, so the site cannot be in there; choose another directory than \(output.path)")
         }
-        if output.contains(scratch) || scratch.contains(output) {
+        if output.contains(partOf: scratch) || scratch.contains(partOf: output) {
             throw DoxieDocsError("dxd keeps intermediate files in \(scratch.path); choose another directory than \(output.path)")
         }
-        guard FileManager.default.fileExists(atPath: output.path) else { return }
-        if (try? FileManager.default.contentsOfDirectory(atPath: output.path))?.isEmpty == true { return }
-        if (try? String(contentsOf: output.appendingPathComponent(Self.marker.name), encoding: .utf8)) == Self.marker.content { return }
-        throw DoxieDocsError("\(output.path) already exists, and dxd did not create it; choose another directory, or delete it")
+        guard Self.canReplace(output) else {
+            throw DoxieDocsError("\(output.path) already exists, and dxd did not create it; choose another directory, or delete it")
+        }
+        if needsList, let marker = Self.readMarker(in: output), marker.written == nil {
+            throw DoxieDocsError("\(output.path) is from an older dxd, which did not list the files that it wrote, so it could delete some that somebody added; choose another directory, or delete it")
+        }
+        if let added = try Self.addedEntry(in: output) {
+            throw DoxieDocsError("dxd did not write \(output.appendingPathComponent(added).path), which it would delete; move it, or delete \(output.path)")
+        }
+    }
+
+    /// A file or directory that somebody put in an output since dxd wrote it, which a build would delete.
+    ///
+    /// - Throws: If dxd cannot list all that is in the output.
+    private static func addedEntry(in output: URL) throws -> String? {
+        guard let written = readMarker(in: output)?.written else { return nil }
+        guard let entries = entries(of: output) else {
+            throw DoxieDocsError("dxd cannot list all that is in \(output.path), so it cannot tell whether a build would delete files that somebody added; make it readable, or delete it")
+        }
+        // Finder adds a file of its own to a folder that somebody opens in it. What is in a folder of that name counts.
+        let isFinders = { (entry: String) in (entry as NSString).lastPathComponent == ".DS_Store" }
+        return entries.first { $0 != marker.name && !written.contains(Array($0.utf8)) && !isFinders($0) }
+    }
+
+    /// Whether `directory` is missing, empty, or has only what dxd wrote there, so that a repository can leave it out.
+    static func hasOnlyWhatItWrote(_ directory: URL) -> Bool {
+        guard canReplace(directory) else { return false }
+        // A marker from an older dxd does not say what dxd wrote, so somebody could have added anything.
+        guard let marker = readMarker(in: directory) else { return true }
+        guard marker.written != nil else { return false }
+        do {
+            return try addedEntry(in: directory) == nil
+        } catch {
+            return false
+        }
+    }
+
+    /// The files and directories in `directory`, relative to it, in order, or `nil` if dxd cannot list them all.
+    private static func entries(of directory: URL) -> [String]? {
+        let manager = FileManager.default
+        // The enumerator leaves out what is in a directory that it cannot list, without an error.
+        let canList = { (path: String) in manager.isReadableFile(atPath: path) && manager.isExecutableFile(atPath: path) }
+        guard canList(directory.path), let enumerator = manager.enumerator(atPath: directory.path) else { return nil }
+        var entries: [String] = []
+        while let entry = enumerator.nextObject() as? String {
+            entries.append(entry)
+            if enumerator.fileAttributes?[.type] as? FileAttributeType == .typeDirectory, !canList(directory.appendingPathComponent(entry).path) {
+                return nil
+            }
+        }
+        return entries.sorted()
+    }
+
+    /// The directory and the symbolic links in it, which can lead anywhere. Its other files are only where it is, and if that is
+    /// where the output is, the check that follows refuses it.
+    private static func links(in directory: URL) -> [URL] {
+        let entries = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.isSymbolicLinkKey])?.compactMap { $0 as? URL } ?? []
+        return [directory] + entries.filter { (try? $0.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true }
+    }
+
+    /// The directory of a target that dxd reads, which `output` would be in, unless it is the whole package. Also a part that the
+    /// target excludes counts, as symbolic links can lead in and out of it.
+    private func directoryOfTarget(reading output: URL, in package: SwiftPackage?) -> URL? {
+        package?.targets.map { root.appending($0.path) }.first { !$0.contains(root) && $0.contains(partOf: output) }
+    }
+
+    /// A resource that `output` would be in, also a directory, as SwiftPM takes all its files. Also a part that the target
+    /// excludes counts, as symbolic links can lead in and out of it.
+    private func resource(containing output: URL, in resources: [SwiftPackage.DeclaredResources]) -> URL? {
+        resources.lazy.flatMap { target in target.resources.map(self.root.appending(target.directory).appending) }.first { $0.contains(partOf: output) }
+    }
+
+    /// Whether `directory` is missing, empty, or one that dxd made.
+    static func canReplace(_ directory: URL) -> Bool {
+        guard FileManager.default.fileExists(atPath: directory.path) else { return true }
+        if (try? FileManager.default.contentsOfDirectory(atPath: directory.path))?.isEmpty == true { return true }
+        return readMarker(in: directory) != nil
+    }
+
+    /// What the marker in an output says.
+    private struct Marker {
+        /// The files that dxd wrote, which a marker from an older dxd does not list. In UTF-8, as Linux tells apart names
+        /// that differ only in how their letters are encoded, which are the same to `String`.
+        var written: Set<[UInt8]>?
+    }
+
+    /// - Returns: `nil` if there is no marker, or a broken one.
+    private static func readMarker(in directory: URL) -> Marker? {
+        guard let text = try? String(contentsOf: directory.appendingPathComponent(marker.name), encoding: .utf8) else { return nil }
+        if text == marker.content { return Marker() }
+        let start = marker.content + writtenFiles
+        guard text.hasPrefix(start), let written = try? JSONDecoder().decode([String].self, from: Data(text.dropFirst(start.count).utf8)) else {
+            return nil
+        }
+        return Marker(written: Set(written.map { Array($0.utf8) }))
     }
 }
 
@@ -314,15 +534,79 @@ extension URL {
 
     var isSymbolicLink: Bool { (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) != nil }
 
-    /// Whether `other` is this directory, or somewhere inside.
-    func contains(_ other: URL) -> Bool {
-        other.standardizedFileURL.resolvedComponents.starts(with: standardizedFileURL.resolvedComponents)
+    /// Whether `other` is this directory, or somewhere inside, where symbolic links lead.
+    func contains(_ other: URL) -> Bool { Place(self).contains(other) }
+
+    /// Whether `other` or a symbolic link on the way to it is this directory, or somewhere inside.
+    fileprivate func contains(partOf other: URL) -> Bool { Place(self).contains(partOf: other) }
+
+    /// The components without symbolic links, also of a path that does not exist.
+    fileprivate var realComponents: [String] { Place.walk(to: self).real }
+}
+
+/// A directory, which knows what is in it, also through symbolic links, and by names in another case or form of Unicode where
+/// the disk ignores those.
+private struct Place {
+    /// How the disk knows a file, whatever its name.
+    struct Identity: Equatable {
+        var device: UInt64
+        var file: UInt64
+
+        init?(_ path: String, followingLinks: Bool) {
+            var info = stat()
+            guard (followingLinks ? stat(path, &info) : lstat(path, &info)) == 0 else { return nil }
+            device = UInt64(truncatingIfNeeded: info.st_dev)
+            file = UInt64(truncatingIfNeeded: info.st_ino)
+        }
     }
 
-    /// The components without symbolic links. Foundation resolves them only if the whole path exists.
-    private var resolvedComponents: [String] {
-        FileManager.default.fileExists(atPath: path)
-            ? resolvingSymlinksInPath().pathComponents
-            : deletingLastPathComponent().resolvedComponents + [lastPathComponent]
+    private let real: [String]
+    private let identity: Identity?
+
+    init(_ directory: URL) {
+        real = Self.walk(to: directory).real
+        identity = Identity(directory.path, followingLinks: true)
+    }
+
+    /// Whether `url` is in the directory, where symbolic links lead.
+    func contains(_ url: URL) -> Bool {
+        let real = Self.walk(to: url).real
+        return Self.walk(to: URL(fileURLWithPath: NSString.path(withComponents: real))).steps.contains(where: isInside)
+    }
+
+    /// Whether `url` or a symbolic link on the way to it is in the directory. Deleting it would make `url` unreachable.
+    func contains(partOf url: URL) -> Bool { Self.walk(to: url).steps.contains(where: isInside) }
+
+    private func isInside(_ step: (components: [String], identity: Identity?)) -> Bool {
+        step.components.starts(with: real) || identity != nil && step.identity == identity
+    }
+
+    /// The files on the way to `url`, with the symbolic links before each resolved: the directories it is in, each link on the
+    /// way, which can lead to another, and last, the file. Deleting any of them would make it unreachable.
+    static func walk(to url: URL) -> (steps: [(components: [String], identity: Identity?)], real: [String]) {
+        var steps: [(components: [String], identity: Identity?)] = []
+        var real = ["/"]
+        var rest = url.absoluteURL.path.split(separator: "/").map(String.init)
+        var links = 0
+        while !rest.isEmpty {
+            let component = rest.removeFirst()
+            if component == "." { continue }
+            if component == ".." {
+                if real.count > 1 { real.removeLast() }
+                continue
+            }
+            real.append(component)
+            let path = NSString.path(withComponents: real)
+            steps.append((real, Identity(path, followingLinks: false)))
+            // Like the system, which gives up after a number of links, as in a cycle.
+            guard steps.last?.identity != nil, links < 40, let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: path) else {
+                continue
+            }
+            links += 1
+            real.removeLast()
+            if destination.hasPrefix("/") { real = ["/"] }
+            rest = destination.split(separator: "/").map(String.init) + rest
+        }
+        return (steps, real)
     }
 }
