@@ -38,6 +38,17 @@ import Testing
     }
 }
 
+@Test func anotherAddress() throws {
+    var configuration = try Configuration(yaml: "site_name: A\nsite_url: https://example.org/a\ndocs: [target: B]")
+    try configuration.setSiteURL("https://docs.example.org")
+    #expect(configuration.siteURL == "https://docs.example.org/" && configuration.basePath == "/")
+    try configuration.setSiteURL("https://acme.github.io/kit/")
+    #expect(configuration.siteURL == "https://acme.github.io/kit/" && configuration.basePath == "/kit/")
+    for wrong in ["", "acme.github.io/kit", "https://acme.github.io/kit?a=b"] {
+        #expect(throws: (any Error).self) { try configuration.setSiteURL(wrong) }
+    }
+}
+
 @Test(arguments: [
     ("", 1, "expected settings such as 'site_name: My Docs'"),
     ("just text", 1, "expected settings such as 'site_name: My Docs'"),

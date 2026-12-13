@@ -1,0 +1,49 @@
+name: Build a website with DoxieDocs
+description: Builds a website from DocC documentation, and uploads it for GitHub Pages.
+inputs:
+  config:
+    description: The configuration file.
+    default: doxie.yml
+  strict:
+    description: Whether the build fails if there is any warning, such as a broken link.
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Get dxd
+      shell: bash
+      env:
+        REPOSITORY: ${{ github.action_repository }}
+        VERSION: ${{ github.action_ref }}
+      run: |
+        directory="$RUNNER_TEMP/doxiedocs"
+        mkdir -p "$directory"
+        if [ "$RUNNER_OS" = macOS ]; then system=macos; else system="linux-$(uname -m)"; fi
+        url="https://github.com/$REPOSITORY/releases/download/$VERSION/dxd-$system.tar.gz"
+        if [ -n "$VERSION" ] && curl --fail --silent --show-error --location --retry 3 --output "$directory/dxd.tar.gz" "$url"; then
+          tar -xzf "$directory/dxd.tar.gz" -C "$directory"
+        else
+          echo "There is no program to download for '$VERSION', so this compiles it. That takes a few minutes."
+          options=(-c release --product dxd --package-path "$GITHUB_ACTION_PATH" --scratch-path "$directory/build")
+          swift build "${options[@]}"
+          cp "$(swift build "${options[@]}" --show-bin-path)/dxd" "$directory/"
+        fi
+        "$directory/dxd" --version
+    - id: pages
+      uses: actions/configure-pages@v6
+    - id: build
+      name: Build the website
+      shell: bash
+      env:
+        CONFIG: ${{ inputs.config }}
+        STRICT: ${{ inputs.strict }}
+        SITE_URL: ${{ steps.pages.outputs.base_url }}
+      run: |
+        site="$RUNNER_TEMP/doxiedocs/site"
+        options=(--config "$CONFIG" --site-url "$SITE_URL" --output "$site")
+        if [ "$STRICT" = true ]; then options+=(--strict); fi
+        "$RUNNER_TEMP/doxiedocs/dxd" build "${options[@]}"
+        echo "site=$site" >> "$GITHUB_OUTPUT"
+    - uses: actions/upload-pages-artifact@v5
+      with:
+        path: ${{ steps.build.outputs.site }}

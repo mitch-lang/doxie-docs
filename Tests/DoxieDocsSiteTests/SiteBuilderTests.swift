@@ -1,3 +1,4 @@
+import DoxieDocsCore
 @testable import DoxieDocsSite
 import Foundation
 import Testing
@@ -150,12 +151,7 @@ func articles(directoryURLs: Bool) throws {
 
 /// Builds an archive next to `catalog`, as Xcode would.
 private func convert(_ catalog: String, in root: URL) throws {
-    #if os(macOS)
-    let docc = ["xcrun", "docc"]
-    #else
-    let docc = ["docc"]
-    #endif
-    try run(docc + ["convert", "\(catalog).docc", "--output-dir", "\(catalog).doccarchive"], in: root, log: .standardError)
+    try run(doccCommand() + ["convert", "\(catalog).docc", "--output-dir", "\(catalog).doccarchive"], in: root, log: .standardError)
 }
 
 @Test func archivesFromElsewhere() throws {
@@ -455,7 +451,8 @@ func linksWithoutDoc(directoryURLs: Bool) throws {
 @Test func sitesBelowASymbolicLink() throws {
     let root = try directory(guide(["real/file": ""]))
     try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link"), withDestinationURL: root.appendingPathComponent("real"))
-    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: A\ndocs:\n  - catalog: Guide.docc\n"))
+    // Without search, which needs Pagefind.
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: A\nsearch: false\ndocs:\n  - catalog: Guide.docc\n"))
     #expect(try builder.build(to: root.appendingPathComponent("link/site"), strict: true).warnings == [])
     #expect(try files(in: root.appendingPathComponent("real/site")).contains("images/Guide/picture.svg"))
 }

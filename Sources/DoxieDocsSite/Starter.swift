@@ -8,6 +8,7 @@ package struct Starter {
     package init(root: URL) { self.root = root.standardizedFileURL }
 
     private static let guideCatalog = "Docs/Guide.docc"
+    package static let workflowFile = ".github/workflows/documentation.yml"
 
     /// Never changes a file that exists, except that it adds lines to `.gitignore`.
     ///
@@ -28,6 +29,10 @@ package struct Starter {
         for (path, text) in files.sorted(by: { $0.key < $1.key }) {
             try create(path, text)
             written.append(path)
+        }
+        if let workflow = workflow() {
+            try create(Self.workflowFile, workflow)
+            written.append(Self.workflowFile)
         }
         // The last one, because this does nothing if it exists.
         try create(Configuration.fileName, Self.yaml(name: name, siteURL: gitHubRepository(of: root).map(Self.pagesURL), sources: sources))
@@ -65,6 +70,48 @@ package struct Starter {
         return false
     }
 
+    /// The workflow that publishes the site on GitHub Pages, if the directory is the top of a repository on GitHub without one.
+    private func workflow() -> String? {
+        guard gitHubRepository(of: root) != nil, let top = repositoryTop(of: root),
+              top.resolvingSymlinksInPath().path == root.resolvingSymlinksInPath().path,
+              !FileManager.default.fileExists(atPath: root.appendingPathComponent(Self.workflowFile).path) else { return nil }
+        return Self.workflow(branch: mainBranch(of: root) ?? "main")
+    }
+
+    static func workflow(branch: String) -> String {
+        """
+        name: Documentation
+        on:
+          push:
+            branches: [\(quote(branch))]
+          workflow_dispatch:
+        permissions:
+          contents: read
+          pages: write
+          id-token: write
+        concurrency:
+          group: pages
+        jobs:
+          deploy:
+            runs-on: macos-latest
+            environment:
+              name: github-pages
+              url: ${{ steps.deployment.outputs.page_url }}
+            steps:
+              - uses: actions/checkout@v7
+              - uses: mitch-lang/doxie-docs@\(doxieDocsVersion)
+              - id: deployment
+                uses: actions/deploy-pages@v5
+
+        """
+    }
+
+    /// Quotes only where YAML could read something else.
+    private static func quote(_ text: String) -> String {
+        if text.wholeMatch(of: /\w([\w .\/\-]*\w)?/) != nil { return text }
+        return "\"" + text.replacing("\\", with: "\\\\").replacing("\"", with: "\\\"") + "\""
+    }
+
     /// Adds the generated files to `.gitignore`. What is in there stays, whatever it is.
     ///
     /// - Returns: Whether that was necessary.
@@ -97,11 +144,6 @@ package struct Starter {
     }
 
     static func yaml(name: String, siteURL: String?, sources: [Configuration.Source]) -> String {
-        // Quotes only where YAML could read something else.
-        func quote(_ text: String) -> String {
-            if text.wholeMatch(of: /\w([\w .\/\-]*\w)?/) != nil { return text }
-            return "\"" + text.replacing("\\", with: "\\\\").replacing("\"", with: "\\\"") + "\""
-        }
         let docs = sources.map { source in
             switch source {
             case .catalog(let path): "  - catalog: \(quote(path))"

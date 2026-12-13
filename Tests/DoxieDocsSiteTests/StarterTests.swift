@@ -55,9 +55,10 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
 
 @Test func filesThatGitIgnores() throws {
     let root = try directory(["Docs.docc/Docs.md": "", ".gitignore": ".build/"])
-    try git("init", "--quiet", in: root)
+    try git("init", "--quiet", "--initial-branch=trunk", in: root)
     try git("remote", "add", "origin", "git@github.com:Acme/Kit.git", in: root)
-    #expect(try Starter(root: root).create() == [".gitignore", "doxie.yml"])
+    #expect(try Starter(root: root).create() == [".gitignore", Starter.workflowFile, "doxie.yml"])
+    #expect(try text(root.appendingPathComponent(Starter.workflowFile)) == Starter.workflow(branch: "trunk"))
     #expect(try text(root.appendingPathComponent(".gitignore")) == ".build/\n/site/\nDoxieDocs.symbols.json\n")
     #expect(try Configuration(contentsOf: root.appendingPathComponent("doxie.yml")).siteURL == "https://acme.github.io/Kit/")
 
@@ -103,6 +104,23 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
         #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("doxie.yml").path))
         #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Docs").path))
     }
+}
+
+@Test func workflowForGitHubPages() throws {
+    let workflow = Starter.workflow(branch: "main")
+    #expect(workflow.contains("    branches: [main]\n") && workflow.contains("      - uses: mitch-lang/doxie-docs@\(doxieDocsVersion)\n"))
+    #expect(Starter.workflow(branch: "a: b").contains("    branches: [\"a: b\"]\n"))
+    // The documentation shows the same.
+    let article = URL(fileURLWithPath: #filePath).appendingPathComponent("../../../Docs/DoxieDocs.docc/PublishingOnGitHubPages.md").standardized
+    #expect(try text(article).contains("```yaml\n" + workflow + "```\n"))
+
+    // Not if there is one, or if the site is in a directory of the repository.
+    let root = try directory(["Docs.docc/Docs.md": "", "part/Docs.docc/Docs.md": "", Starter.workflowFile: "mine"])
+    try git("init", "--quiet", in: root)
+    try git("remote", "add", "origin", "https://github.com/Acme/Kit", in: root)
+    #expect(try Starter(root: root.appendingPathComponent("part")).create() == [".gitignore", "doxie.yml"])
+    #expect(try Starter(root: root).create() == [".gitignore", "doxie.yml"])
+    #expect(try text(root.appendingPathComponent(Starter.workflowFile)) == "mine")
 }
 
 @Test func addressesOnGitHubPages() {

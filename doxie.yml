@@ -1,0 +1,4 @@
+site_name: DoxieDocs
+site_url: https://mitch-lang.github.io/doxie-docs
+docs:
+  - catalog: Docs/DoxieDocs.docc

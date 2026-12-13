@@ -55,6 +55,19 @@ package final class SourceLinks {
 /// `owner/name` of the repository that `origin` points to, if it is on GitHub.
 package func gitHubRepository(of root: URL) -> String? { git(["remote", "get-url", "origin"], in: root).flatMap(gitHubRepository) }
 
+/// The top directory of the repository that `directory` is in.
+package func repositoryTop(of directory: URL) -> URL? {
+    git(["rev-parse", "--show-toplevel"], in: directory).map { URL(fileURLWithPath: $0) }
+}
+
+/// The branch that `origin` shows first, or else the one that is checked out.
+package func mainBranch(of directory: URL) -> String? {
+    if let remote = git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], in: directory), remote.hasPrefix("origin/") {
+        return String(remote.dropFirst("origin/".count))
+    }
+    return git(["symbolic-ref", "--short", "HEAD"], in: directory)
+}
+
 /// Whether Git leaves out the file at `path`, or `nil` if `root` is not in a repository.
 package func isIgnored(_ path: String, in root: URL) -> Bool? {
     git(["rev-parse", "--show-toplevel"], in: root) == nil ? nil : git(["check-ignore", path], in: root) != nil

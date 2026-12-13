@@ -1,0 +1,62 @@
+# Publishes the programs that 'action.yml' and the README download. Runs for each new version number.
+name: Release
+on:
+  push:
+    tags: ["[0-9]+.[0-9]+.[0-9]+"]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - name: macos
+            runner: macos-latest
+          # Runs on Ubuntu 24.04 and later, without Swift.
+          - name: linux-x86_64
+            runner: ubuntu-latest
+            container: swift:6.4-noble
+          - name: linux-aarch64
+            runner: ubuntu-24.04-arm
+            container: swift:6.4-noble
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build dxd
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            # For both kinds of processors. 'swift build --arch' would use Xcode's build system, which cannot embed resources.
+            for processor in arm64 x86_64; do
+              swift build -c release --product dxd --triple "$processor-apple-macosx13.0" --scratch-path ".build/$processor"
+            done
+            lipo -create -output dxd .build/arm64/release/dxd .build/x86_64/release/dxd
+          else
+            options=(-c release --product dxd --static-swift-stdlib)
+            swift build "${options[@]}"
+            cp "$(swift build "${options[@]}" --show-bin-path)/dxd" dxd
+            strip dxd
+          fi
+          if [ "$(./dxd --version)" != "$GITHUB_REF_NAME" ]; then
+            echo "The tag is $GITHUB_REF_NAME, but dxd says that it is $(./dxd --version)."
+            exit 1
+          fi
+          tar -czf "dxd-${{ matrix.name }}.tar.gz" dxd
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dxd-${{ matrix.name }}
+          path: dxd-${{ matrix.name }}.tar.gz
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" dxd-*.tar.gz --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

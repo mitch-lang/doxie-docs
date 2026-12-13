@@ -17,7 +17,11 @@ struct Init: ParsableCommand {
     func run() throws {
         let root = URL(fileURLWithPath: directory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        for file in try Starter(root: root).create() { print("wrote \(file)") }
+        let files = try Starter(root: root).create()
+        for file in files { print("wrote \(file)") }
         print("Run 'dxd serve'\(directory == "." ? "" : " in \(directory)") to look at the site.")
+        if files.contains(Starter.workflowFile) {
+            print("To publish it, choose 'GitHub Actions' as the source under Pages in the settings of the repository, and push.")
+        }
     }
 }

@@ -1,0 +1,25 @@
+name: Documentation
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+jobs:
+  deploy:
+    runs-on: macos-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      # Other projects use 'mitch-lang/doxie-docs@' and a version.
+      - uses: ./
+        with:
+          strict: true
+      - id: deployment
+        uses: actions/deploy-pages@v5

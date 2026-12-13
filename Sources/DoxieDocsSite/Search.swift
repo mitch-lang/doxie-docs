@@ -11,14 +11,11 @@ struct Search {
     /// - Parameter path: The directories to look in, as in the environment variable `PATH`.
     /// - Returns: `nil` if neither `pagefind` nor `npx` is installed.
     init?(path: String? = ProcessInfo.processInfo.environment["PATH"]) {
-        func find(_ name: String) -> String? {
-            // Absolute, because the program runs in the directory of the site.
-            (path ?? "").split(separator: ":").map { URL(fileURLWithPath: "\($0)/\(name)").path }.first(where: FileManager.default.isExecutableFile)
-        }
-        if let pagefind = find("pagefind") {
-            command = [pagefind]
-        } else if let npx = find("npx") {
-            command = [npx, "--yes", "--loglevel=error", "pagefind@\(Self.version)"]
+        // Absolute, because the program runs in the directory of the site.
+        if let pagefind = executable("pagefind", path: path) {
+            command = [pagefind.path]
+        } else if let npx = executable("npx", path: path) {
+            command = [npx.path, "--yes", "--loglevel=error", "pagefind@\(Self.version)"]
         } else {
             return nil
         }
