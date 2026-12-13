@@ -161,8 +161,12 @@ struct Site {
                 if let anchor = link.anchor, !anchor.isEmpty, anchor.lowercased() != "top", isPage(target) { links.append((file, target, anchor)) }
             }
         }
+        // Markdown elsewhere, such as on GitHub, names the same heading 'trade-offs' instead of DocC's 'Trade-offs'.
+        func comparable(_ name: String) -> String { String(name.lowercased().filter { $0.isLetter || $0.isNumber }) }
         for (file, target, anchor) in links where ids[target]?.contains(anchor) != true {
-            report("there is no heading '\(anchor)' on \(target == file ? "this page" : paths[target] ?? target)", on: file)
+            let similar = ids[target, default: []].filter { !comparable(anchor).isEmpty && comparable($0) == comparable(anchor) }
+            let hint = similar.count == 1 ? "; use '\(similar.first!)'" : ""
+            report("there is no heading '\(anchor)' on \(target == file ? "this page" : paths[target] ?? target)\(hint)", on: file)
         }
         return problems.flatMap { problem, pages in
             let warnings = pages.sorted().map { "\($0): \(problem)" }
