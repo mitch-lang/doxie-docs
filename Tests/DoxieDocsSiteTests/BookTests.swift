@@ -168,6 +168,23 @@ func booksOutsideTheDocumentation(output: String) throws {
     #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("Sources/Kit/book/files/Example.swift").path))
 }
 
+/// Without a package, `@Snippet` finds code in all Swift files of a module, also in an earlier book.
+@Test(arguments: ["modules:\n  Kit: Sources/Kit\n", ""])
+func booksDoNotReplaceCodeOfModules(modules: String) throws {
+    let root = try directory(guide([
+        "Sources/Kit/Kit.swift": "public struct Box {}\n",
+        "Sources/Kit/book/.doxiedocs": "dxd created this directory, and replaces it with each build.\n",
+        "Sources/Kit/book/Example.swift": "public let example = 1\n",
+    ]))
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n  - catalog: Guide.docc\n" + modules))
+    let error = #expect(throws: (any Error).self) {
+        try builder.buildBook(to: root.appendingPathComponent("Sources/Kit/book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
+    }
+    // Where the system resolves symbolic links in the path of the directory.
+    #expect("\(try #require(error))".contains(/would delete \S*\/Sources\/Kit\/book\/Example\.swift;/))
+    #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("Sources/Kit/book/Example.swift").path))
+}
+
 /// A page can be in several topic groups, with other pages below it in each.
 @Test func chaptersBelowARepeatedPage() throws {
     let root = try directory(guide(["Guide.docc/Loose.md": "# Loose\n\nNobody lists this.\n"]))

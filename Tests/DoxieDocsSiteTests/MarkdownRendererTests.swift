@@ -258,7 +258,14 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
     @Test func listsInColumns() throws {
         let list = #"{"type": "orderedList", "items": [{"content": [\#(paragraph("a"))]}]}"#
         let row = #"{"type": "row", "numberOfColumns": 2, "columns": [{"size": 1, "content": [\#(list)]}, {"size": 1, "content": [\#(list)]}]}"#
-        #expect(try markdown(row) == "1.  a\n\n```{=typst}\n#v(0pt)\n```\n\n1.  a\n")
+        let separator = "\n\n```{=typst}\n#v(0pt)\n```\n\n"
+        #expect(try markdown(row) == "1.  a" + separator + "1.  a\n")
+        // Also with lists before and after the row, or after tabs.
+        #expect(try markdown([list, row, list].joined(separator: ",")) == ["1.  a", "1.  a", "1.  a", "1.  a"].joined(separator: separator) + "\n")
+        let tabs = #"{"type": "tabNavigator", "tabs": [{"title": "One", "content": [\#(list)]}]}"#
+        #expect(try markdown([list, tabs, list].joined(separator: ",")) == "1.  a\n\n**One**\n\n1.  a" + separator + "1.  a\n")
+        let empty = #"{"type": "tabNavigator", "tabs": [{"title": "One", "content": []}]}"#
+        #expect(try markdown([empty, list].joined(separator: ",")) == "**One**\n\n1.  a\n")
     }
 
     /// A broken archive can have a link whose title has the link itself.

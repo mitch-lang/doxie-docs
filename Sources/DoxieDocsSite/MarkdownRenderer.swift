@@ -179,7 +179,7 @@ extension MarkdownRenderer {
         var previous: Block?
         for block in blocks {
             // Otherwise, Markdown would make one list of two that follow each other. Typst would too, without anything between.
-            if let previous, previous.listKind != nil, previous.listKind == block.listKind { chunks.append("```{=typst}\n#v(0pt)\n```") }
+            if let previous, let kind = previous.lastListKind, kind == block.firstListKind { chunks.append("```{=typst}\n#v(0pt)\n```") }
             chunks.append(self.block(block))
             previous = block
         }
@@ -345,6 +345,21 @@ extension Block {
         case .orderedList: "ordered"
         case .unorderedList: "unordered"
         default: nil
+        }
+    }
+
+    /// The kind of list that the Markdown of the block starts with. A row has the content of its columns one after the other.
+    fileprivate var firstListKind: String? {
+        if case .row(let row) = self { return row.columns.flatMap(\.content).first?.firstListKind }
+        return listKind
+    }
+
+    /// The kind of list that the Markdown of the block ends with. Tabs have the title of each before its content.
+    fileprivate var lastListKind: String? {
+        switch self {
+        case .row(let row): row.columns.flatMap(\.content).last?.lastListKind
+        case .tabs(let tabs): tabs.last?.content.last?.lastListKind
+        default: listKind
         }
     }
 }
