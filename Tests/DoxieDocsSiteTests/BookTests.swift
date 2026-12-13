@@ -137,6 +137,21 @@ func booksOutsideTheDocumentation(output: String) throws {
     #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("Sources/Kit/book/Kit.docc/Kit.md").path))
 }
 
+/// A build reads the file of a snippet, and then would delete it with the book of before.
+@Test func booksDoNotReplaceSnippets() throws {
+    let root = try directory(guide([
+        "Guide.docc/Shown.md": "# Shown\n\n@Snippet(path: \"book/example.swift\")\n",
+        "book/.doxiedocs": "dxd created this directory, and replaces it with each build.\n",
+        "book/example.swift": "let a = 1\n",
+    ]))
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n  - catalog: Guide.docc\n"))
+    let error = #expect(throws: (any Error).self) {
+        try builder.buildBook(to: root.appendingPathComponent("book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
+    }
+    #expect("\(try #require(error))".contains("would delete \(root.appendingPathComponent("book/example.swift").path)"))
+    #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("book/example.swift").path))
+}
+
 /// DocC lists articles that no group lists in a group of its own. Pages that its index leaves out come at the end of the book,
 /// after those of all documentation sets.
 @Test func chaptersOfSeveralCatalogs() throws {
@@ -438,6 +453,25 @@ func numbersAndSpaces() throws {
     #expect(try convert("typst").contains("+ k\n\n#v(0pt)\n+ l"))
     // Nothing is left of the span in the first item of a list that starts with code.
     #expect(try convert("html").contains("<ol start=\"3\" type=\"1\">\n<li><pre><code>x</code></pre></li>"))
+}
+
+/// Typst takes the language of code only up to a character other than a letter, a digit, - or _, and the rest as code.
+@Test(.enabled(if: hasPandoc && hasTypst, "Pandoc or Typst is not installed"))
+func languagesOfCode() throws {
+    let languages = ["objective-c++", "c++17", "C#", "swift.5", "3d", "shell-session"]
+    let deep = "# Deep\n\nCode.\n\n" + languages.map { "```\($0)\nin \($0)\n```\n\n" }.joined()
+    let root = try guideWithoutDiagrams(["Guide.docc/Deep.md": deep])
+    #expect(try buildBook(root, path: path, strict: false).errors == [])
+    let book = root.appendingPathComponent("book")
+    try run([executable("pandoc", path: path)!.path, "book.md", "--from=markdown", "--lua-filter=book.lua", "--to=typst", "--output=book.typ"], in: book, log: .standardError)
+    let query = "query(raw.where(block: true)).filter(r => r.text.starts-with(\"in \")).map(r => (r.text, r.lang))"
+    let json = try output(of: [executable("typst", path: path)!.path, "eval", query, "--in", "book.typ", "--format", "json"], in: book, log: .standardError)
+    let blocks = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[Any]])
+    #expect(blocks.map { $0[0] as? String } == languages.map { "in \($0)" })
+    #expect(blocks.map { $0[1] as? String } == ["objective-cpp", "cpp17", "csharp", "swift5", nil, "shell-session"])
+    // Other formats keep the language, which Pandoc colors.
+    try run([executable("pandoc", path: path)!.path, "book.md", "--from=markdown", "--lua-filter=book.lua", "--to=html", "--output=book.html"], in: book, log: .standardError)
+    #expect(try text(book.appendingPathComponent("book.html")).contains(#"class="sourceCode objective-c++"><code class="sourceCode objectivecpp">"#))
 }
 
 /// Typst breaks lines of code only at spaces, so that a long word would leave the page.

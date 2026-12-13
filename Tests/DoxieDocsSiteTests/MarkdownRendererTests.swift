@@ -128,8 +128,6 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         ````
 
         """)
-        // Typst would read the code from a `#` on.
-        #expect(try markdown(#"{"type": "codeListing", "syntax": "C#", "code": ["a"]}"#) == "```csharp\na\n```\n")
         let caption = #""metadata": {"title": "A <title>", "abstract": [{"type": "text", "text": "More."}]}"#
         #expect(try markdown(#"{"type": "codeListing", "code": ["a"], \#(caption)}"#) == "```\na\n```\n\n[**A \\<title>** More.]{.caption}\n")
     }

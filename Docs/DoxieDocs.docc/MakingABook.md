@@ -34,7 +34,8 @@ pandoc book.md --toc --lua-filter=book.lua --output book.docx
 ```
 
 The filter `book.lua` puts in what Pandoc's Markdown cannot say: the number of a list inside a list item, which it always
-starts at 1, and spaces at the ends of code.
+starts at 1, and spaces at the ends of code. For a PDF, it also writes languages of code that Typst cannot read, such as
+`c++` and `c#`, as `cpp` and `csharp`.
 
 ## Light and dark
 

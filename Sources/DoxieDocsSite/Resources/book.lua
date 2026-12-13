@@ -1,4 +1,5 @@
--- Puts in what Pandoc's Markdown cannot say, which dxd writes in empty spans, or in spans around the code.
+-- Puts in what Pandoc's Markdown cannot say, which dxd writes in empty spans, or in spans around the code, and what Typst
+-- cannot read.
 
 -- Pandoc's Markdown reader starts a list inside a list item at 1.
 function OrderedList(list)
@@ -20,4 +21,14 @@ function Span(span)
   if code then
     return pandoc.Code((code:gsub("%%(%x%x)", function(hex) return string.char(tonumber(hex, 16)) end)))
   end
+end
+
+-- Typst takes the language of code only up to a character other than a letter, a digit, - or _, and the rest as code, as
+-- in c++ or c#. Other formats keep the language, which Pandoc colors.
+function CodeBlock(block)
+  local language = block.classes[1]
+  if FORMAT ~= "typst" or not language then return nil end
+  language = language:gsub("#", "sharp"):gsub("%+", "p"):gsub("[^%w_-]", "")
+  if language:match("^[%a_]") then block.classes[1] = language else block.classes:remove(1) end
+  return block
 end

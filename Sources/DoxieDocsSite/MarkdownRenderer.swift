@@ -639,8 +639,7 @@ extension MarkdownRenderer {
 
     static func fenced(_ code: String, language: String) -> String {
         let fence = String(repeating: "`", count: max(3, longestRun(of: "`", in: code) + 1))
-        // Typst would read the code from a `#` on, as in `c#`.
-        let language = language.lowercased().replacing("#", with: "sharp").filter { $0.isLetter || $0.isNumber || "+-_.".contains($0) }
+        let language = language.filter { $0.isLetter || $0.isNumber || "+-_#.".contains($0) }
         return "\(fence)\(language)\n\(code)\n\(fence)"
     }
 
