@@ -231,9 +231,11 @@ package struct SiteBuilder {
         let manifests = ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [])
             .filter { $0.hasPrefix("Package") && $0.hasSuffix(".swift") }.map(root.appendingPathComponent)
         let named: [URL] = [root] + inputs + [configurationFile].compactMap { $0 } + manifests
+        // Also where the documentation does not need the package, whose description has the resources.
+        let declared = resources.flatMap { target in target.resources.map { root.appending(target.directory).appending($0.path) } }
         // A module of the package is also a target, with the same files.
         var checked: Set<String> = []
-        let all = (named + sources(of: package) + catalogs + shown + code + authored).filter { checked.insert($0.standardizedFileURL.path).inserted }
+        let all = (named + sources(of: package) + catalogs + shown + code + declared + authored).filter { checked.insert($0.standardizedFileURL.path).inserted }
         for input in all where deleted.contains(partOf: input) {
             throw DoxieDocsError("writing to \(output.path) would delete \(input.path); choose another directory")
         }

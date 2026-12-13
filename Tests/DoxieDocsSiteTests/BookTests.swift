@@ -197,15 +197,18 @@ func booksOutsideTheDocumentation(output: String) throws {
     #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("book/Chapter.md").path))
 }
 
-/// SwiftPM copies or processes the resources of a target, which can be in an earlier book in its directory.
-@Test func booksDoNotReplaceResources() throws {
+/// SwiftPM copies or processes the resources of a target, which can be in an earlier book in its directory, also where the
+/// documentation does not need the package.
+@Test(arguments: [true, false]) func booksDoNotReplaceResources(documentsTarget: Bool) throws {
     let root = try directory(guide([
         "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [.target(name: \"Kit\", resources: [.copy(\"book/data.json\")])])\n",
         "Sources/Kit/Kit.swift": "public struct Box {}\n",
         "Sources/Kit/book/.doxiedocs": "dxd created this directory, and replaces it with each build.\n",
         "Sources/Kit/book/data.json": "{}\n",
     ]))
-    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n  - target: Kit\n  - catalog: Guide.docc\n"))
+    let documented = documentsTarget ? "  - target: Kit\n" : ""
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n\(documented)  - catalog: Guide.docc\n"))
+    #expect(builder.needsPackage == documentsTarget)
     let error = #expect(throws: (any Error).self) {
         try builder.buildBook(to: root.appendingPathComponent("Sources/Kit/book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
     }
@@ -266,6 +269,20 @@ func booksOutsideTheDocumentation(output: String) throws {
         }
         #expect("\(try #require(error))".contains(/SwiftPM builds the files in \S*\/Sources\/Kit\/Assets into the package, so dxd cannot write/))
     }
+}
+
+/// SwiftPM finds the only target of a kind also right in `Sources`, without a directory of its own.
+@Test func booksInResourcesOfALoneTarget() throws {
+    let root = try directory(guide([
+        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [.target(name: \"Kit\", resources: [.copy(\"Assets\")])])\n",
+        "Sources/Kit.swift": "public struct Box {}\n",
+        "Sources/Assets/logo.txt": "Logo\n",
+    ]))
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n  - catalog: Guide.docc\n"))
+    let error = #expect(throws: (any Error).self) {
+        try builder.buildBook(to: root.appendingPathComponent("Sources/Assets/book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
+    }
+    #expect("\(try #require(error))".contains(/SwiftPM builds the files in \S*\/Sources\/Assets into the package, so dxd cannot write/))
 }
 
 /// dxd would replace a symbolic link that leads to the output with a directory, where the link is.

@@ -58,14 +58,21 @@ struct SwiftPackage {
         let manifest = try JSONDecoder().decode(Manifest.self, from: Data(output(of: ["swift", "package", "dump-package"], in: root, log: log).utf8))
         return manifest.targets.compactMap { target in
             guard let resources = target.resources, !resources.isEmpty else { return nil }
-            // Where SwiftPM looks for a target without a path.
+            // Where SwiftPM looks for a target without a path: in the first of these directories that exists, in one with the name
+            // of the target, or else, for the only target of its kind, in that directory itself. A package where neither is right
+            // builds nothing.
             let parents = switch target.type {
             case "test": ["Tests", "Sources", "Source", "src", "srcs"]
             case "plugin": ["Plugins"]
             default: ["Sources", "Source", "src", "srcs"]
             }
-            let directory = target.path ?? parents.map { "\($0)/\(target.name)" }.first { FileManager.default.fileExists(atPath: root.appendingPathComponent($0).path) }
-            return directory.map { DeclaredResources(directory: $0, resources: resources.map(\.declared), excluded: target.exclude ?? []) }
+            let isDirectory = { (path: String) in
+                var isDirectory: ObjCBool = false
+                return FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path, isDirectory: &isDirectory) && isDirectory.boolValue
+            }
+            let parent = parents.first(where: isDirectory) ?? parents[0]
+            let directory = target.path ?? (isDirectory("\(parent)/\(target.name)") ? "\(parent)/\(target.name)" : parent)
+            return DeclaredResources(directory: directory, resources: resources.map(\.declared), excluded: target.exclude ?? [])
         }
     }
 
