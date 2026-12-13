@@ -2,11 +2,7 @@
 import Foundation
 import Testing
 
-#if os(macOS)
-private let docc = ["xcrun", "docc"]
-#else
-private let docc = ["docc"]
-#endif
+private let docc = doccCommand()
 
 #if compiler(>=6.2.1)  // Earlier versions of DocC look up snippets differently.
 /// The JSON that describes snippets is not a published format. This test builds documentation with the installed DocC,

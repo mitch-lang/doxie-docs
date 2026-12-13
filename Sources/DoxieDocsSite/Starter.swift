@@ -1,5 +1,6 @@
 import DoxieDocsCore
 import Foundation
+import Yams
 
 /// Writes a first `doxie.yml`, with the documentation that is already there.
 package struct Starter {
@@ -8,13 +9,18 @@ package struct Starter {
     package init(root: URL) { self.root = root.standardizedFileURL }
 
     private static let guideCatalog = "Docs/Guide.docc"
+    package static let workflowFile = ".github/workflows/documentation.yml"
 
     /// Never changes a file that exists, except that it adds lines to `.gitignore`.
     ///
+    /// - Parameter warning: Says why there is no workflow for GitHub Pages, if there is a problem with it.
     /// - Returns: The files that are new or different, relative to the directory.
-    package func create() throws -> [String] {
+    package func create(warning: (String) -> Void = { _ in }) throws -> [String] {
         let configuration = root.appendingPathComponent(Configuration.fileName)
-        if FileManager.default.fileExists(atPath: configuration.path) { throw DoxieDocsError("\(configuration.path) already exists") }
+        // Even a symbolic link that leads nowhere, which the file could not be written through.
+        if FileManager.default.fileExists(atPath: configuration.path) || configuration.isSymbolicLink {
+            throw DoxieDocsError("\(configuration.path) already exists")
+        }
 
         var files: [String: String] = [:]
         var sources = try existingSources()
@@ -24,10 +30,30 @@ package struct Starter {
             if !FileManager.default.fileExists(atPath: root.appendingPathComponent(Self.guideCatalog).path) { files = Self.guide(name: name) }
         }
 
-        var written = try addIgnoredFiles() ? [".gitignore"] : []
+        let workflow = workflow(warning: warning)
+        let ignored = missingIgnoredFiles()
+        // Before any change, so that nothing is left half done.
+        for path in (ignored.isEmpty ? [] : [".gitignore"]) + [Configuration.fileName] + files.keys where !isInside(path) {
+            throw DoxieDocsError("\(root.appendingPathComponent(path).path) leads out of the directory through a symbolic link")
+        }
+
+        var written: [String] = []
+        if !ignored.isEmpty {
+            try addIgnoredFiles(ignored)
+            written.append(".gitignore")
+        }
         for (path, text) in files.sorted(by: { $0.key < $1.key }) {
             try create(path, text)
             written.append(path)
+        }
+        if let workflow {
+            // It is optional, and the documentation shows it, so the rest goes on without it.
+            do {
+                try create(Self.workflowFile, workflow)
+                written.append(Self.workflowFile)
+            } catch {
+                warning("there is no workflow for GitHub Pages, because \(Self.workflowFile) could not be written: \(error.localizedDescription)")
+            }
         }
         // The last one, because this does nothing if it exists.
         try create(Configuration.fileName, Self.yaml(name: name, siteURL: gitHubRepository(of: root).map(Self.pagesURL), sources: sources))
@@ -41,6 +67,27 @@ package struct Starter {
     }
 
     private var name: String { root.lastPathComponent }
+
+    /// Whether the file is in the directory, even after the symbolic links on the way. One could lead to another project.
+    private func isInside(_ path: String) -> Bool { root.contains(root.appendingPathComponent(path)) }
+
+    /// Whether the file or a directory on the way is a symbolic link. Git keeps the link, and GitHub would not find the file.
+    private func hasSymbolicLink(_ path: String) -> Bool {
+        var file = root.appendingPathComponent(path)
+        while file.pathComponents.count > root.pathComponents.count {
+            if file.isSymbolicLink { return true }
+            file.deleteLastPathComponent()
+        }
+        return false
+    }
+
+    private func isDirectoryOrMissing(_ path: String) -> Bool {
+        var isDirectory: ObjCBool = false
+        return !FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path, isDirectory: &isDirectory) || isDirectory.boolValue
+    }
+
+    /// The branch whose changes the workflow publishes.
+    package var branch: String { mainBranch(of: root) ?? "main" }
 
     /// The targets of a package with a catalog, or else all its libraries, and the catalogs that belong to no target.
     private func existingSources() throws -> [Configuration.Source] {
@@ -65,17 +112,101 @@ package struct Starter {
         return false
     }
 
-    /// Adds the generated files to `.gitignore`. What is in there stays, whatever it is.
+    /// The workflow that publishes the site on GitHub Pages, if the directory is the top of a repository on GitHub without one.
+    private func workflow(warning: (String) -> Void) -> String? {
+        guard gitHubRepository(of: root) != nil, let top = repositoryTop(of: root),
+              top.resolvingSymlinksInPath().path == root.resolvingSymlinksInPath().path,
+              !hasSymbolicLink(Self.workflowFile), [".github", ".github/workflows"].allSatisfy(isDirectoryOrMissing),
+              pagesWorkflow() == nil else { return nil }
+        if FileManager.default.fileExists(atPath: root.appendingPathComponent(Self.workflowFile).path) {
+            warning("there is no workflow for GitHub Pages, because \(Self.workflowFile) is there for something else; see \(Self.publishingURL)")
+            return nil
+        }
+        // GitHub would read it as an expression.
+        if branch.contains("${{") {
+            warning("there is no workflow for GitHub Pages, because the name of the branch '\(branch)' contains '${{'")
+            return nil
+        }
+        return Self.workflow(branch: branch)
+    }
+
+    /// A workflow of the repository that already publishes on GitHub Pages, so that two of them do not take turns.
     ///
-    /// - Returns: Whether that was necessary.
-    private func addIgnoredFiles() throws -> Bool {
-        let missing = [("/site/", "site/index.html"), (Generator.outputName, Generator.outputName)].filter { isIgnored($0.1, in: root) == false }.map(\.0)
-        if missing.isEmpty { return false }
+    /// That is one with a step that uses one of the common actions for it, or one that cannot be read, which could.
+    package func pagesWorkflow() -> String? {
+        let directory = root.appendingPathComponent(".github/workflows")
+        // GitHub runs none behind a symbolic link.
+        if hasSymbolicLink(".github/workflows") || !FileManager.default.fileExists(atPath: directory.path) { return nil }
+        guard let files = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return ".github/workflows" }
+        return files.sorted().filter { $0.hasSuffix(".yml") || $0.hasSuffix(".yaml") }.first { file in
+            let path = directory.appendingPathComponent(file)
+            if path.isSymbolicLink { return false }
+            guard let text = try? String(contentsOf: path, encoding: .utf8) else { return true }
+            guard let workflow = try? Yams.compose(yaml: text) else { return false }
+            return (workflow["jobs"]?.mapping ?? [:]).contains { _, job in
+                (job["steps"]?.sequence ?? []).contains { step in
+                    // Such as actions/deploy-pages@v5
+                    Self.pagesActions.contains(step["uses"]?.string?.split(separator: "@").first?.lowercased() ?? "")
+                }
+            }
+        }.map { ".github/workflows/" + $0 }
+    }
+
+    private static let pagesActions: Set = ["actions/deploy-pages", "peaceiris/actions-gh-pages", "jamesives/github-pages-deploy-action"]
+
+    static func workflow(branch: String) -> String {
+        // In a branch filter, '+' makes a pattern, and '!' at the start leaves the branch out. Git allows no other such character.
+        var filter = branch.replacing("+", with: "\\+")
+        if filter.hasPrefix("!") { filter = "\\" + filter }
+        return """
+        name: Documentation
+        on:
+          push:
+            branches: [\(quoted(filter))]
+          workflow_dispatch:
+        permissions:
+          contents: read
+          pages: write
+          id-token: write
+        concurrency:
+          group: pages
+        jobs:
+          deploy:
+            runs-on: macos-latest
+            environment:
+              name: github-pages
+              url: ${{ steps.deployment.outputs.page_url }}
+            steps:
+              - uses: actions/checkout@v7
+              - uses: mitch-lang/doxie-docs@\(doxieDocsVersion)
+              - id: deployment
+                uses: actions/deploy-pages@v5
+
+        """
+    }
+
+    /// Quotes only where YAML could read something else. `doxie.yml` takes each value as it is written, even `1.0` or `null`.
+    private static func quote(_ text: String) -> String {
+        text.wholeMatch(of: /\w([\w .\/\-]*\w)?/) != nil ? text : quoted(text)
+    }
+
+    /// For other programs, which could read `1.10` as a number, or `null` as nothing.
+    private static func quoted(_ text: String) -> String {
+        "\"" + text.replacing("\\", with: "\\\\").replacing("\"", with: "\\\"") + "\""
+    }
+
+    /// The lines for the generated files that `.gitignore` does not have yet, if the directory is in a repository.
+    private func missingIgnoredFiles() -> [String] {
+        [("/site/", "site/index.html"), (Generator.outputName, Generator.outputName)].filter { isIgnored($0.1, in: root) == false }.map(\.0)
+    }
+
+    /// Adds lines to `.gitignore`. What is in there stays, whatever it is.
+    private func addIgnoredFiles(_ missing: [String]) throws {
         let lines = missing.joined(separator: "\n") + "\n"
         let file = root.appendingPathComponent(".gitignore")
         guard FileManager.default.fileExists(atPath: file.path) else {
             try create(".gitignore", lines)
-            return true
+            return
         }
         let handle = try FileHandle(forUpdating: file)
         let size = try handle.seekToEnd()
@@ -86,8 +217,13 @@ package struct Starter {
         }
         try handle.write(contentsOf: Data(((endsLine ? "" : "\n") + lines).utf8))
         try handle.close()
-        return true
     }
+
+    /// The article that shows the workflow.
+    static let publishingURL = "https://mitch-lang.github.io/doxie-docs/documentation/doxiedocs/publishingongithubpages/"
+
+    /// The article that describes `doxie.yml`.
+    static let settingsURL = "https://mitch-lang.github.io/doxie-docs/documentation/doxiedocs/buildingawebsite/"
 
     /// The address of a repository's site on GitHub Pages.
     static func pagesURL(_ repository: String) -> String {
@@ -97,11 +233,6 @@ package struct Starter {
     }
 
     static func yaml(name: String, siteURL: String?, sources: [Configuration.Source]) -> String {
-        // Quotes only where YAML could read something else.
-        func quote(_ text: String) -> String {
-            if text.wholeMatch(of: /\w([\w .\/\-]*\w)?/) != nil { return text }
-            return "\"" + text.replacing("\\", with: "\\\\").replacing("\"", with: "\\\"") + "\""
-        }
         let docs = sources.map { source in
             switch source {
             case .catalog(let path): "  - catalog: \(quote(path))"
@@ -110,7 +241,7 @@ package struct Starter {
             }
         }
         return """
-        # All settings: https://github.com/mitch-lang/doxie-docs#build-a-website
+        # All settings: \(settingsURL)
         site_name: \(quote(name))
         \(siteURL.map { "site_url: \($0)\n" } ?? "")docs:
         \(docs.joined(separator: "\n"))

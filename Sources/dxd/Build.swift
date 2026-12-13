@@ -29,6 +29,9 @@ struct Build: ParsableCommand {
     @Option(name: .shortAndLong, help: "The directory to write the site to. Defaults to 'site' next to the configuration file.", completion: .directory)
     var output: String?
 
+    @Option(help: "The address of the site, instead of 'site_url' in \(Configuration.fileName).")
+    var siteURL: String?
+
     @Flag(help: "Fail if there is any warning, such as a broken link.")
     var strict = false
 
@@ -36,7 +39,9 @@ struct Build: ParsableCommand {
         let config = URL(fileURLWithPath: config)
         let root = config.deletingLastPathComponent()
         let output = output.map { URL(fileURLWithPath: $0) } ?? root.appendingPathComponent("site")
-        let builder = try SiteBuilder(root: root, configuration: Configuration(contentsOf: config))
+        var configuration = try Configuration(contentsOf: config)
+        if let siteURL { try configuration.setSiteURL(siteURL) }
+        let builder = SiteBuilder(root: root, configuration: configuration)
 
         let outcome = try builder.build(to: output, strict: strict)
         outcome.errors.forEach(printError)

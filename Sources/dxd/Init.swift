@@ -17,7 +17,15 @@ struct Init: ParsableCommand {
     func run() throws {
         let root = URL(fileURLWithPath: directory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        for file in try Starter(root: root).create() { print("wrote \(file)") }
+        let starter = Starter(root: root)
+        let files = try starter.create { printError("warning: \($0)") }
+        for file in files { print("wrote \(file)") }
         print("Run 'dxd serve'\(directory == "." ? "" : " in \(directory)") to look at the site.")
+        if files.contains(Starter.workflowFile) {
+            print("To publish it, choose 'GitHub Actions' as the source under Pages in the settings of the repository.")
+            print("The workflow publishes the site whenever you push to '\(starter.branch)'.")
+        } else if let workflow = starter.pagesWorkflow() {
+            print("\(workflow) already publishes on GitHub Pages, or cannot be read, so there is no workflow for this site.")
+        }
     }
 }

@@ -55,6 +55,25 @@ package final class SourceLinks {
 /// `owner/name` of the repository that `origin` points to, if it is on GitHub.
 package func gitHubRepository(of root: URL) -> String? { git(["remote", "get-url", "origin"], in: root).flatMap(gitHubRepository) }
 
+/// The top directory of the repository that `directory` is in.
+package func repositoryTop(of directory: URL) -> URL? {
+    git(["rev-parse", "--show-toplevel"], in: directory).map { URL(fileURLWithPath: $0) }
+}
+
+/// The branch that `origin` shows first, or else `main` or `master` of `origin`, or else the one that is checked out.
+package func mainBranch(of directory: URL) -> String? {
+    // Whole names, because a short one can start with 'heads/' if a tag has the same name.
+    func branch(_ reference: String, in prefix: String) -> String? {
+        git(["symbolic-ref", reference], in: directory).flatMap { $0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : nil }
+    }
+    func exists(_ name: String) -> Bool { git(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/\(name)"], in: directory) != nil }
+    // It can be one that is gone, after the first branch got another name.
+    if let remote = branch("refs/remotes/origin/HEAD", in: "refs/remotes/origin/"), exists(remote) { return remote }
+    // Older versions of Git only record the first branch of 'origin' when they clone it.
+    if let name = ["main", "master"].first(where: exists) { return name }
+    return branch("HEAD", in: "refs/heads/")
+}
+
 /// Whether Git leaves out the file at `path`, or `nil` if `root` is not in a repository.
 package func isIgnored(_ path: String, in root: URL) -> Bool? {
     git(["rev-parse", "--show-toplevel"], in: root) == nil ? nil : git(["check-ignore", path], in: root) != nil

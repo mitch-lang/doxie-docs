@@ -226,11 +226,7 @@ extension SiteBuilder {
     }
 
     private func convert(_ arguments: [String], to archive: URL, strict: Bool) throws {
-        #if os(macOS)
-        let docc = ["xcrun", "docc"]
-        #else
-        let docc = ["docc"]
-        #endif
+        let docc = doccCommand()
         let options = ["--output-dir", archive.path] + (strict ? ["--warnings-as-errors"] : [])
         try run(docc + ["convert"] + arguments + options, in: root, log: log)
     }

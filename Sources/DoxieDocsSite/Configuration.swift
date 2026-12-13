@@ -50,6 +50,20 @@ package struct Configuration: Equatable {
 
     struct Problem: Error, Equatable { var line: Int, message: String }
 
+    /// For a site at another address than the one in the file.
+    package mutating func setSiteURL(_ text: String) throws {
+        guard let url = Self.siteURL(text) else { throw DoxieDocsError("'\(text)' is not an address such as https://example.org/docs") }
+        siteURL = url
+    }
+
+    /// - Returns: The address with a slash at the end, or `nil` if it is not one of a website.
+    private static func siteURL(_ text: String) -> String? {
+        // The path of a page is added at the end.
+        guard let parts = URLComponents(string: text), ["http", "https"].contains(parts.scheme), parts.host?.isEmpty == false,
+              parts.query == nil, parts.fragment == nil else { return nil }
+        return text.hasSuffix("/") ? text : text + "/"
+    }
+
     init(yaml: String) throws(Problem) {
         let root: Node?
         do {
@@ -67,13 +81,10 @@ package struct Configuration: Equatable {
             switch key.string {
             case "site_name": name = try value.text(for: "site_name")
             case "site_url":
-                let url = try value.text(for: "site_url")
-                // The path of a page is added at the end.
-                guard let parts = URLComponents(string: url), ["http", "https"].contains(parts.scheme), parts.host?.isEmpty == false,
-                      parts.query == nil, parts.fragment == nil else {
+                guard let url = Self.siteURL(try value.text(for: "site_url")) else {
                     throw Problem(value, "'site_url' has to be an address such as https://example.org/docs")
                 }
-                siteURL = url.hasSuffix("/") ? url : url + "/"
+                siteURL = url
             case "docs":
                 guard let items = value.sequence, !items.isEmpty else { throw Problem(value, "'docs' has to be a list") }
                 var list: [Source] = []
