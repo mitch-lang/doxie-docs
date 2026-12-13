@@ -491,7 +491,7 @@ extension PageRenderer {
             return "<a href=\"\(address)\">\(text)</a>"
         case .download(let url):
             let text = text ?? "\(url)"
-            guard isSafe(url), let address = url.hasPrefix("/") ? asset(url) : address(url) else { return text }
+            guard isActive, isSafe(url), let address = url.hasPrefix("/") ? asset(url) : address(url) else { return text }
             return "<a href=\"\(address)\">\(text)</a>"
         case .unresolvable(let title):
             return text ?? "<code>\(title)</code>"

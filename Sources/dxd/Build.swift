@@ -41,7 +41,7 @@ struct Build: ParsableCommand {
         let output = output.map { URL(fileURLWithPath: $0) } ?? root.appendingPathComponent("site")
         var configuration = try Configuration(contentsOf: config)
         if let siteURL { try configuration.setSiteURL(siteURL) }
-        let builder = SiteBuilder(root: root, configuration: configuration)
+        let builder = SiteBuilder(root: root, configuration: configuration, configurationFile: config)
 
         let outcome = try builder.build(to: output, strict: strict)
         outcome.errors.forEach(printError)

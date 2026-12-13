@@ -562,6 +562,7 @@ extension MarkdownRenderer {
         case .download(let url):
             let url = Self.absolute(url)
             let text = text ?? Self.escape(url)
+            guard isActive else { return text }
             let address = url.hasPrefix("/") ? file(url, copy: false).flatMap(book.address(ofFile:)) : self.address(url)
             guard !isUnsafe(url), let address else { return text }
             return "[\(text)](\(Self.destination(address)))"
@@ -591,8 +592,8 @@ extension MarkdownRenderer {
             if let id = book.link(to: page, anchor: link.anchor, from: path) { return "#" + id }
             return book.address(of: page, anchor: link.anchor, query: String(url.prefix { $0 != "#" }.drop { $0 != "?" }))
         }
-        // DocC does not check these.
-        if link.file == "documentation" || link.file.hasPrefix("documentation/") {
+        // DocC does not check these. The theme of the website can have files there, though.
+        if link.file == "documentation" || link.file.hasPrefix("documentation/"), siteFile(link.file) == nil {
             warn("there is no page for the link to '\(url)'")
             return nil
         }

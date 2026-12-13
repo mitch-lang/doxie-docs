@@ -20,8 +20,12 @@ private func chapter(
     """
     let node = try JSONDecoder().decode(RenderNode.self, from: Data(json.utf8))
     let book = try book ?? DoxieDocsSiteTests.book()
-    // All files are in the archive, except those named `missing`, and those of another archive, which are on the website.
-    let siteFile = { (path: String) in path.contains("missing") ? nil : URL(fileURLWithPath: "/archive").appendingPathComponent(path) }
+    // All files are in the archive, except those named `missing`, and those of another archive, which are on the website. In
+    // `documentation` are pages, and a file of the theme.
+    let siteFile = { (path: String) in
+        path.contains("missing") || path.hasPrefix("documentation") && path != "documentation/reference.pdf"
+            ? nil : URL(fileURLWithPath: "/archive").appendingPathComponent(path)
+    }
     let archiveFile = { (path: String) in path.contains("/Other/") ? nil : siteFile(path) }
     let renderer = MarkdownRenderer(path: "/documentation/kit/page", node: node, book: book, archiveFile: archiveFile, siteFile: siteFile) {
         $0 == "https://example.com/elsewhere" ? .link(url: $0, title: "Found", content: nil) : nil
@@ -432,6 +436,9 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
                                 references: download("/downloads/Other/a.zip"), book: book(siteURL: "https://example.org/kit"))
         #expect(other.markdown.hasSuffix("\n[/downloads/Other/a.zip](https://example.org/kit/downloads/Other/a.zip)\n"))
         #expect(other.renderer.warnings == [])
+        // Nor does it link to one that DocC does not, nor look for the file.
+        let unlinked = #"{"type": "paragraph", "inlineContent": [{"type": "reference", "identifier": "d", "isActive": false}]}"#
+        #expect(try markdown(unlinked, references: download("/downloads/missing.zip"), book: book(siteURL: "https://example.org/kit")) == "/downloads/missing.zip\n")
 
         // Pandoc would read two pieces of code that follow each other as one, with two backticks in it.
         let code = #"{"type": "paragraph", "inlineContent": [{"type": "codeVoice", "code": "Type"}, {"type": "codeVoice", "code": ".member"}]}"#
@@ -447,6 +454,8 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(try markdown(link("w"), references: web("../other/"), book: site()) == "[x](#kit-other)\n")
         #expect(try markdown(link("w"), references: web("/documentation/kit#Top"), book: site()) == "[x](#kit)\n")
         #expect(try markdown(link("w"), references: web("/documentation/kit/symbol"), book: site()) == "[x](https://example.org/kit/documentation/kit/symbol/)\n")
+        // The theme of the website can have files there.
+        #expect(try markdown(link("w"), references: web("/documentation/reference.pdf"), book: site()) == "[x](https://example.org/kit/documentation/reference.pdf)\n")
         #expect(try markdown(link("w"), references: web("/documentation/kit/symbol?view=source#a%20b"), book: site())
             == "[x](https://example.org/kit/documentation/kit/symbol/?view=source#a-b)\n")
         #expect(try markdown(link("w"), references: web("/downloads/a.zip?b#c"), book: site()) == "[x](https://example.org/kit/downloads/a.zip?b#c)\n")

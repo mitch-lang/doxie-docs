@@ -8,15 +8,18 @@ package struct SiteBuilder {
 
     private let root: URL
     private let configuration: Configuration
+    private let configurationFile: URL?
     /// Where the messages of DocC and the other tools go.
     private let log: FileHandle
     /// Where Swift compiles the package. This can be deleted at any time.
     private var scratch: URL { root.appending(".build/doxiedocs") }
 
     /// - Parameter root: The directory that the paths in the configuration are relative to.
-    package init(root: URL, configuration: Configuration, log: FileHandle = .standardError) {
+    /// - Parameter configurationFile: Where the configuration is from, which a build must not delete either.
+    package init(root: URL, configuration: Configuration, configurationFile: URL? = nil, log: FileHandle = .standardError) {
         self.root = root
         self.configuration = configuration
+        self.configurationFile = configurationFile
         self.log = log
     }
 
@@ -202,9 +205,15 @@ package struct SiteBuilder {
             + modules.flatMap { module, directory in
                 files[module]?.map(root.appending) ?? contents(of: root.appending(directory)).files.filter { $0.pathExtension == "swift" }
             }
-        // Also a symbolic link on the way to the input, which would lead nowhere then.
-        for input in [root] + inputs + sources(of: package) + catalogs(with: package) + shown + code
-        where input.standardizedFileURL.withDirectories.contains(where: output.contains) {
+        // Also a symbolic link on the way to the input, which would lead nowhere then. Inputs share directories, and a large
+        // package has many files, so each path is resolved once.
+        let deleted = output.standardizedFileURL.resolvedComponents
+        var checked: Set<String> = []
+        let named: [URL] = [root] + inputs + [configurationFile].compactMap { $0 }
+        let all: [URL] = named + sources(of: package) + catalogs(with: package) + shown + code
+        for input in all where input.standardizedFileURL.withDirectories.contains(where: { url in
+            checked.insert(url.path).inserted && url.resolvedComponents.starts(with: deleted)
+        }) {
             throw DoxieDocsError("writing to \(output.path) would delete \(input.path); choose another directory")
         }
         // The next build would read what is written there, such as the Markdown of a book. The code of a target can be anywhere.
@@ -406,7 +415,7 @@ extension URL {
     }
 
     /// The components without symbolic links. Foundation resolves them only if the whole path exists.
-    private var resolvedComponents: [String] {
+    fileprivate var resolvedComponents: [String] {
         FileManager.default.fileExists(atPath: path)
             ? resolvingSymlinksInPath().pathComponents
             : deletingLastPathComponent().resolvedComponents + [lastPathComponent]

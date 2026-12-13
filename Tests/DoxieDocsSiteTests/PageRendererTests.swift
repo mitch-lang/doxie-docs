@@ -275,6 +275,12 @@ func linksThatRunCode(url: String) throws {
     }
 }
 
+/// DocC makes a link inactive where it leads nowhere, such as to the page itself.
+@Test func inactiveDownloads() throws {
+    let inactive = #"{"type": "paragraph", "inlineContent": [{"type": "reference", "identifier": "d", "isActive": false}]}"#
+    #expect(try html(inactive, references: #""d": {"type": "download", "identifier": "d", "url": "/downloads/a.zip"}"#) == "<p>/downloads/a.zip</p>\n")
+}
+
 @Test(arguments: ["https://example.com/javascript:x", "mailto:a@example.com", "shortcuts://run", "file.html"])
 func otherLinks(url: String) throws {
     #expect(try html(link("x"), references: #""x": {"type": "link", "identifier": "x", "title": "x", "url": "\#(url)"}"#) == "<p><a href=\"\(url)\">x</a></p>\n")

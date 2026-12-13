@@ -183,6 +183,22 @@ func booksOutsideTheDocumentation(output: String) throws {
     #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("book/art.png").path))
 }
 
+/// The configuration can be a symbolic link too.
+@Test func booksDoNotReplaceTheConfiguration() throws {
+    let root = try directory(guide([
+        "book/.doxiedocs": "dxd created this directory, and replaces it with each build.\n",
+        "book/doxie.yml": "site_name: S\ndocs:\n  - catalog: Guide.docc\n",
+    ]))
+    let configuration = root.appendingPathComponent("doxie.yml")
+    try FileManager.default.createSymbolicLink(atPath: configuration.path, withDestinationPath: "book/doxie.yml")
+    let builder = SiteBuilder(root: root, configuration: try Configuration(contentsOf: configuration), configurationFile: configuration)
+    let error = #expect(throws: (any Error).self) {
+        try builder.buildBook(to: root.appendingPathComponent("book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
+    }
+    #expect("\(try #require(error))".contains("would delete \(configuration.path)"))
+    #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("book/doxie.yml").path))
+}
+
 /// The theme of the website can have files that an article links to.
 @Test func linksToFilesOfTheTheme() throws {
     let root = try guideWithoutDiagrams([

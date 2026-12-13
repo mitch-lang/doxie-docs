@@ -76,7 +76,7 @@ package final class Preview {
     }
 
     private func build(_ configuration: Configuration, log: FileHandle) throws -> SiteBuilder.Outcome {
-        let builder = SiteBuilder(root: root, configuration: configuration, log: log)
+        let builder = SiteBuilder(root: root, configuration: configuration, configurationFile: self.configuration, log: log)
         // Each snapshot is older than what the build reads, so that a change in the meantime leads to another build.
         let manifest = root.appendingPathComponent("Package.swift")
         watch(builder.inputs + [manifest])

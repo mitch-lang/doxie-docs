@@ -44,7 +44,7 @@ struct Book: ParsableCommand {
         let config = URL(fileURLWithPath: config)
         let root = config.deletingLastPathComponent()
         let output = output.map { URL(fileURLWithPath: $0) } ?? root.appendingPathComponent("book")
-        let builder = SiteBuilder(root: root, configuration: try Configuration(contentsOf: config))
+        let builder = SiteBuilder(root: root, configuration: try Configuration(contentsOf: config), configurationFile: config)
 
         let options = SiteBuilder.BookOptions(symbols: symbols, epub: epub, pdf: pdf)
         let outcome = try builder.buildBook(to: output, strict: strict, options: options)
