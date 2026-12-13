@@ -8,6 +8,7 @@ final class MarkdownRenderer {
     private let path: String
     private let node: RenderNode
     private let book: BookIndex
+    private let archiveFile: (String) -> URL?
     private let findLink: (String) -> Reference?
 
     /// The images that this page shows, relative to its archive. The book has them at the same place.
@@ -16,12 +17,15 @@ final class MarkdownRenderer {
     /// Whether the content is the abstract of another page. DocC does not say where the images of that page are.
     private var isQuoting = false
 
-    /// - Parameter findLink: Looks for a link to another website on the other pages. DocC leaves out the URL and the text of
-    ///   a link in the first paragraph of an article, but includes them in the pages that show this paragraph as a summary.
-    init(path: String, node: RenderNode, book: BookIndex, findLink: @escaping (String) -> Reference?) {
+    /// - Parameters:
+    ///   - archiveFile: The file in the archive at a path such as `images/a.png`, if it is there.
+    ///   - findLink: Looks for a link to another website on the other pages. DocC leaves out the URL and the text of a link in
+    ///     the first paragraph of an article, but includes them in the pages that show this paragraph as a summary.
+    init(path: String, node: RenderNode, book: BookIndex, archiveFile: @escaping (String) -> URL?, findLink: @escaping (String) -> Reference?) {
         self.path = path
         self.node = node
         self.book = book
+        self.archiveFile = archiveFile
         self.findLink = findLink
     }
 
@@ -327,7 +331,8 @@ extension MarkdownRenderer {
     }
 
     private func image(_ media: Reference.Media, alone: Bool) -> String {
-        guard let light = media.variants.first(where: { !$0.traits.contains("dark") }) ?? media.variants.first else { return "" }
+        let variants = media.variants.map { (url: Self.absolute($0.url), traits: $0.traits) }
+        guard let light = variants.first(where: { !$0.traits.contains("dark") }) ?? variants.first else { return "" }
         let alt = media.alt ?? ""
         guard light.url.hasPrefix("/") else {
             // Pandoc would download it.
@@ -335,7 +340,7 @@ extension MarkdownRenderer {
             return runsCode(light.url) ? text : "[\(text)](\(Self.destination(light.url)))"
         }
         let scale = light.traits.first { $0.hasSuffix("x") }
-        let darkVariants = media.variants.filter { $0.traits.contains("dark") && $0.url.hasPrefix("/") }
+        let darkVariants = variants.filter { $0.traits.contains("dark") && $0.url.hasPrefix("/") }
         let dark = darkVariants.first { $0.traits.first { $0.hasSuffix("x") } == scale } ?? darkVariants.first
         guard let file = file(light.url) else { return Self.escape(alt) }
         return picture(file, dark: dark.flatMap { self.file($0.url) }, alt: alt, alone: alone)
@@ -359,7 +364,7 @@ extension MarkdownRenderer {
     }
 
     private func video(_ video: Block.Video) -> String {
-        guard case .video(let media)? = node.references?[video.identifier], let url = media.url else {
+        guard case .video(let media)? = node.references?[video.identifier], let url = media.url.map(Self.absolute) else {
             warn("the video '\(video.identifier)' is missing")
             return ""
         }
@@ -387,7 +392,18 @@ extension MarkdownRenderer {
             warn("the file '\(file)' is left out, because its path could lead outside the documentation")
             return nil
         }
-        if copy { files.insert(file) }
+        if copy {
+            // Otherwise, Typst would fail on the missing picture.
+            guard let original = archiveFile(file) else {
+                warn("the file \(file) is missing")
+                return nil
+            }
+            if original.isSymbolicLink {
+                warn("\(file) is a symbolic link, which is left out; replace it with the file itself")
+                return nil
+            }
+            files.insert(file)
+        }
         return file
     }
 }
@@ -461,6 +477,7 @@ extension MarkdownRenderer {
             guard isActive, !isUnsafe(url), let address = address(url) else { return text }
             return "[\(text)](\(Self.destination(address)))"
         case .download(let url):
+            let url = Self.absolute(url)
             let text = text ?? Self.escape(url)
             let address = url.hasPrefix("/") ? file(url, copy: false).flatMap(book.address(ofFile:)) : self.address(url)
             guard !isUnsafe(url), let address else { return text }
@@ -482,8 +499,7 @@ extension MarkdownRenderer {
 
     /// Where a link that an author wrote without `doc:` leads, or `nil` if there is no such place in the book or on the web.
     private func address(_ url: String) -> String? {
-        // A book has no scheme for these to use, as a website does.
-        if url.hasPrefix("//") { return "https:" + url }
+        if url.hasPrefix("//") { return Self.absolute(url) }
         let locations = book.locations
         guard let link = locations.localLink(url, from: locations.file(of: path)) else { return url }
         // Relative to the page that the summary belongs to.
@@ -595,6 +611,11 @@ extension MarkdownRenderer {
     /// Text for subscript and superscript, which Pandoc ends at a space unless it is escaped.
     private static func spaceless(_ text: String) -> String {
         escape(text).replacing(/\s/, with: "\\ ")
+    }
+
+    /// A book has no scheme for a URL that starts with `//` to use, as a website does.
+    static func absolute(_ url: String) -> String {
+        url.hasPrefix("//") ? "https:" + url : url
     }
 
     /// Text for a heading, which would end before a `#` at the end.

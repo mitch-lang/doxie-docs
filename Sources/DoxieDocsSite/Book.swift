@@ -52,25 +52,23 @@ struct Book {
         lazy var externalLinks = externalLinks(in: owners.sorted { $0.key < $1.key }.map { $1.pages[$0]! })
 
         var text = try frontMatter(in: directory)
-        var files: [(page: String, archive: Archive, file: String)] = []
+        var files: [(page: String, file: URL)] = []
+        // Only the files in the archive's folders, which are all inside it.
+        var archiveFiles: [URL: [String: URL]] = [:]
         for path in chapters {
             let archive = owners[path]!
+            if archiveFiles[archive.url] == nil { archiveFiles[archive.url] = archive.files() }
+            let available = archiveFiles[archive.url]!
             let node = try decode(RenderNode.self, from: archive.pages[path]!)
-            let renderer = MarkdownRenderer(path: path, node: node, book: index) { externalLinks[$0] }
+            let renderer = MarkdownRenderer(path: path, node: node, book: index, archiveFile: { available[$0] }) { externalLinks[$0] }
             text += "\n" + renderer.render()
             result.warnings += renderer.warnings.map { "\(path): \($0)" }
-            files += renderer.files.sorted().map { (path, archive, $0) }
+            files += renderer.files.sorted().map { (path, available[$0]!) }
         }
         try Data(index.resolvingLinks(in: text).utf8).write(to: directory.appendingPathComponent(Self.fileName))
         try Data(PackageResources.book_css).write(to: directory.appendingPathComponent(Self.styleSheet))
-        var archiveFiles: [URL: [String: URL]] = [:]
-        for (page, archive, file) in files {
-            if archiveFiles[archive.url] == nil { archiveFiles[archive.url] = archive.files() }
-            guard let original = archiveFiles[archive.url]?[file] else {
-                result.warnings.append("\(page): the file \(file) is missing")
-                continue
-            }
-            result.warnings += try copy(original, to: file, in: directory)
+        for (page, file) in files {
+            result.warnings += try copy(file, to: path(of: file, in: owners[page]!.url), in: directory)
         }
         result.warnings += index.brokenLinks()
         result.chapters = chapters.count
@@ -318,9 +316,10 @@ struct Pandoc {
     }
 
     /// The options for both formats. The contents list the chapters and their sections, not every group of topics. With a
-    /// long line in a table, Pandoc would make all columns the same width, unless it counts lines as shorter than they are.
+    /// long line in a table, Pandoc would make all columns the same width, unless it counts lines as shorter than they are. Code
+    /// keeps its tabs, which can matter.
     private var options: [String] {
-        [pandoc.path, Book.fileName, "--from=markdown", "--toc", "--toc-depth=2", "--columns=10000"]
+        [pandoc.path, Book.fileName, "--from=markdown", "--toc", "--toc-depth=2", "--columns=10000", "--preserve-tabs"]
             + (strict ? ["--fail-if-warnings"] : [])
     }
 

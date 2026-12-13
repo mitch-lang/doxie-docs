@@ -20,7 +20,9 @@ private func chapter(
     """
     let node = try JSONDecoder().decode(RenderNode.self, from: Data(json.utf8))
     let book = try book ?? DoxieDocsSiteTests.book()
-    let renderer = MarkdownRenderer(path: "/documentation/kit/page", node: node, book: book) {
+    // All files are in the archive, except those named `missing`.
+    let archiveFile = { (path: String) in path.contains("missing") ? nil : URL(fileURLWithPath: "/archive").appendingPathComponent(path) }
+    let renderer = MarkdownRenderer(path: "/documentation/kit/page", node: node, book: book, archiveFile: archiveFile) {
         $0 == "https://example.com/elsewhere" ? .link(url: $0, title: "Found", content: nil) : nil
     }
     return (book.resolvingLinks(in: renderer.render()), renderer)
@@ -275,6 +277,19 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
             #expect(outside.renderer.files == [])
             #expect(outside.renderer.warnings.first?.hasSuffix("because its path could lead outside the documentation") == true)
         }
+        // Typst would fail on a missing picture.
+        let missing = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(alone)]}]"#,
+                                  references: media("image", ("/images/missing.png", "1x"), extra: #""alt": "A", "#))
+        #expect(missing.markdown.hasSuffix("\nA\n"))
+        #expect(missing.renderer.warnings == ["the file images/missing.png is missing"])
+        let missingDark = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(alone)]}]"#,
+                                      references: media("image", ("/images/l.png", "1x"), ("/images/missing.png", "1x dark")))
+        #expect(missingDark.markdown.hasSuffix("\n![](images/l.png)\\ \n"))
+        #expect(missingDark.renderer.files == ["images/l.png"])
+
+        // A book has no scheme for these to use.
+        #expect(try markdown(alone, references: media("image", ("//example.com/a.png", "1x"))) == "[https://example.com/a.png](https://example.com/a.png)\n")
+
         let darkOutside = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(alone)]}]"#,
                                       references: media("image", ("/images/l.png", "1x"), ("/images/./d.png", "1x dark")))
         #expect(darkOutside.markdown.hasSuffix("\n![](images/l.png)\\ \n"))

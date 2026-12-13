@@ -73,6 +73,14 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     #expect(isIgnored("Sources/site/S.swift", in: part) == false)
 }
 
+/// A rule for some of the files in an output is not enough.
+@Test func rulesForSomeFiles() throws {
+    let root = try directory(["Docs.docc/Docs.md": "", ".gitignore": "*.html\n*.symbols.json\n"])
+    try git("init", "--quiet", in: root)
+    #expect(try Starter(root: root).create() == [".gitignore", "doxie.yml"])
+    #expect(try text(root.appendingPathComponent(".gitignore")) == "*.html\n*.symbols.json\n/site/\n/book/\n")
+}
+
 /// A directory with the name of an output, which dxd did not make, could contain documentation.
 @Test func documentationInADirectoryNamedBook() throws {
     let root = try directory(["book/Guide.docc/Guide.md": ""])

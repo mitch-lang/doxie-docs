@@ -34,7 +34,7 @@ private func guide(_ files: [String: String] = [:]) -> [String: String] {
         - <doc:Middle>
         """,
         "Guide.docc/Middle.md": "# Middle & more\n\nThe middle.\n\n## A heading\n\nSee <doc:Deep#Größe-C++> and <doc:Guide>.\n\n## Topics\n\n- <doc:Deep>\n",
-        "Guide.docc/Deep.md": "# Deep\n\nFar down.\n\n## Größe C++\n\nBack to <doc:Middle#A-heading>.\n\n```swift\nlet a = 1 // one\n```\n",
+        "Guide.docc/Deep.md": "# Deep\n\nFar down.\n\n## Größe C++\n\nBack to <doc:Middle#A-heading>.\n\n```swift\nlet a =\t1 // one\n```\n",
         "Guide.docc/picture.svg": svg("white"), "Guide.docc/picture~dark.svg": svg("black"),
     ].merging(files) { $1 }
 }
@@ -159,10 +159,10 @@ private func brokenLinks(in markdown: String) -> [String] {
     #expect(try buildBook(root, options: .init(epub: true), path: path, strict: false).pages == 3)
     // With --strict, a warning from Pandoc, such as about a missing picture, fails the build too.
     #expect(try text(URL(fileURLWithPath: log)) == """
-    pandoc book.md --from=markdown --toc --toc-depth=2 --columns=10000 --fail-if-warnings --output=book.epub
-    pandoc book.md --from=markdown --toc --toc-depth=2 --columns=10000 --fail-if-warnings --pdf-engine=typst --output=book.pdf
+    pandoc book.md --from=markdown --toc --toc-depth=2 --columns=10000 --preserve-tabs --fail-if-warnings --output=book.epub
+    pandoc book.md --from=markdown --toc --toc-depth=2 --columns=10000 --preserve-tabs --fail-if-warnings --pdf-engine=typst --output=book.pdf
     typst: \(path)/typst
-    pandoc book.md --from=markdown --toc --toc-depth=2 --columns=10000 --output=book.epub
+    pandoc book.md --from=markdown --toc --toc-depth=2 --columns=10000 --preserve-tabs --output=book.epub
 
     """)
 
@@ -224,10 +224,9 @@ private func brokenLinks(in markdown: String) -> [String] {
     try FileManager.default.removeItem(at: images)
     try FileManager.default.createSymbolicLink(at: images, withDestinationURL: root.appendingPathComponent("private"))
     let outcome = try buildBook(root, "docs:\n  - archive: Guide.doccarchive\n", path: tools([:]), strict: false)
-    #expect(outcome.warnings.filter { $0.contains("picture") } == [
-        "/documentation/guide: the file images/Guide/picture.svg is missing", "/documentation/guide: the file images/Guide/picture~dark.svg is missing",
-    ])
+    #expect(outcome.warnings.filter { $0.contains("picture") } == ["/documentation/guide: the file images/Guide/picture.svg is missing"])
     #expect(try !files(in: root.appendingPathComponent("book")).contains { $0.hasPrefix("images/") })
+    #expect(try !text(root.appendingPathComponent("book/book.md")).contains("images/"))
 }
 
 /// Pages of symbols are only chapters if asked for. Otherwise, links to them lead to the website.
@@ -330,6 +329,8 @@ func epub() throws {
     #expect(files.filter { $0.contains("/media/") }.count == 2)
     let css = try files.filter { $0.hasSuffix(".css") }.map { try output(of: ["unzip", "-p", epub, $0], in: book, log: .standardError) }.joined()
     #expect(css.contains("prefers-color-scheme: dark"))
+    // Pandoc would turn the tab in the code into spaces.
+    #expect(xhtml.contains("\t<span"))
     // Pandoc's colors for code are unreadable in dark mode, so the style sheet replaces all of them.
     let colored = Set(xhtml.matches(of: /code span\.([a-z]+) \{ color:/).map { String($0.1) })
     let dark = Set(css.matches(of: /code span\.([a-z]+)/).map { String($0.1) })
@@ -355,5 +356,22 @@ func pdf() throws {
     let broken = try buildBook(root, options: .init(pdf: true), path: path, strict: false)
     #expect(broken.warnings == ["/documentation/guide/deep: there is no heading 'Nothing' on /documentation/guide/middle"])
     #expect(try text(root.appendingPathComponent("book/book.md")).contains("See [nothing](#guide-middle)."))
+    #expect(try Data(contentsOf: root.appendingPathComponent("book/book.pdf")).starts(with: Data("%PDF".utf8)))
+
+    // Typst fails on a missing picture too. DocC copies a symbolic link as it is.
+    let picture = root.appendingPathComponent("Guide.docc/picture.svg")
+    try FileManager.default.moveItem(at: picture, to: root.appendingPathComponent("picture.svg"))
+    try FileManager.default.createSymbolicLink(at: picture, withDestinationURL: root.appendingPathComponent("picture.svg"))
+    let linked = try buildBook(root, options: .init(pdf: true), path: path, strict: false)
+    #expect(linked.warnings.contains("/documentation/guide: images/Guide/picture.svg is a symbolic link, which is left out; replace it with the file itself"))
+    #expect(try Data(contentsOf: root.appendingPathComponent("book/book.pdf")).starts(with: Data("%PDF".utf8)))
+
+    // A picture missing from an archive.
+    try FileManager.default.removeItem(at: picture)
+    try FileManager.default.moveItem(at: root.appendingPathComponent("picture.svg"), to: picture)
+    try run(doccCommand() + ["convert", "Guide.docc", "--output-dir", "Guide.doccarchive"], in: root, log: .standardError)
+    try FileManager.default.removeItem(at: root.appendingPathComponent("Guide.doccarchive/images/Guide/picture.svg"))
+    let missing = try buildBook(root, "docs:\n  - archive: Guide.doccarchive\n", options: .init(pdf: true), path: path, strict: false)
+    #expect(missing.warnings.contains("/documentation/guide: the file images/Guide/picture.svg is missing"))
     #expect(try Data(contentsOf: root.appendingPathComponent("book/book.pdf")).starts(with: Data("%PDF".utf8)))
 }
