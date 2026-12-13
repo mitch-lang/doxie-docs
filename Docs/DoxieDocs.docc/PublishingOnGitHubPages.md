@@ -53,7 +53,8 @@ The address comes from the settings of the repository, so a custom domain works 
 | `config` | The configuration file, if it is not `doxie.yml` at the top of the repository |
 | `strict` | With `true`, a warning such as a broken link fails the build |
 
-If your code builds on Linux, `runs-on: ubuntu-latest` works as well, and costs less in a private repository.
+If `doxie.yml` lists only catalogs and archives, `dxd init` writes `runs-on: ubuntu-latest` instead, because nothing
+has to compile. Linux costs less in a private repository, and works for a `target` as well if your code builds on Linux.
 
 With a version number, the action downloads `dxd`. With a branch or a commit, or on a Linux older than Ubuntu 24.04, it
 compiles `dxd` first, which takes a few minutes.
