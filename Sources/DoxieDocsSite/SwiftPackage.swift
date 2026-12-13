@@ -37,8 +37,36 @@ struct SwiftPackage {
             var isProcessed: Bool
         }
 
+        var declared: DeclaredResources { DeclaredResources(directory: path, resources: declaredResources, excluded: excluded) }
+
         /// Whether `@Snippet` finds code in it.
         var isSwiftModule: Bool { moduleType == "SwiftTarget" && !["test", "snippet"].contains(type) }
+    }
+
+    /// The resources of a target as `Package.swift` declares them, which SwiftPM builds into it.
+    struct DeclaredResources {
+        /// The directory of the target, relative to the package.
+        var directory: String
+        var resources: [Target.DeclaredResource]
+        /// Relative to `directory`.
+        var excluded: [String]
+    }
+
+    /// The resources of the targets, which SwiftPM finds without the dependencies of the package, unlike the rest that `init`
+    /// reads.
+    static func declaredResources(in root: URL, log: FileHandle) throws -> [DeclaredResources] {
+        let manifest = try JSONDecoder().decode(Manifest.self, from: Data(output(of: ["swift", "package", "dump-package"], in: root, log: log).utf8))
+        return manifest.targets.compactMap { target in
+            guard let resources = target.resources, !resources.isEmpty else { return nil }
+            // Where SwiftPM looks for a target without a path.
+            let parents = switch target.type {
+            case "test": ["Tests", "Sources", "Source", "src", "srcs"]
+            case "plugin": ["Plugins"]
+            default: ["Sources", "Source", "src", "srcs"]
+            }
+            let directory = target.path ?? parents.map { "\($0)/\(target.name)" }.first { FileManager.default.fileExists(atPath: root.appendingPathComponent($0).path) }
+            return directory.map { DeclaredResources(directory: $0, resources: resources.map(\.declared), excluded: target.exclude ?? []) }
+        }
     }
 
     private struct Description: Decodable { var targets: [Target] }
@@ -49,6 +77,9 @@ struct SwiftPackage {
 
         struct Target: Decodable {
             var name: String
+            /// Such as `regular` or `test`.
+            var type: String
+            var path: String?
             var exclude: [String]?
             var resources: [Resource]?
 
@@ -58,6 +89,8 @@ struct SwiftPackage {
                 var rule: [String: Options]?
 
                 struct Options: Decodable { init(from decoder: any Decoder) {} }
+
+                var declared: SwiftPackage.Target.DeclaredResource { .init(path: path, isProcessed: rule?["process"] != nil) }
             }
         }
     }
@@ -82,7 +115,7 @@ struct SwiftPackage {
         targets = manifest.targets.compactMap { declared in
             guard var target = described.first(where: { $0.name == declared.name }) else { return nil }
             target.excluded = declared.exclude ?? []
-            target.declaredResources = declared.resources?.map { .init(path: $0.path, isProcessed: $0.rule?["process"] != nil) } ?? []
+            target.declaredResources = declared.resources?.map(\.declared) ?? []
             return target
         }
         emptyTargets = manifest.targets.map(\.name).filter { name in !described.contains { $0.name == name } }

@@ -94,7 +94,11 @@ package struct SiteBuilder {
     /// Writes something new with `write`, and puts it in place of `output` if it has pages.
     private func replace(_ output: URL, with write: (_ new: URL, SwiftPackage?, _ work: URL) throws -> Outcome) throws -> Outcome {
         let package = try needsPackage ? loadPackage() : nil
-        try checkCanReplace(output, package: package)
+        // SwiftPM builds them into the package, also where the documentation does not need it. A manifest that SwiftPM cannot
+        // read builds nothing.
+        let resources = package.map { $0.targets.map(\.declared) }
+            ?? (SwiftPackage.exists(in: root) ? (try? SwiftPackage.declaredResources(in: root, log: log)) ?? [] : [])
+        try checkCanReplace(output, package: package, resources: resources)
         let work = try TemporaryDirectory()
         defer { work.remove() }
         let new = Self.temporarySibling(of: output)
@@ -107,7 +111,7 @@ package struct SiteBuilder {
         let written = try encoder.encode(Self.entries(of: new))
         try Data((Self.marker.content + Self.writtenFiles).utf8 + written + Data("\n".utf8)).write(to: new.appendingPathComponent(Self.marker.name))
         // Building takes a while.
-        try checkCanReplace(output, package: package)
+        try checkCanReplace(output, package: package, resources: resources)
         if let warning = try Self.replace(output, with: new) { outcome.warnings.append(warning) }
         return outcome
     }
@@ -205,7 +209,7 @@ package struct SiteBuilder {
     }
 
     /// A wrong path must not delete somebody's files.
-    private func checkCanReplace(_ output: URL, package: SwiftPackage?) throws {
+    private func checkCanReplace(_ output: URL, package: SwiftPackage?, resources: [SwiftPackage.DeclaredResources]) throws {
         // Such as the file of a snippet that a build reads and then would delete, or code of a target or module in an earlier book.
         // Finding them takes a while in a large package.
         let catalogs = catalogs(with: package)
@@ -227,7 +231,9 @@ package struct SiteBuilder {
         let manifests = ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [])
             .filter { $0.hasPrefix("Package") && $0.hasSuffix(".swift") }.map(root.appendingPathComponent)
         let named: [URL] = [root] + inputs + [configurationFile].compactMap { $0 } + manifests
-        let all: [URL] = named + sources(of: package) + catalogs + shown + code + authored
+        // A module of the package is also a target, with the same files.
+        var checked: Set<String> = []
+        let all = (named + sources(of: package) + catalogs + shown + code + authored).filter { checked.insert($0.standardizedFileURL.path).inserted }
         for input in all where deleted.contains(partOf: input) {
             throw DoxieDocsError("writing to \(output.path) would delete \(input.path); choose another directory")
         }
@@ -236,6 +242,9 @@ package struct SiteBuilder {
         for input in catalogs + archives + [directoryOfTarget(reading: output, in: package)].compactMap({ $0 })
         where input.contains(partOf: output) {
             throw DoxieDocsError("dxd reads the files in \(input.path), so it cannot write to \(output.path); choose another directory")
+        }
+        if let resource = resource(containing: output, in: resources) {
+            throw DoxieDocsError("SwiftPM builds the files in \(resource.path) into the package, so dxd cannot write to \(output.path); choose another directory")
         }
         if let theme = configuration.theme.customDirectory.map(root.appending), theme.contains(partOf: output) {
             throw DoxieDocsError("the files in \(theme.path) are copied to the site, so the site cannot be in there; choose another directory than \(output.path)")
@@ -274,17 +283,28 @@ package struct SiteBuilder {
         return [directory] + entries.filter { (try? $0.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true }
     }
 
-    /// A directory whose files SwiftPM reads for a target, which `output` would be in: a resource that `Package.swift`
-    /// declares, also a directory, all of whose files SwiftPM takes, unless it processes them and the target excludes that part
-    /// of it, or else the directory of the target, unless it is the whole package, or the target excludes that part of it.
+    /// The directory of a target that dxd reads, which `output` would be in, unless it is the whole package, or the target
+    /// excludes that part of it.
     private func directoryOfTarget(reading output: URL, in package: SwiftPackage?) -> URL? {
         for target in package?.targets ?? [] {
             let directory = root.appending(target.path)
+            if !directory.contains(root), directory.contains(partOf: output),
+               !target.excluded.contains(where: { directory.appending($0).contains(partOf: output) }) {
+                return directory
+            }
+        }
+        return nil
+    }
+
+    /// A resource that `output` would be in, also a directory, all of whose files SwiftPM takes, unless it processes them and
+    /// the target excludes that part of it.
+    private func resource(containing output: URL, in resources: [SwiftPackage.DeclaredResources]) -> URL? {
+        for target in resources {
+            let directory = root.appending(target.directory)
             let isExcluded = target.excluded.contains { directory.appending($0).contains(partOf: output) }
-            for resource in target.declaredResources where directory.appending(resource.path).contains(partOf: output) {
+            for resource in target.resources where directory.appending(resource.path).contains(partOf: output) {
                 if !(resource.isProcessed && isExcluded) { return directory.appending(resource.path) }
             }
-            if !directory.contains(root), directory.contains(partOf: output), !isExcluded { return directory }
         }
         return nil
     }

@@ -400,6 +400,11 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
                                    references: media("image", ("/images/missing.png", "1x"), ("/images/d.png", "1x dark")))
         #expect(onlyDark.markdown.hasSuffix("\n![](images/d.png)\\ \n"))
         #expect(onlyDark.renderer.warnings == ["the file images/missing.png is missing"])
+        // Without a file, the description is left.
+        let empty = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(alone)]}]"#,
+                                references: media("image", extra: #""alt": "- A", "#))
+        #expect(empty.markdown.hasSuffix("\n\n\\- A\n"))
+        #expect(empty.renderer.warnings == ["the image 'm' has no file"])
         // An image on the web that could run code is only its description.
         let unsafe = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(alone)]}]"#,
                                  references: media("image", ("javascript:alert(1)", "1x"), extra: #""alt": "A", "#))

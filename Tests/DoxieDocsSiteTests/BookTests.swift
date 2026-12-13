@@ -230,7 +230,11 @@ func booksOutsideTheDocumentation(output: String) throws {
         try builder.buildBook(to: output, strict: false, options: .init(), path: tools([:]), isRoot: false)
     }
     let message = "\(try #require(error))"
-    #expect(message.contains(/dxd reads the files in \S*\/(Sources\/Kit|Assets\/Images), so it cannot write/))
+    if target == "." {
+        #expect(message.contains(/SwiftPM builds the files in \S*\/Assets\/Images into the package, so dxd cannot write/))
+    } else {
+        #expect(message.contains(/dxd reads the files in \S*\/Sources\/Kit, so it cannot write/))
+    }
     #expect(!FileManager.default.fileExists(atPath: output.path))
     // Next to the resources is fine, where they are not in the directory of a target.
     if target == "." {
@@ -240,15 +244,18 @@ func booksOutsideTheDocumentation(output: String) throws {
     }
 }
 
-/// SwiftPM leaves out what a target excludes from a directory that it processes, but copies all of one that it copies.
-@Test(arguments: ["copy", "process"]) func booksInExcludedResources(rule: String) throws {
+/// SwiftPM leaves out what a target excludes from a directory that it processes, but copies all of one that it copies. It builds
+/// them into the package, also where the documentation does not need it.
+@Test(arguments: ["copy", "process"], [true, false]) func booksInExcludedResources(rule: String, documentsTarget: Bool) throws {
     let target = ".target(name: \"Kit\", exclude: [\"Assets/book\"], resources: [.\(rule)(\"Assets\")])"
     let root = try directory(guide([
         "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [\(target)])\n",
         "Sources/Kit/Kit.swift": "public struct Box {}\n",
         "Sources/Kit/Assets/logo.txt": "Logo\n",
     ]))
-    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n  - target: Kit\n  - catalog: Guide.docc\n"))
+    let documented = documentsTarget ? "  - target: Kit\n" : ""
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n\(documented)  - catalog: Guide.docc\n"))
+    #expect(builder.needsPackage == documentsTarget)
     let output = root.appendingPathComponent("Sources/Kit/Assets/book")
     if rule == "process" {
         #expect(try builder.buildBook(to: output, strict: false, options: .init(), path: tools([:]), isRoot: false).errors == [])
@@ -257,7 +264,7 @@ func booksOutsideTheDocumentation(output: String) throws {
         let error = #expect(throws: (any Error).self) {
             try builder.buildBook(to: output, strict: false, options: .init(), path: tools([:]), isRoot: false)
         }
-        #expect("\(try #require(error))".contains(/dxd reads the files in \S*\/Sources\/Kit\/Assets, so it cannot write/))
+        #expect("\(try #require(error))".contains(/SwiftPM builds the files in \S*\/Sources\/Kit\/Assets into the package, so dxd cannot write/))
     }
 }
 

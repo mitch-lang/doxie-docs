@@ -433,6 +433,10 @@ extension MarkdownRenderer {
             warn("the image '\(identifier)' is missing")
             return ""
         }
+        if media.variants.isEmpty {
+            warn("the image '\(identifier)' has no file")
+            return alone ? Self.guarded(Self.escape(media.alt ?? "")) : Self.escape(media.alt ?? "")
+        }
         return image(media, alone: alone)
     }
 
