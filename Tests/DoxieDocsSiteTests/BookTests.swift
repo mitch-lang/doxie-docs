@@ -295,6 +295,55 @@ func booksOutsideTheDocumentation(output: String) throws {
     #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Sources/Kit/Assets/book").path))
 }
 
+/// dxd replaces a symbolic link with a directory, where the link is, which can be in resources that the place it leads to is not.
+@Test(arguments: [true, false]) func booksInPlaceOfLinksToExcludedDirectories(documentsTarget: Bool) throws {
+    let target = ".target(name: \"Kit\", exclude: [\"Excluded\"], resources: [.process(\"Assets\")])"
+    let root = try directory(guide([
+        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [\(target)])\n",
+        "Sources/Kit/Kit.swift": "public struct Box {}\n",
+        "Sources/Kit/Assets/logo.txt": "Logo\n",
+        "Sources/Kit/Excluded/notes.txt": "Notes\n",
+    ]))
+    try FileManager.default.createDirectory(at: root.appendingPathComponent("Sources/Kit/Excluded/empty"), withIntermediateDirectories: false)
+    try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("Sources/Kit/Assets/book").path, withDestinationPath: "../Excluded/empty")
+    let documented = documentsTarget ? "  - target: Kit\n" : ""
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n\(documented)  - catalog: Guide.docc\n"))
+    let error = #expect(throws: (any Error).self) {
+        try builder.buildBook(to: root.appendingPathComponent("Sources/Kit/Assets/book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
+    }
+    let message = "\(try #require(error))"
+    if documentsTarget {
+        #expect(message.contains(/dxd reads the files in \S*\/Sources\/Kit, so it cannot write/))
+    } else {
+        #expect(message.contains(/SwiftPM builds the files in \S*\/Sources\/Kit\/Assets into the package/))
+    }
+    #expect(root.appendingPathComponent("Sources/Kit/Assets/book").isSymbolicLink)
+}
+
+/// Without the resources of the package, dxd cannot tell whether an output in it is one of them.
+@Test func booksInPackagesThatSwiftPMCannotRead() throws {
+    let root = try directory(guide(["Package.swift": "// swift-tools-version: 6.0\nThis is not Swift.\n"]))
+    let error = #expect(throws: (any Error).self) { try buildBook(root) }
+    #expect("\(try #require(error))".contains(/dxd cannot tell whether \S*\/book is in the resources of a target, as SwiftPM cannot read Package.swift/))
+    #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("book").path))
+    // Outside the package, it cannot be.
+    let outside = try directory(["notes.txt": "Notes\n"]).appendingPathComponent("book")
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n  - catalog: Guide.docc\n"))
+    #expect(try builder.buildBook(to: outside, strict: true, options: .init(), path: tools(["mmdc": mmdc]), isRoot: false).pages == 3)
+}
+
+/// A book is new in dxd 0.3, so an output with a marker from before, which does not list what dxd wrote, is a website, to which
+/// somebody may have added files.
+@Test func booksDoNotReplaceOutputsFromBefore() throws {
+    let root = try directory(guide(["book/.doxiedocs": "dxd created this directory, and replaces it with each build.\n", "book/notes.txt": "Notes\n"]))
+    let error = #expect(throws: (any Error).self) { try buildBook(root) }
+    #expect("\(try #require(error))".contains("book is from a dxd before 0.3, which did not list the files that it wrote"))
+    #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("book/notes.txt").path))
+    // A website replaces it, as before.
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n  - catalog: Guide.docc\n"))
+    #expect(try builder.build(to: root.appendingPathComponent("book"), strict: false).pages == 3)
+}
+
 /// SwiftPM finds the only target of a kind also right in `Sources`, without a directory of its own.
 @Test func booksInResourcesOfALoneTarget() throws {
     let root = try directory(guide([

@@ -68,7 +68,8 @@ package struct SiteBuilder {
     ) throws -> Outcome {
         // Building takes a while, so a missing program should stop it before.
         let pandoc = options.epub || options.pdf ? try Pandoc(pdf: options.pdf, strict: strict, path: path) : nil
-        return try replace(output) { new, package, work in
+        // A book is new in dxd 0.3, so an output from before could only be a website, to which somebody may have added files.
+        return try replace(output, needsList: true) { new, package, work in
             var outcome = Outcome()
             let archives = try build(in: work, package: package, strict: strict, outcome: &outcome)
             if !outcome.errors.isEmpty { return outcome }
@@ -92,13 +93,27 @@ package struct SiteBuilder {
     }
 
     /// Writes something new with `write`, and puts it in place of `output` if it has pages.
-    private func replace(_ output: URL, with write: (_ new: URL, SwiftPackage?, _ work: URL) throws -> Outcome) throws -> Outcome {
+    ///
+    /// - Parameter needsList: Whether `output` can be replaced only if its marker lists what dxd wrote, which one from before
+    ///   dxd 0.3 does not.
+    private func replace(
+        _ output: URL, needsList: Bool = false, with write: (_ new: URL, SwiftPackage?, _ work: URL) throws -> Outcome
+    ) throws -> Outcome {
         let package = try needsPackage ? loadPackage() : nil
-        // SwiftPM builds them into the package, also where the documentation does not need it. A manifest that SwiftPM cannot
-        // read builds nothing.
-        let resources = package.map { $0.targets.map(\.declared) }
-            ?? (SwiftPackage.exists(in: root) ? (try? SwiftPackage.declaredResources(in: root, log: log)) ?? [] : [])
-        try checkCanReplace(output, package: package, resources: resources)
+        // SwiftPM builds them into the package, also where the documentation does not need it.
+        var resources = package?.targets.map(\.declared) ?? []
+        if package == nil, SwiftPackage.exists(in: root) {
+            do {
+                resources = try SwiftPackage.declaredResources(in: root, log: log)
+            } catch {
+                // The targets are in the package.
+                if root.contains(partOf: output) {
+                    throw DoxieDocsError("dxd cannot tell whether \(output.path) is in the resources of a target, as SwiftPM cannot read Package.swift: \(error); fix it, or choose a directory outside \(root.path)")
+                }
+            }
+        }
+        let checkCanReplace = { try self.checkCanReplace(output, package: package, resources: resources, needsList: needsList) }
+        try checkCanReplace()
         let work = try TemporaryDirectory()
         defer { work.remove() }
         let new = Self.temporarySibling(of: output)
@@ -111,7 +126,7 @@ package struct SiteBuilder {
         let written = try encoder.encode(Self.entries(of: new))
         try Data((Self.marker.content + Self.writtenFiles).utf8 + written + Data("\n".utf8)).write(to: new.appendingPathComponent(Self.marker.name))
         // Building takes a while.
-        try checkCanReplace(output, package: package, resources: resources)
+        try checkCanReplace()
         if let warning = try Self.replace(output, with: new) { outcome.warnings.append(warning) }
         return outcome
     }
@@ -209,7 +224,7 @@ package struct SiteBuilder {
     }
 
     /// A wrong path must not delete somebody's files.
-    private func checkCanReplace(_ output: URL, package: SwiftPackage?, resources: [SwiftPackage.DeclaredResources]) throws {
+    private func checkCanReplace(_ output: URL, package: SwiftPackage?, resources: [SwiftPackage.DeclaredResources], needsList: Bool) throws {
         // Such as the file of a snippet that a build reads and then would delete, or code of a target or module in an earlier book.
         // Finding them takes a while in a large package.
         let catalogs = catalogs(with: package)
@@ -257,6 +272,9 @@ package struct SiteBuilder {
         guard Self.canReplace(output) else {
             throw DoxieDocsError("\(output.path) already exists, and dxd did not create it; choose another directory, or delete it")
         }
+        if needsList, let marker = Self.readMarker(in: output), marker.written == nil {
+            throw DoxieDocsError("\(output.path) is from a dxd before 0.3, which did not list the files that it wrote, so it could delete some that somebody added; choose another directory, or delete it")
+        }
         if let added = Self.addedEntry(in: output) {
             throw DoxieDocsError("dxd did not write \(output.appendingPathComponent(added).path), which it would delete; move it, or delete \(output.path)")
         }
@@ -295,9 +313,7 @@ package struct SiteBuilder {
     private func directoryOfTarget(reading output: URL, in package: SwiftPackage?) -> URL? {
         for target in package?.targets ?? [] {
             let directory = root.appending(target.path)
-            // Where the output is, as a symbolic link in an excluded directory can lead elsewhere.
-            if !directory.contains(root), directory.contains(partOf: output),
-               !target.excluded.contains(where: { directory.appending($0).contains(output) }) {
+            if !directory.contains(root), directory.contains(partOf: output), !Self.isExcluded(output, by: target.excluded, in: directory) {
                 return directory
             }
         }
@@ -309,13 +325,20 @@ package struct SiteBuilder {
     private func resource(containing output: URL, in resources: [SwiftPackage.DeclaredResources]) -> URL? {
         for target in resources {
             let directory = root.appending(target.directory)
-            // Where the output is, as a symbolic link in an excluded directory can lead elsewhere.
-            let isExcluded = target.excluded.contains { directory.appending($0).contains(output) }
+            let isExcluded = Self.isExcluded(output, by: target.excluded, in: directory)
             for resource in target.resources where directory.appending(resource.path).contains(partOf: output) {
                 if !(resource.isProcessed && isExcluded) { return directory.appending(resource.path) }
             }
         }
         return nil
+    }
+
+    /// Whether the directory that replaces `output` will be in a part of a target that it excludes. That is where the output is,
+    /// as a symbolic link in an excluded directory can lead elsewhere, but where a symbolic link to it is, which dxd replaces.
+    private static func isExcluded(_ output: URL, by excluded: [String], in directory: URL) -> Bool {
+        let output = output.standardizedFileURL
+        let place = output.deletingLastPathComponent().realComponents + [output.lastPathComponent]
+        return excluded.contains { place.starts(with: directory.appending($0).realComponents) }
     }
 
     /// Whether `directory` is missing, empty, or one that dxd made.
