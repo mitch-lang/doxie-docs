@@ -171,6 +171,8 @@ final class BookIndex {
     private var ids: [String: String] = [:]
     private var taken: Set<String> = []
     private var written: Set<String> = []
+    /// The anchors of the headings on each page, as the website gives them.
+    private var anchors: [String: Set<String>] = [:]
     /// A link to `Top` leads to the top of the page if there is no such heading.
     private var links: [(id: String, page: String, target: String, isTop: Bool)] = []
     /// Stands for the ID of a heading in a link until all chapters are written. Typst fails on a link to a heading that the
@@ -208,7 +210,7 @@ final class BookIndex {
         guard chapters.contains(page) else { return nil }
         // Without a name, a browser goes to the top of the page, and with `top` too, unless there is such a heading.
         guard let anchor, !anchor.isEmpty else { return id(page, anchor: nil) }
-        links.append((id(page, anchor: anchor), source, page, anchor.lowercased() == "top"))
+        links.append((id(page, anchor: Self.anchor(anchor)), source, page, anchor.lowercased() == "top"))
         return placeholder + String(links.count - 1) + "-"
     }
 
@@ -221,13 +223,31 @@ final class BookIndex {
         }
     }
 
-    /// The ID of a chapter, or of a heading in it. DocC gives headings with the same text the same anchor, but an ID has to be
-    /// unique, so the second one gets another ID.
+    /// The ID of a chapter, or of a heading in it. DocC gives headings with the same text the same anchor, so the second one
+    /// gets `-2` at the end, as on the website, and a link can lead there.
+    ///
+    /// - Parameter anchor: Without percent encoding.
     func heading(on page: String, anchor: String?) -> String {
-        var id = id(page, anchor: anchor)
-        if written.contains(id) { id = unique(id) }
+        guard let anchor else {
+            let id = id(page, anchor: nil)
+            written.insert(id)
+            return id
+        }
+        let base = Self.anchor(anchor)
+        var unique = base
+        var count = 1
+        while !anchors[page, default: []].insert(unique).inserted {
+            count += 1
+            unique = "\(base)-\(count)"
+        }
+        let id = id(page, anchor: unique)
         written.insert(id)
         return id
+    }
+
+    /// An anchor as the website gives it.
+    private static func anchor(_ anchor: String) -> String {
+        anchor.replacing(/\s+/, with: "-")
     }
 
     /// The address of a page on the website, if `site_url` says where that is.

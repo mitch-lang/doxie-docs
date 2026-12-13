@@ -116,25 +116,32 @@ extension MarkdownRenderer {
         _ sections: [RenderNode.LinkSection]?, title: String, anchor: String,
         condition: KeyPath<RenderNode.Conformance, [Inline]> = \.availabilityPrefix
     ) -> [String] {
-        var chunks: [String] = []
-        for section in sections ?? [] {
-            guard let list = links(section.identifiers, style: "list", condition: condition) else { continue }
+        let listed = (sections ?? []).compactMap { section in
+            links(section.identifiers, style: "list", condition: condition).map { (section, $0) }
+        }
+        guard !listed.isEmpty else { return [] }
+        // In the order of the website, which numbers headings with the same anchor.
+        var chunks = [heading(2, title, anchor: anchor)]
+        for (section, list) in listed {
             if let title = section.title { chunks.append(heading(3, title, anchor: section.anchor ?? title)) }
             if let abstract = section.abstract { chunks.append(paragraph(abstract)) }
             chunks.append(blocks(section.discussion?.content ?? []))
             chunks.append(list)
         }
-        return chunks.isEmpty ? [] : [heading(2, title, anchor: anchor)] + chunks
+        return chunks
     }
 
-    /// - Returns: `nil` if none of the pages is in the book or on the website.
+    /// - Parameter keepsAll: Whether to list the pages that are neither in the book nor on the website too, as text. An author
+    ///   chose them, and DocC chose those of a group of topics.
+    /// - Returns: `nil` if none of the pages is listed.
     private func links(
-        _ identifiers: [String], style: String, condition prefix: KeyPath<RenderNode.Conformance, [Inline]> = \.availabilityPrefix
+        _ identifiers: [String], style: String, condition prefix: KeyPath<RenderNode.Conformance, [Inline]> = \.availabilityPrefix,
+        keepsAll: Bool = false
     ) -> String? {
         let items = identifiers.compactMap { identifier -> String? in
             guard case .topic(let topic)? = node.references?[identifier] else { return Self.guarded(link(identifier)) }
             let page = String(topic.url.prefix { $0 != "#" })
-            if book.hasPage(page), book.link(to: page, anchor: nil, from: path) == nil, book.address(of: page, anchor: nil) == nil {
+            if !keepsAll, book.hasPage(page), book.link(to: page, anchor: nil, from: path) == nil, book.address(of: page, anchor: nil) == nil {
                 return nil
             }
             // The list shows what distinguishes overloads: the parameter types, which are not part of the title.
@@ -198,7 +205,7 @@ extension MarkdownRenderer {
             // A book cannot hide the content of the other tabs.
             return Self.join(tabs.flatMap { ["**\(Self.escape($0.title))**", blocks($0.content)] })
         case .links(let links):
-            return self.links(links.items, style: links.style) ?? ""
+            return self.links(links.items, style: links.style, keepsAll: true) ?? ""
         case .video(let video):
             return self.video(video)
         case .small(let content):
@@ -370,11 +377,15 @@ extension MarkdownRenderer {
         }
         // A book cannot play it, but can show its first picture, and lead to the website.
         var chunks: [String] = []
-        if let poster = media.poster, case .image(let image)? = node.references?[poster] { chunks.append(self.image(image, alone: true)) }
+        if let poster = media.poster, case .image(let image)? = node.references?[poster] {
+            // Nothing if the picture is missing, and has no description.
+            let picture = self.image(image, alone: true)
+            if !picture.isEmpty { chunks.append(picture) }
+        }
         let address = url.hasPrefix("/") ? file(url, copy: false).flatMap(book.address(ofFile:)) : url
         if let address, !runsCode(address) { chunks.append("[\(Self.escape(media.alt ?? "Video"))](\(Self.destination(address)))") }
         if chunks.isEmpty {
-            warn("the video '\(video.identifier)' has no poster, and the book cannot lead to it without 'site_url'")
+            warn("the book shows neither a poster of the video '\(video.identifier)' nor a link to it on the website")
             if let alt = media.alt { chunks.append(Self.guarded(Self.escape(alt))) }
         }
         chunks.append(caption(video.metadata) ?? "")
@@ -383,27 +394,25 @@ extension MarkdownRenderer {
 
     /// - Parameters:
     ///   - url: The path of a file in the archive.
-    ///   - copy: Whether the book needs the file.
-    /// - Returns: The path in the book and in the archive, or `nil` if it could lead elsewhere. Pandoc reads the files that the
-    ///   book shows, and an archive can come from somebody else.
+    ///   - copy: Whether the book needs the file, or only leads to it on the website.
+    /// - Returns: The path in the book and in the archive, or `nil` if it could lead elsewhere, or if the archive does not have
+    ///   it. Pandoc reads the files that the book shows, and an archive can come from somebody else. Typst fails on a missing
+    ///   picture, and the website leaves out what the archive does not have.
     private func file(_ url: String, copy: Bool = true) -> String? {
         let file = String((url.removingPercentEncoding ?? url).drop { $0 == "/" })
         guard !file.split(separator: "/", omittingEmptySubsequences: false).contains(where: { ["", ".", ".."].contains($0) }) else {
             warn("the file '\(file)' is left out, because its path could lead outside the documentation")
             return nil
         }
-        if copy {
-            // Otherwise, Typst would fail on the missing picture.
-            guard let original = archiveFile(file) else {
-                warn("the file \(file) is missing")
-                return nil
-            }
-            if original.isSymbolicLink {
-                warn("\(file) is a symbolic link, which is left out; replace it with the file itself")
-                return nil
-            }
-            files.insert(file)
+        guard let original = archiveFile(file) else {
+            warn("the file \(file) is missing")
+            return nil
         }
+        if original.isSymbolicLink {
+            warn("\(file) is a symbolic link, which is left out; replace it with the file itself")
+            return nil
+        }
+        if copy { files.insert(file) }
         return file
     }
 }
@@ -630,12 +639,12 @@ extension MarkdownRenderer {
 
     private static let fileCharacters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~/")
 
-    /// The URL of a link or an image, which cannot contain spaces or unbalanced parentheses.
+    /// The URL of a link or an image, which cannot contain spaces or unbalanced parentheses. In a table, `|` would end a cell.
     static func destination(_ url: String) -> String {
         var result = ""
         for character in url.unicodeScalars {
             switch character {
-            case " ", "(", ")", "<", ">", "\\", "\"": result += String(format: "%%%02X", character.value)
+            case " ", "(", ")", "<", ">", "\\", "\"", "|": result += String(format: "%%%02X", character.value)
             case _ where character.value < 0x20: result += String(format: "%%%02X", character.value)
             default: result.unicodeScalars.append(character)
             }

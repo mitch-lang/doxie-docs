@@ -307,7 +307,22 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         let bare = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(video)]}]"#,
                                references: media("video", ("/videos/l.mp4", "1x"), extra: #""alt": "1. b", "#))
         #expect(bare.markdown.hasSuffix("\n1\\. b\n\n[a]{.caption}\n"))
-        #expect(bare.renderer.warnings == ["the video 'm' has no poster, and the book cannot lead to it without 'site_url'"])
+        #expect(bare.renderer.warnings == ["the book shows neither a poster of the video 'm' nor a link to it on the website"])
+
+        // A missing poster, or a missing video, which the website leaves out.
+        let lostPoster = media("video", ("/videos/l.mp4", "1x"), extra: #""alt": "b", "poster": "p", "#)
+            + ", " + media("image", ("/images/missing.png", "1x")).replacing("\"m\"", with: "\"p\"")
+        let posterless = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(video)]}]"#, references: lostPoster)
+        #expect(posterless.markdown.hasSuffix("\nb\n\n[a]{.caption}\n"))
+        #expect(posterless.renderer.warnings == [
+            "the file images/missing.png is missing", "the book shows neither a poster of the video 'm' nor a link to it on the website",
+        ])
+        let lost = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(video)]}]"#,
+                               references: media("video", ("/videos/missing.mp4", "1x"), extra: #""alt": "b", "#), book: book(siteURL: "https://example.org/kit"))
+        #expect(lost.markdown.hasSuffix("\nb\n\n[a]{.caption}\n"))
+        #expect(lost.renderer.warnings == [
+            "the file videos/missing.mp4 is missing", "the book shows neither a poster of the video 'm' nor a link to it on the website",
+        ])
     }
 
     @Test func links() throws {
@@ -329,6 +344,23 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
             == "[Title \\<s>](https://example.org/kit/documentation/kit/symbol/#a-b)\n")
         let missing = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(link("g"))]}]"#, references: topic("g", "/documentation/kit/gone"))
         #expect(missing.renderer.warnings == ["there is no page for the link to '/documentation/kit/gone'"])
+
+        // In a table, `|` would end a cell.
+        #expect(MarkdownRenderer.destination("https://example.org/a|b") == "https://example.org/a%7Cb")
+
+        // An author chose these pages, so the list keeps them, as text if they are neither in the book nor on the website.
+        let chosen = #"{"type": "links", "style": "list", "items": ["s", "o"]}"#
+        #expect(try markdown(chosen, references: [symbol, topic("o", "/documentation/kit/other")].joined(separator: ","))
+            == "-   Title \\<s>\n-   [Title \\<o>](#kit-other)\n")
+
+        // The website leaves out a download that the archive does not have.
+        func download(_ url: String) -> String { #""d": {"type": "download", "identifier": "d", "url": "\#(url)"}"# }
+        #expect(try markdown(link("d"), references: download("/downloads/a.zip"), book: book(siteURL: "https://example.org/kit"))
+            == "[/downloads/a.zip](https://example.org/kit/downloads/a.zip)\n")
+        let lost = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(link("d"))]}]"#,
+                               references: download("/downloads/missing.zip"), book: book(siteURL: "https://example.org/kit"))
+        #expect(lost.markdown.hasSuffix("\n/downloads/missing.zip\n"))
+        #expect(lost.renderer.warnings == ["the file downloads/missing.zip is missing"])
     }
 
     @Test func linksWithoutDoc() throws {
@@ -371,6 +403,34 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
                              references: [topic("o", "/documentation/kit/other#top"), topic("p", "/documentation/kit/page#Top")].joined(separator: ","), book: topBook)
             == "[Title \\<o>](#kit-other)\n\n[Title \\<p>](#kit-page--top)\n\n## Top {#kit-page--top}\n")
         #expect(topBook.brokenLinks() == [])
+
+        // As on the website, the second heading with the same anchor gets `-2`, and an anchor has no spaces.
+        let example = #"{"type": "heading", "level": 2, "text": "Example", "anchor": "Example"}"#
+        let spaced = #"{"type": "heading", "level": 2, "text": "A b"}"#
+        let twice = try DoxieDocsSiteTests.book()
+        #expect(try markdown([link("p"), example, example, spaced, link("q"), link("r")].joined(separator: ","), references: [
+            topic("p", "/documentation/kit/page#Example-2"), topic("q", "/documentation/kit/page#Example"), topic("r", "/documentation/kit/page#A%20b"),
+        ].joined(separator: ","), book: twice) == """
+            [Title \\<p>](#kit-page--example-2)
+
+            ## Example {#kit-page--example}
+
+            ## Example {#kit-page--example-2}
+
+            ## A b {#kit-page--a-b}
+
+            [Title \\<q>](#kit-page--example)
+
+            [Title \\<r>](#kit-page--a-b)
+
+            """)
+        #expect(twice.brokenLinks() == [])
+    }
+
+    /// The website numbers headings with the same anchor in this order.
+    @Test func topicGroupWithTheAnchorOfItsSection() throws {
+        let (text, _) = try chapter(#""topicSections": [{"title": "Topics", "anchor": "topics", "identifiers": ["o"]}]"#, references: topic("o", "/documentation/kit/other"))
+        #expect(text.contains("## Topics {#kit-page--topics}\n\n### Topics {#kit-page--topics-2}\n"))
     }
 
     @Test func topicGroups() throws {
