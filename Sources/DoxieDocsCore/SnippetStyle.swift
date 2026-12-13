@@ -26,11 +26,12 @@ package struct SnippetStyle: Equatable, Sendable {
     /// The byte ranges to leave out of `node`, which is part of the file behind `utf8`: the keywords and parentheses of
     /// each hidden modifier, with the spaces after each. Line breaks and comments, even inside `private(set)`, stay, so
     /// every line keeps its number. A modifier that does not parse is shown as it is.
-    func omissions(in node: some SyntaxProtocol, utf8: [UInt8]) -> [Range<Int>] {
+    /// - Parameter range: Only the code in these bytes is shown. By default all of `node`.
+    func omissions(in node: some SyntaxProtocol, utf8: [UInt8], within range: Range<Int>? = nil) -> [Range<Int>] {
         if hiddenAccessLevels.isEmpty { return [] }
-        let collector = ModifierCollector(names: hiddenAccessLevels)
-        collector.walk(node)
-        return collector.modifiers.filter { !$0.hasError }.flatMap { modifier in
+        var modifiers: [DeclModifierSyntax] = []
+        collect(Syntax(node), within: range, into: &modifiers)
+        return modifiers.filter { !$0.hasError }.flatMap { modifier in
             [modifier.name, modifier.detail?.leftParen, modifier.detail?.detail, modifier.detail?.rightParen].compactMap { $0 }.map { token in
                 var end = token.endPositionBeforeTrailingTrivia.utf8Offset
                 while end < utf8.count, [UInt8(ascii: " "), UInt8(ascii: "\t")].contains(utf8[end]) { end += 1 }
@@ -57,18 +58,18 @@ struct FileLines {
     var shown: [String]
 }
 
-private final class ModifierCollector: SyntaxVisitor {
-    let names: Set<String>
-    private(set) var modifiers: [DeclModifierSyntax] = []
-
-    init(names: Set<String>) {
-        self.names = names
-        super.init(viewMode: .sourceAccurate)
-    }
-
-    override func visit(_ node: DeclModifierSyntax) -> SyntaxVisitorContinueKind {
-        if names.contains(node.name.text) { modifiers.append(node) }
-        return .skipChildren
+extension SnippetStyle {
+    /// Finds the hidden modifiers in `node`, without entering what lies outside `range`, such as the body of a type
+    /// whose signature is shown.
+    private func collect(_ node: Syntax, within range: Range<Int>?, into modifiers: inout [DeclModifierSyntax]) {
+        if let modifier = node.as(DeclModifierSyntax.self) {
+            if hiddenAccessLevels.contains(modifier.name.text) { modifiers.append(modifier) }
+            return
+        }
+        for child in node.children(viewMode: .sourceAccurate) where !child.is(TokenSyntax.self) {
+            if let range, child.endPosition.utf8Offset <= range.lowerBound || child.position.utf8Offset >= range.upperBound { continue }
+            collect(child, within: range, into: &modifiers)
+        }
     }
 }
 

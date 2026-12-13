@@ -90,7 +90,8 @@ struct Declaration {
         while start > 0, [UInt8(ascii: " "), UInt8(ascii: "\t")].contains(file.utf8[start - 1]) { start -= 1 }
         if start > 0, file.utf8[start - 1] != UInt8(ascii: "\n") { start = range.lowerBound }
 
-        let lines = try style.lines(of: file.utf8, start..<range.upperBound, omitting: style.omissions(in: node, utf8: file.utf8))
+        let selected = start..<range.upperBound
+        let lines = try style.lines(of: file.utf8, selected, omitting: style.omissions(in: node, utf8: file.utf8, within: selected))
         let trimmed = { (lines: [String]) in lines.map { String($0.reversed().drop(while: \.isWhitespace).reversed()) }[...] }
         let raw = trimmed(lines.raw)
         let shown = lines.shown == lines.raw ? raw : trimmed(lines.shown)

@@ -13,8 +13,10 @@ package final class Generator {
     private let links: SourceLinks?
     private let style: SnippetStyle
     private lazy var index = Result { () throws(DoxieDocsError) in try SymbolIndex(modules: modules, sources: sources, root: root) }
-    /// Like the index, the files that articles show are read once.
-    private var files: [URL: FileLines] = [:]
+    /// The files that articles showed last, so that several excerpts of one file read and parse it once. Only a few
+    /// are kept, however many files the articles show.
+    private var recentFiles: [(url: URL, lines: FileLines)] = []
+    private static let recentFileLimit = 8
 
     /// - Parameters:
     ///   - root: The directory that file paths in articles are relative to.
@@ -137,11 +139,22 @@ package final class Generator {
         case .file(let path, let selection):
             // It would contain itself, and grow each time.
             if root.appendingPathComponent(path).lastPathComponent == Self.outputName { throw DoxieDocsError("dxd generates '\(path)', so an article cannot show it") }
-            // Keyed by the path as written, so that each spelling of a path is read, and fails if it is wrong.
             let url = root.appendingPathComponent(path)
-            if files[url] == nil { files[url] = try Excerpt.lines(of: url, path: path, style: style) }
-            return try Excerpt(of: selection, in: files[url]!, file: url, path: path)
+            return try Excerpt(of: selection, in: lines(of: url, path: path), file: url, path: path)
         }
+    }
+
+    /// Keyed by the path as written, so that each spelling of a path is read, and fails if it is wrong.
+    private func lines(of url: URL, path: String) throws(DoxieDocsError) -> FileLines {
+        if let index = recentFiles.firstIndex(where: { $0.url == url }) {
+            let file = recentFiles.remove(at: index)
+            recentFiles.append(file)
+            return file.lines
+        }
+        let lines = try Excerpt.lines(of: url, path: path, style: style)
+        recentFiles.append((url, lines))
+        if recentFiles.count > Self.recentFileLimit { recentFiles.removeFirst() }
+        return lines
     }
 
     /// Whether swift-docc-plugin provides this snippet, because it is a file in the package's `Snippets` directory.

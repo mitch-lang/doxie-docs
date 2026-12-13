@@ -323,3 +323,14 @@ struct Broken {
     #expect(result.outcome.errors.count == 1)
     #expect(result.outcome.errors.first?.contains("cannot read 'Sources/Missing/../M/S.swift'") == true)
 }
+
+@Test func manyFilesAndTheFirstAgain() throws {
+    let files = (0..<12).map { "Sources/M/F\($0).swift" }
+    let paths = files.map { "\($0)#L1-L1" } + ["\(files[0])#L2-L2"]
+    let others = Dictionary(uniqueKeysWithValues: files.enumerated().map { ($1, "package let a\($0) = 0\npackage let b\($0) = 0\n") })
+    let root = try makePackage(snippets(paths), others)
+    let result = try generate(root, style: SnippetStyle(hiddenAccessLevels: ["package"]))
+    #expect(result.outcome.errors == [])
+    #expect(result.code?["\(files[11])#L1-L1"] == ["let a11 = 0"])
+    #expect(result.code?["\(files[0])#L2-L2"] == ["let b0 = 0"])
+}
