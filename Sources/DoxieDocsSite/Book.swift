@@ -56,8 +56,10 @@ struct Book {
         var files: [(page: String, file: URL)] = []
         // Only the files in the archive's folders, which are all inside it.
         let archiveFiles = Dictionary(uniqueKeysWithValues: archives.map { ($0.url, $0.files()) })
-        // What the website contains, from all archives.
+        // What the website contains, from all archives, and the files of its theme, which take their places.
+        let themeFiles = configuration.theme.customDirectory.map { Site.ownFiles(of: root.appending($0)).map { ($0.path, $0.file) } } ?? []
         let siteFiles = archives.reduce(into: [String: URL]()) { files, archive in files.merge(archiveFiles[archive.url]!) { first, _ in first } }
+            .merging(themeFiles) { _, theme in theme }
         for path in chapters {
             let archive = owners[path]!
             let available = archiveFiles[archive.url]!
@@ -234,8 +236,10 @@ final class BookIndex {
     /// The ID of a chapter, or of a heading in it. DocC gives headings with the same text the same anchor, so the second one
     /// gets `-2` at the end, as on the website, and a link can lead there.
     ///
-    /// - Parameter anchor: Without percent encoding.
-    func heading(on page: String, anchor: String?) -> String {
+    /// - Parameters:
+    ///   - anchor: Without percent encoding.
+    ///   - isWritten: Whether the book has the heading, or only the website, which numbers it too.
+    func heading(on page: String, anchor: String?, isWritten: Bool = true) -> String {
         guard let anchor else {
             let id = id(page, anchor: nil)
             written.insert(id)
@@ -249,7 +253,7 @@ final class BookIndex {
             unique = "\(base)-\(count)"
         }
         let id = id(page, anchor: unique)
-        written.insert(id)
+        if isWritten { written.insert(id) }
         return id
     }
 

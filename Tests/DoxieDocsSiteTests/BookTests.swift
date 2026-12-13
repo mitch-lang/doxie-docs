@@ -168,6 +168,35 @@ func booksOutsideTheDocumentation(output: String) throws {
     #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("Sources/Kit/book/files/Example.swift").path))
 }
 
+/// A symbolic link in an earlier book would lead nowhere without it.
+@Test func booksDoNotReplaceLinksToInputs() throws {
+    let root = try directory(guide([
+        "Docs/cover.png": "PNG",
+        "book/.doxiedocs": "dxd created this directory, and replaces it with each build.\n",
+    ]))
+    try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("book/art.png").path, withDestinationPath: "../Docs/cover.png")
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\nbook:\n  cover: book/art.png\ndocs:\n  - catalog: Guide.docc\n"))
+    let error = #expect(throws: (any Error).self) {
+        try builder.buildBook(to: root.appendingPathComponent("book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
+    }
+    #expect("\(try #require(error))".contains("would delete \(root.appendingPathComponent("book/art.png").path)"))
+    #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("book/art.png").path))
+}
+
+/// The theme of the website can have files that an article links to.
+@Test func linksToFilesOfTheTheme() throws {
+    let root = try guideWithoutDiagrams([
+        "Guide.docc/Files.md": "# Files\n\nGet [the example](/downloads/example.zip), or [nothing](/downloads/missing.zip).\n",
+        "theme/downloads/example.zip": "ZIP",
+    ])
+    let yaml = "site_url: https://example.org/kit\ntheme:\n  custom_dir: theme\ndocs:\n  - catalog: Guide.docc\n"
+    let outcome = try buildBook(root, yaml, path: tools([:]), strict: false)
+    #expect(outcome.warnings.filter { $0.contains("example.zip") } == [])
+    #expect(outcome.warnings.contains { $0.contains("missing.zip") })
+    let markdown = try text(root.appendingPathComponent("book/book.md"))
+    #expect(markdown.contains("[the example](https://example.org/kit/downloads/example.zip)"))
+}
+
 /// Without a package, `@Snippet` finds code in all Swift files of a module, also in an earlier book.
 @Test(arguments: ["modules:\n  Kit: Sources/Kit\n", ""])
 func booksDoNotReplaceCodeOfModules(modules: String) throws {

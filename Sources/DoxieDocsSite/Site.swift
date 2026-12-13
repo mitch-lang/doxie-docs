@@ -167,7 +167,7 @@ struct Site {
         }.sorted()
     }
 
-    private static func ownFiles(of directory: URL) -> [(file: URL, path: String)] {
+    static func ownFiles(of directory: URL) -> [(file: URL, path: String)] {
         contents(of: directory).files.filter { $0.pathExtension != Templates.fileExtension }.map { ($0, path(of: $0, in: directory)) }
     }
 

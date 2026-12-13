@@ -53,9 +53,10 @@ final class MarkdownRenderer {
     }
 
     /// - Parameter anchor: As DocC writes it, with percent encoding. A link has it without.
-    private func heading(_ level: Int, _ text: String, anchor: String) -> String {
-        let id = book.heading(on: path, anchor: anchor.removingPercentEncoding ?? anchor)
-        return String(repeating: "#", count: level) + " \(Self.headingText(text)) {#\(id)}"
+    /// - Parameter isWritten: Whether the book has the heading, or only the website, which numbers it too.
+    private func heading(_ level: Int, _ text: String, anchor: String, isWritten: Bool = true) -> String {
+        let id = book.heading(on: path, anchor: anchor.removingPercentEncoding ?? anchor, isWritten: isWritten)
+        return isWritten ? String(repeating: "#", count: level) + " \(Self.headingText(text)) {#\(id)}" : ""
     }
 
     /// Blocks, with a blank line between them.
@@ -125,19 +126,19 @@ extension MarkdownRenderer {
         _ sections: [RenderNode.LinkSection]?, title: String, anchor: String,
         condition: KeyPath<RenderNode.Conformance, [Inline]> = \.availabilityPrefix
     ) -> [String] {
-        let listed = (sections ?? []).compactMap { section in
-            links(section.identifiers, style: "list", condition: condition).map { (section, $0) }
-        }
-        guard !listed.isEmpty else { return [] }
-        // In the order of the website, which numbers headings with the same anchor.
-        var chunks = [heading(2, title, anchor: anchor)]
-        for (section, list) in listed {
-            if let title = section.title { chunks.append(heading(3, title, anchor: section.anchor ?? title)) }
+        let sections = sections ?? []
+        let lists = sections.map { links($0.identifiers, style: "list", condition: condition) }
+        // In the order of the website, which numbers headings with the same anchor, also those that the book leaves out.
+        let isWritten = lists.contains { $0 != nil }
+        var chunks = sections.isEmpty ? [] : [heading(2, title, anchor: anchor, isWritten: isWritten)]
+        for (section, list) in zip(sections, lists) {
+            if let title = section.title { chunks.append(heading(3, title, anchor: section.anchor ?? title, isWritten: list != nil)) }
+            guard let list else { continue }
             if let abstract = section.abstract { chunks.append(paragraph(abstract)) }
             chunks.append(blocks(section.discussion?.content ?? []))
             chunks.append(list)
         }
-        return chunks
+        return isWritten ? chunks : []
     }
 
     /// - Parameter keepsAll: Whether to list the pages that are neither in the book nor on the website too, as text. An author
@@ -204,7 +205,8 @@ extension MarkdownRenderer {
             let start = list.start ?? 1
             // Pandoc's Markdown reader starts a list inside a list item at 1, so the book's filter sets where it starts.
             if listDepth > 0, start != 1 { return items(list, marker: { "\(1 + $0)." }, start: start) }
-            return items(list, marker: { "\(start + $0)." })
+            // Pandoc takes the number of the first item. An archive can have any number there.
+            return items(list, marker: { start.addingReportingOverflow($0).overflow ? "\(start)." : "\(start + $0)." })
         case .unorderedList(let list):
             return items(list, marker: { _ in "-" })
         case .termList(let terms):

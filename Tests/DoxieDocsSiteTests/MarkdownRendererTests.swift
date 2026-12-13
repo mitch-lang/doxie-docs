@@ -254,6 +254,12 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(try markdown(none) == "|  |\n| :-- |\n| a |\n")
     }
 
+    /// An archive can have any number at the start of a list.
+    @Test func listsThatStartAnywhere() throws {
+        let list = #"{"type": "orderedList", "start": 9223372036854775807, "items": [{"content": [\#(paragraph("a"))]}, {"content": [\#(paragraph("b"))]}]}"#
+        #expect(try markdown(list) == "9223372036854775807. a\n9223372036854775807. b\n")
+    }
+
     /// Lists in two columns stay two.
     @Test func listsInColumns() throws {
         let list = #"{"type": "orderedList", "items": [{"content": [\#(paragraph("a"))]}]}"#
@@ -522,6 +528,16 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
     @Test func topicGroupWithTheAnchorOfItsSection() throws {
         let (text, _) = try chapter(#""topicSections": [{"title": "Topics", "anchor": "topics", "identifiers": ["o"]}]"#, references: topic("o", "/documentation/kit/other"))
         #expect(text.contains("## Topics {#kit-page--topics}\n\n### Topics {#kit-page--topics-2}\n"))
+    }
+
+    /// The website numbers headings with the same anchor, also those of groups that the book leaves out.
+    @Test func topicGroupsWithTheSameAnchor() throws {
+        // The book leaves out the symbol.
+        let references = topic("s", "/documentation/kit/symbol") + "," + topic("o", "/documentation/kit/other")
+        let sections = #""topicSections": [{"title": "Things", "identifiers": ["s"]}, {"title": "Things", "identifiers": ["o"]}]"#
+        let (text, _) = try chapter(sections, references: references)
+        #expect(text.contains("## Topics {#kit-page--topics}\n\n### Things {#kit-page--things-2}\n"))
+        #expect(!text.contains("{#kit-page--things}"))
     }
 
     @Test func topicGroups() throws {

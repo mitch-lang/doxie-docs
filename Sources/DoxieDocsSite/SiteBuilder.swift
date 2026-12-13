@@ -202,7 +202,9 @@ package struct SiteBuilder {
             + modules.flatMap { module, directory in
                 files[module]?.map(root.appending) ?? contents(of: root.appending(directory)).files.filter { $0.pathExtension == "swift" }
             }
-        for input in [root] + inputs + sources(of: package) + catalogs(with: package) + shown + code where output.contains(input) {
+        // Also a symbolic link on the way to the input, which would lead nowhere then.
+        for input in [root] + inputs + sources(of: package) + catalogs(with: package) + shown + code
+        where input.standardizedFileURL.withDirectories.contains(where: output.contains) {
             throw DoxieDocsError("writing to \(output.path) would delete \(input.path); choose another directory")
         }
         // The next build would read what is written there, such as the Markdown of a book. The code of a target can be anywhere.
@@ -393,6 +395,12 @@ extension URL {
     var isSymbolicLink: Bool { (try? FileManager.default.destinationOfSymbolicLink(atPath: path)) != nil }
 
     /// Whether `other` is this directory, or somewhere inside.
+    /// The URL and those of the directories that it is in.
+    var withDirectories: [URL] {
+        let components = pathComponents
+        return components.indices.map { URL(fileURLWithPath: NSString.path(withComponents: Array(components[...$0]))) }
+    }
+
     func contains(_ other: URL) -> Bool {
         other.standardizedFileURL.resolvedComponents.starts(with: standardizedFileURL.resolvedComponents)
     }
