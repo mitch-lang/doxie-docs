@@ -18,7 +18,7 @@ struct Init: ParsableCommand {
         let root = URL(fileURLWithPath: directory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let starter = Starter(root: root)
-        let files = try starter.create()
+        let files = try starter.create { printError("warning: \($0)") }
         for file in files { print("wrote \(file)") }
         print("Run 'dxd serve'\(directory == "." ? "" : " in \(directory)") to look at the site.")
         if files.contains(Starter.workflowFile) {

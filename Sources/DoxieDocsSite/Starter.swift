@@ -13,8 +13,9 @@ package struct Starter {
 
     /// Never changes a file that exists, except that it adds lines to `.gitignore`.
     ///
+    /// - Parameter warning: Says why there is no workflow for GitHub Pages, if there is a problem with it.
     /// - Returns: The files that are new or different, relative to the directory.
-    package func create() throws -> [String] {
+    package func create(warning: (String) -> Void = { _ in }) throws -> [String] {
         let configuration = root.appendingPathComponent(Configuration.fileName)
         if FileManager.default.fileExists(atPath: configuration.path) { throw DoxieDocsError("\(configuration.path) already exists") }
 
@@ -26,7 +27,7 @@ package struct Starter {
             if !FileManager.default.fileExists(atPath: root.appendingPathComponent(Self.guideCatalog).path) { files = Self.guide(name: name) }
         }
 
-        let workflow = workflow()
+        let workflow = workflow(warning: warning)
         let ignored = missingIgnoredFiles()
         // Before any change, so that nothing is left half done.
         for path in (ignored.isEmpty ? [] : [".gitignore"]) + [Configuration.fileName] + files.keys where !isInside(path) {
@@ -43,8 +44,13 @@ package struct Starter {
             written.append(path)
         }
         if let workflow {
-            try create(Self.workflowFile, workflow)
-            written.append(Self.workflowFile)
+            // It is optional, and the documentation shows it, so the rest goes on without it.
+            do {
+                try create(Self.workflowFile, workflow)
+                written.append(Self.workflowFile)
+            } catch {
+                warning("there is no workflow for GitHub Pages, because \(Self.workflowFile) could not be written: \(error.localizedDescription)")
+            }
         }
         // The last one, because this does nothing if it exists.
         try create(Configuration.fileName, Self.yaml(name: name, siteURL: gitHubRepository(of: root).map(Self.pagesURL), sources: sources))
@@ -104,12 +110,17 @@ package struct Starter {
     }
 
     /// The workflow that publishes the site on GitHub Pages, if the directory is the top of a repository on GitHub without one.
-    private func workflow() -> String? {
+    private func workflow(warning: (String) -> Void) -> String? {
         guard gitHubRepository(of: root) != nil, let top = repositoryTop(of: root),
               top.resolvingSymlinksInPath().path == root.resolvingSymlinksInPath().path,
               !FileManager.default.fileExists(atPath: root.appendingPathComponent(Self.workflowFile).path),
               !hasSymbolicLink(Self.workflowFile), [".github", ".github/workflows"].allSatisfy(isDirectoryOrMissing),
               pagesWorkflow() == nil else { return nil }
+        // GitHub would read it as an expression.
+        if branch.contains("${{") {
+            warning("there is no workflow for GitHub Pages, because the name of the branch '\(branch)' contains '${{'")
+            return nil
+        }
         return Self.workflow(branch: branch)
     }
 
@@ -138,8 +149,8 @@ package struct Starter {
     private static let pagesActions: Set = ["actions/deploy-pages", "peaceiris/actions-gh-pages", "jamesives/github-pages-deploy-action"]
 
     static func workflow(branch: String) -> String {
-        // In a branch filter, these characters make a pattern, and '!' at the start leaves the branch out.
-        var filter = branch.replacing(/[*?+\[\]]/) { "\\" + $0.output }
+        // In a branch filter, '+' makes a pattern, and '!' at the start leaves the branch out. Git allows no other such character.
+        var filter = branch.replacing("+", with: "\\+")
         if filter.hasPrefix("!") { filter = "\\" + filter }
         return """
         name: Documentation

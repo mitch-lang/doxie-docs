@@ -112,7 +112,7 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     #expect(Starter.workflow(branch: "a: b").contains("    branches: [\"a: b\"]\n"))
     // Git allows characters that GitHub reads as a pattern. In YAML, each backslash is written twice.
     #expect(Starter.workflow(branch: "!docs").contains("    branches: [\"\\\\!docs\"]\n"))
-    #expect(Starter.workflow(branch: "release+1]").contains("    branches: [\"release\\\\+1\\\\]\"]\n"))
+    #expect(Starter.workflow(branch: "release+1]").contains("    branches: [\"release\\\\+1]\"]\n"))
     #expect(Starter.workflow(branch: "a!b").contains("    branches: [\"a!b\"]\n"))
     // Without quotes, YAML would read a number, or nothing.
     #expect(Starter.workflow(branch: "1.10").contains("    branches: [\"1.10\"]\n"))
@@ -217,6 +217,27 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
         try git("init", "--quiet", in: root)
         try git("remote", "add", "origin", "https://github.com/Acme/Kit", in: root)
         #expect(try Starter(root: root).create() == [".gitignore", "doxie.yml"], "\(file)")
+    }
+
+    // Or a branch whose name GitHub would read as an expression.
+    let expression = try directory(["Docs.docc/Docs.md": ""])
+    try git("init", "--quiet", "--initial-branch=a-${{b}}", in: expression)
+    try git("remote", "add", "origin", "https://github.com/Acme/Kit", in: expression)
+    var warnings: [String] = []
+    #expect(try Starter(root: expression).create { warnings.append($0) } == [".gitignore", "doxie.yml"])
+    #expect(warnings == ["there is no workflow for GitHub Pages, because the name of the branch 'a-${{b}}' contains '${{'"])
+
+    // Or a directory that cannot be changed. Unless the tests run as root, who can change anything.
+    let locked = try directory(["Docs.docc/Docs.md": "", ".github/workflows/tests.yml": "on: push\n"])
+    try git("init", "--quiet", in: locked)
+    try git("remote", "add", "origin", "https://github.com/Acme/Kit", in: locked)
+    let workflows = locked.appendingPathComponent(".github/workflows").path
+    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: workflows)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: workflows) }
+    if !FileManager.default.isWritableFile(atPath: workflows) {
+        warnings = []
+        #expect(try Starter(root: locked).create { warnings.append($0) } == [".gitignore", "doxie.yml"])
+        #expect(warnings.count == 1 && warnings[0].hasPrefix("there is no workflow for GitHub Pages, because \(Starter.workflowFile) could not be written"))
     }
 
     // A workflow that cannot be read could publish on GitHub Pages.
