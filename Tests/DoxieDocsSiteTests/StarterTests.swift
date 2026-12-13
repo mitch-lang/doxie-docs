@@ -126,8 +126,10 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     try git("init", "--quiet", in: root)
     try git("remote", "add", "origin", "https://github.com/Acme/Kit", in: root)
     #expect(try Starter(root: root.appendingPathComponent("part")).create() == [".gitignore", "doxie.yml"])
-    #expect(try Starter(root: root).create() == [".gitignore", "doxie.yml"])
+    var warnings: [String] = []
+    #expect(try Starter(root: root).create { warnings.append($0) } == [".gitignore", "doxie.yml"])
     #expect(try text(root.appendingPathComponent(Starter.workflowFile)) == "mine")
+    #expect(warnings == ["there is no workflow for GitHub Pages, because \(Starter.workflowFile) is there for something else; see \(Starter.publishingURL)"])
 
     // Not if another workflow publishes on GitHub Pages.
     let others = [
@@ -286,6 +288,7 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     let catalog = URL(fileURLWithPath: #filePath).appendingPathComponent("../../../Docs/DoxieDocs.docc").standardized
     let articles = try FileManager.default.contentsOfDirectory(atPath: catalog.path).map { $0.lowercased() }
     #expect(articles.contains(URL(string: Starter.settingsURL)!.lastPathComponent + ".md"))
+    #expect(articles.contains(URL(string: Starter.publishingURL)!.lastPathComponent + ".md"))
     // It shows the doxie.yml of DoxieDocs too.
     let article = try text(catalog.appendingPathComponent("BuildingAWebsite.md"))
     #expect(article.contains("@Snippet(path: \"./doxie.yml\")"))

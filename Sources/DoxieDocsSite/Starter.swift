@@ -116,9 +116,12 @@ package struct Starter {
     private func workflow(warning: (String) -> Void) -> String? {
         guard gitHubRepository(of: root) != nil, let top = repositoryTop(of: root),
               top.resolvingSymlinksInPath().path == root.resolvingSymlinksInPath().path,
-              !FileManager.default.fileExists(atPath: root.appendingPathComponent(Self.workflowFile).path),
               !hasSymbolicLink(Self.workflowFile), [".github", ".github/workflows"].allSatisfy(isDirectoryOrMissing),
               pagesWorkflow() == nil else { return nil }
+        if FileManager.default.fileExists(atPath: root.appendingPathComponent(Self.workflowFile).path) {
+            warning("there is no workflow for GitHub Pages, because \(Self.workflowFile) is there for something else; see \(Self.publishingURL)")
+            return nil
+        }
         // GitHub would read it as an expression.
         if branch.contains("${{") {
             warning("there is no workflow for GitHub Pages, because the name of the branch '\(branch)' contains '${{'")
@@ -215,6 +218,9 @@ package struct Starter {
         try handle.write(contentsOf: Data(((endsLine ? "" : "\n") + lines).utf8))
         try handle.close()
     }
+
+    /// The article that shows the workflow.
+    static let publishingURL = "https://mitch-lang.github.io/doxie-docs/documentation/doxiedocs/publishingongithubpages/"
 
     /// The article that describes `doxie.yml`.
     static let settingsURL = "https://mitch-lang.github.io/doxie-docs/documentation/doxiedocs/buildingawebsite/"

@@ -12,9 +12,11 @@ import Testing
     try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
     try FileManager.default.createSymbolicLink(at: bin.appendingPathComponent("swift"), withDestinationURL: root.appendingPathComponent("toolchain/usr/bin/swift"))
 
-    #expect(doccNextToSwift(path: bin.path)?.hasSuffix("/toolchain/usr/bin/docc") == true)
+    #expect(docc(path: bin.path) == root.appendingPathComponent("toolchain/usr/bin/docc").resolvingSymlinksInPath().path)
     // One in PATH comes first.
-    #expect(doccNextToSwift(path: "\(bin.path):\(root.path)/other") == nil)
-    #expect(doccNextToSwift(path: "/nowhere") == nil)
-    #expect(executable("docc", path: "/nowhere:\(root.path)/other")?.path.hasSuffix("/other/docc") == true)
+    #expect(docc(path: "\(bin.path):\(root.path)/other") == root.appendingPathComponent("other/docc").path)
+    #expect(docc(path: "/nowhere") == "docc")
+    // Absolute, because DocC runs in another directory.
+    let relative = String(repeating: "../", count: FileManager.default.currentDirectoryPath.split(separator: "/").count) + root.path.dropFirst() + "/other"
+    #expect(docc(path: relative) == root.appendingPathComponent("other/docc").path)
 }

@@ -25,5 +25,6 @@ This takes a few minutes, because it compiles swift-syntax.
 git clone https://github.com/mitch-lang/doxie-docs
 cd doxie-docs
 swift build -c release --product dxd
+mkdir -p ~/.local/bin
 cp .build/release/dxd ~/.local/bin/
 ```
