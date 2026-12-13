@@ -138,7 +138,8 @@ struct Site {
 
     /// Follows the links on the finished pages, because a template or a file of the theme can add and leave out links and headings.
     ///
-    /// - Parameter search: Whether Pagefind writes files into `pagefind` later, which the links to them are left for.
+    /// - Parameter search: Whether Pagefind writes files into `pagefind` later. The links to those that are not there yet are left
+    ///   for then.
     private func brokenLinks(in directory: URL, files: Set<String>, search: Bool) throws -> (warnings: [String], searchLinks: SearchLinks) {
         let paths = Dictionary(uniqueKeysWithValues: owners.keys.map { (locations.file(of: $0), $0) })
         func isPage(_ file: String) -> Bool { [".html", ".htm"].contains(where: file.lowercased().hasSuffix) }
@@ -169,11 +170,12 @@ struct Site {
                     report("the link '\(url)' only works at the top of the site; write '{{root}}' in front of it", on: file)
                     continue
                 }
-                if search, link.file.hasPrefix("pagefind/") {
-                    searchLinks[link.file, default: []].insert(paths[file] ?? file)
-                    continue
-                }
                 guard let target = [link.file, link.file + "/index.html"].first(where: files.contains) else {
+                    // Unless Pagefind writes it later.
+                    if search, link.file.hasPrefix("pagefind/") {
+                        searchLinks[link.file, default: []].insert(paths[file] ?? file)
+                        continue
+                    }
                     report("a link leads to /\(link.file), which is not on this site", on: file)
                     continue
                 }

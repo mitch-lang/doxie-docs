@@ -47,12 +47,16 @@ func searchIndex() throws {
     #expect(try !files(in: site).contains("pagefind/pagefind.js"))
     #expect(try !text(site.appendingPathComponent("documentation/guide/index.html")).contains("data-action=\"search\""))
 
-    // The links to the files of the index are checked after Pagefind writes them, and the others before.
-    try write("# Guide\n\n@Metadata {\n   @TechnologyRoot\n}\n\nText.\n\n[Style](/pagefind/pagefind-ui.css) [Other](/pagefind/other.js) [Gone](/gone.html)\n",
+    // The links to the files of the index are checked after Pagefind writes them, and the others before, also those to a
+    // page of the theme there.
+    try write("# Guide\n\n@Metadata {\n   @TechnologyRoot\n}\n\nText.\n\n[Style](/pagefind/pagefind-ui.css) [Other](/pagefind/other.js) [Gone](/gone.html) [Help](/pagefind/help.html#nowhere)\n",
               to: root.appendingPathComponent("Guide.docc/Guide.md"))
-    let outcome = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: A\ndocs:\n  - catalog: Guide.docc\n")).build(to: site, strict: false)
+    try write("<h2 id=\"here\">Help</h2>\n", to: root.appendingPathComponent("theme/pagefind/help.html"))
+    let yaml = "site_name: A\ntheme:\n  custom_dir: theme\ndocs:\n  - catalog: Guide.docc\n"
+    let outcome = try SiteBuilder(root: root, configuration: Configuration(yaml: yaml)).build(to: site, strict: false)
     #expect(outcome.warnings == [
         "/documentation/guide: a link leads to /gone.html, which is not on this site",
+        "/documentation/guide: there is no heading 'nowhere' on pagefind/help.html",
         "/documentation/guide: a link leads to /pagefind/other.js, which is not on this site",
     ])
     // A strict build that has failed already writes no index, and does not check the links to it.
