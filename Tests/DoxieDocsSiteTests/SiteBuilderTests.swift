@@ -625,7 +625,7 @@ func anEmptyResultIsAnError(files: [String: String]) throws {
     let error = #expect(throws: (any Error).self) { try build(root, yaml) }
     #expect("\(try #require(error))".contains("already exists, and dxd did not create it"))
     #expect(FileManager.default.fileExists(atPath: site.appendingPathComponent("added.txt").path))
-    // One from before dxd 0.3 has no list.
+    // One from an older dxd has no list.
     try write("dxd created this directory, and replaces it with each build.\n", to: marker)
     #expect(try build(root, yaml).pages > 0)
     #expect(!FileManager.default.fileExists(atPath: site.appendingPathComponent("added.txt").path))

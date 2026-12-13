@@ -94,7 +94,7 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     _ = try Starter(root: added).create()
     #expect(try text(added.appendingPathComponent(".gitignore")) == "/site/\nDoxieDocs.symbols.json\n")
     #expect(try Configuration(contentsOf: added.appendingPathComponent("doxie.yml")).sources == [.catalog("book/Guide.docc")])
-    // A marker from before dxd 0.3 does not say what dxd wrote.
+    // A marker from an older dxd does not say what dxd wrote.
     let legacy = try directory(["book/.doxiedocs": "dxd created this directory, and replaces it with each build.\n", "book/Guide.docc/Guide.md": ""])
     try git("init", "--quiet", in: legacy)
     _ = try Starter(root: legacy).create()

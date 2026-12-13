@@ -68,7 +68,8 @@ package struct SiteBuilder {
     ) throws -> Outcome {
         // Building takes a while, so a missing program should stop it before.
         let pandoc = options.epub || options.pdf ? try Pandoc(pdf: options.pdf, strict: strict, path: path) : nil
-        // A book is new in dxd 0.3, so an output from before could only be a website, to which somebody may have added files.
+        // Books are newer than markers that list what dxd wrote, so an output without a list could only be a website, to which
+        // somebody may have added files.
         return try replace(output, needsList: true) { new, package, work in
             var outcome = Outcome()
             let archives = try build(in: work, package: package, strict: strict, outcome: &outcome)
@@ -94,8 +95,8 @@ package struct SiteBuilder {
 
     /// Writes something new with `write`, and puts it in place of `output` if it has pages.
     ///
-    /// - Parameter needsList: Whether `output` can be replaced only if its marker lists what dxd wrote, which one from before
-    ///   dxd 0.3 does not.
+    /// - Parameter needsList: Whether `output` can be replaced only if its marker lists what dxd wrote, which one from an older
+    ///   dxd does not.
     private func replace(
         _ output: URL, needsList: Bool = false, with write: (_ new: URL, SwiftPackage?, _ work: URL) throws -> Outcome
     ) throws -> Outcome {
@@ -276,7 +277,7 @@ package struct SiteBuilder {
             throw DoxieDocsError("\(output.path) already exists, and dxd did not create it; choose another directory, or delete it")
         }
         if needsList, let marker = Self.readMarker(in: output), marker.written == nil {
-            throw DoxieDocsError("\(output.path) is from a dxd before 0.3, which did not list the files that it wrote, so it could delete some that somebody added; choose another directory, or delete it")
+            throw DoxieDocsError("\(output.path) is from an older dxd, which did not list the files that it wrote, so it could delete some that somebody added; choose another directory, or delete it")
         }
         if let added = try Self.addedEntry(in: output) {
             throw DoxieDocsError("dxd did not write \(output.appendingPathComponent(added).path), which it would delete; move it, or delete \(output.path)")
@@ -299,7 +300,7 @@ package struct SiteBuilder {
     /// Whether `directory` is missing, empty, or has only what dxd wrote there, so that a repository can leave it out.
     static func hasOnlyWhatItWrote(_ directory: URL) -> Bool {
         guard canReplace(directory) else { return false }
-        // A marker from before dxd 0.3 does not say what dxd wrote, so somebody could have added anything.
+        // A marker from an older dxd does not say what dxd wrote, so somebody could have added anything.
         guard let marker = readMarker(in: directory) else { return true }
         guard marker.written != nil else { return false }
         do {
@@ -353,7 +354,7 @@ package struct SiteBuilder {
 
     /// What the marker in an output says.
     private struct Marker {
-        /// The files that dxd wrote, which a marker from before dxd 0.3 does not list. In UTF-8, as Linux tells apart names
+        /// The files that dxd wrote, which a marker from an older dxd does not list. In UTF-8, as Linux tells apart names
         /// that differ only in how their letters are encoded, which are the same to `String`.
         var written: Set<[UInt8]>?
     }

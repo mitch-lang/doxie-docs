@@ -286,12 +286,12 @@ func booksOutsideTheDocumentation(output: String) throws {
     #expect(try builder.buildBook(to: outside, strict: true, options: .init(), path: tools(["mmdc": mmdc]), isRoot: false).pages == 3)
 }
 
-/// A book is new in dxd 0.3, so an output with a marker from before, which does not list what dxd wrote, is a website, to which
-/// somebody may have added files.
+/// Books are newer than markers that list what dxd wrote, so an output whose marker has no list is a website, to which somebody
+/// may have added files.
 @Test func booksDoNotReplaceOutputsFromBefore() throws {
     let root = try directory(guide(["book/.doxiedocs": "dxd created this directory, and replaces it with each build.\n", "book/notes.txt": "Notes\n"]))
     let error = #expect(throws: (any Error).self) { try buildBook(root) }
-    #expect("\(try #require(error))".contains("book is from a dxd before 0.3, which did not list the files that it wrote"))
+    #expect("\(try #require(error))".contains("book is from an older dxd, which did not list the files that it wrote"))
     #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("book/notes.txt").path))
     // A website replaces it, as before.
     let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n  - catalog: Guide.docc\n"))
