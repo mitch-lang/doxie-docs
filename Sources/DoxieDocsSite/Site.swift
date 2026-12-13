@@ -75,8 +75,9 @@ struct Site {
     }
 
     /// - Parameter search: Whether the site gets a search index.
-    /// - Returns: What is missing or broken on the site.
-    func write(to directory: URL, search: Bool) throws -> (pages: Int, warnings: [String]) {
+    /// - Returns: What is missing or broken on the site, and the links to files of the search index, which Pagefind writes
+    ///   afterwards, for ``brokenSearchLinks(_:in:)``.
+    func write(to directory: URL, search: Bool) throws -> (pages: Int, warnings: [String], searchLinks: SearchLinks) {
         var warnings = archives.flatMap(\.tutorials).map { "\($0): tutorials are not supported" }
         var files: [(page: String, file: String)] = []
         var summaries: [String: String] = [:]
@@ -111,12 +112,35 @@ struct Site {
         let written = Set(contents(of: directory).files.map { DoxieDocsCore.path(of: $0, in: directory) })
         // A link leads to a download, so that it is checked with the other links.
         for (page, file) in files where !written.contains(file) && !file.hasPrefix("downloads/") { warnings.append("\(page): the file \(file) is missing") }
-        warnings += try brokenLinks(in: directory, files: written)
-        return (owners.count, warnings)
+        let links = try brokenLinks(in: directory, files: written, search: search)
+        return (owners.count, warnings + links.warnings, links.searchLinks)
+    }
+
+    /// The pages that link to each file of the search index, such as `pagefind/pagefind-ui.css`.
+    typealias SearchLinks = [String: Set<String>]
+
+    /// The links to files that the search index does not have, once Pagefind has written it.
+    func brokenSearchLinks(_ links: SearchLinks, in directory: URL) -> [String] {
+        guard !links.isEmpty else { return [] }
+        let index = Set(contents(of: directory.appendingPathComponent("pagefind")).files.map { DoxieDocsCore.path(of: $0, in: directory) })
+        let problems = links.filter { !index.contains($0.key) }.map { ("a link leads to /\($0.key), which is not on this site", $0.value) }
+        return Self.warnings(Dictionary(uniqueKeysWithValues: problems))
+    }
+
+    /// The pages with each problem, one warning per page.
+    private static func warnings(_ problems: [String: Set<String>]) -> [String] {
+        problems.flatMap { problem, pages in
+            let warnings = pages.sorted().map { "\($0): \(problem)" }
+            // A mistake in a template is on all pages.
+            return warnings.count > 10 ? ["\(warnings[0]) (and \(warnings.count - 1) more pages)"] : warnings
+        }.sorted()
     }
 
     /// Follows the links on the finished pages, because a template or a file of the theme can add and leave out links and headings.
-    private func brokenLinks(in directory: URL, files: Set<String>) throws -> [String] {
+    ///
+    /// - Parameter search: Whether Pagefind writes files into `pagefind` later. The links to those that are not there yet are left
+    ///   for then.
+    private func brokenLinks(in directory: URL, files: Set<String>, search: Bool) throws -> (warnings: [String], searchLinks: SearchLinks) {
         let paths = Dictionary(uniqueKeysWithValues: owners.keys.map { (locations.file(of: $0), $0) })
         func isPage(_ file: String) -> Bool { [".html", ".htm"].contains(where: file.lowercased().hasSuffix) }
         /// Without the way to the site, or `nil` for something else on the same domain.
@@ -126,6 +150,7 @@ struct Site {
         }
         var problems: [String: Set<String>] = [:]
         func report(_ problem: String, on file: String) { problems[problem, default: []].insert(paths[file] ?? file) }
+        var searchLinks: SearchLinks = [:]
 
         var ids: [String: Set<String>] = [:]
         var links: [(file: String, target: String, anchor: String)] = []
@@ -146,6 +171,11 @@ struct Site {
                     continue
                 }
                 guard let target = [link.file, link.file + "/index.html"].first(where: files.contains) else {
+                    // Unless Pagefind writes it later.
+                    if search, link.file.hasPrefix("pagefind/") {
+                        searchLinks[link.file, default: []].insert(paths[file] ?? file)
+                        continue
+                    }
                     report("a link leads to /\(link.file), which is not on this site", on: file)
                     continue
                 }
@@ -160,11 +190,7 @@ struct Site {
             let hint = similar.count == 1 ? "; use '\(similar.first!)'" : ""
             report("there is no heading '\(anchor)' on \(target == file ? "this page" : paths[target] ?? target)\(hint)", on: file)
         }
-        return problems.flatMap { problem, pages in
-            let warnings = pages.sorted().map { "\($0): \(problem)" }
-            // A mistake in a template is on all pages.
-            return warnings.count > 10 ? ["\(warnings[0]) (and \(warnings.count - 1) more pages)"] : warnings
-        }.sorted()
+        return (Self.warnings(problems), searchLinks)
     }
 
     static func ownFiles(of directory: URL) -> [(file: URL, path: String)] {

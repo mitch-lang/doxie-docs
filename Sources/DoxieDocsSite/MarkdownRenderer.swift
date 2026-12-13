@@ -68,6 +68,35 @@ final class MarkdownRenderer {
         return isWritten ? String(repeating: "#", count: level) + " \(Self.headingText(text)) {#\(id)}" : ""
     }
 
+    /// Numbers the headings and tabs of blocks that only the website has, in its order, without writing anything.
+    private func numberHeadings(in blocks: [Block]) {
+        for block in blocks {
+            switch block {
+            case .heading(let heading):
+                _ = self.heading(0, heading.text, anchor: heading.anchor ?? heading.text, isWritten: false)
+            case .aside(let aside):
+                numberHeadings(in: aside.content)
+            case .orderedList(let list), .unorderedList(let list):
+                for item in list.items { numberHeadings(in: item.content) }
+            case .termList(let terms):
+                for term in terms { numberHeadings(in: term.definition.content) }
+            case .row(let row):
+                numberHeadings(in: row.columns.flatMap(\.content))
+            case .tabs(let tabs):
+                // As `block(_:)` does.
+                tabNavigators += 1
+                let number = tabNavigators
+                for (index, tab) in tabs.enumerated() {
+                    _ = heading(0, "", anchor: "tabs-\(number)-\(index + 1)", isWritten: false)
+                    numberHeadings(in: tab.content)
+                }
+            // DocC makes a table cell from text on one line, without headings.
+            case .paragraph, .code, .table, .links, .video, .small, .thematicBreak, .unsupported:
+                break
+            }
+        }
+    }
+
     /// Blocks, with a blank line between them.
     private static func join(_ chunks: [String]) -> String { chunks.filter { !$0.isEmpty }.joined(separator: "\n\n") }
 }
@@ -121,8 +150,9 @@ extension MarkdownRenderer {
         case .content(let content):
             return [blocks(content)]
         case .mentions(let identifiers):
-            guard let list = links(identifiers, style: "list") else { return [] }
-            return [heading(2, "Mentioned In", anchor: "mentions"), list]
+            let list = links(identifiers, style: "list")
+            // The website has the heading even without links.
+            return [heading(2, "Mentioned In", anchor: "mentions", isWritten: list != nil), list ?? ""]
         case .unsupported(let kind):
             warn("the section '\(kind)' is not supported")
             return []
@@ -143,7 +173,10 @@ extension MarkdownRenderer {
         var chunks = sections.isEmpty ? [] : [heading(2, title, anchor: anchor, isWritten: isWritten)]
         for (section, list) in zip(sections, lists) {
             if let title = section.title { chunks.append(heading(3, title, anchor: section.anchor ?? title, isWritten: list != nil)) }
-            guard let list else { continue }
+            guard let list else {
+                numberHeadings(in: section.discussion?.content ?? [])
+                continue
+            }
             if let abstract = section.abstract { chunks.append(paragraph(abstract)) }
             chunks.append(blocks(section.discussion?.content ?? []))
             chunks.append(list)
@@ -497,9 +530,9 @@ extension MarkdownRenderer {
         }
         // A book cannot play it, but can show its first picture, and lead to the website.
         var chunks: [String] = []
-        if let poster = media.poster, case .image(let image)? = node.references?[poster] {
+        if let poster = media.poster {
             // Nothing if the picture is missing, and has no description.
-            let picture = self.image(image, alone: true)
+            let picture = image(poster, alone: true)
             if !picture.isEmpty { chunks.append(picture) }
         }
         let address = url.hasPrefix("/") ? file(url, copy: false).flatMap(book.address(ofFile:)) : url

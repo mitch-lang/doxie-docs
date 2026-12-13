@@ -146,10 +146,13 @@ package struct SiteBuilder {
         if configuration.search, search == nil {
             outcome.warnings.append("the site has no search, which needs 'npx' from Node.js, or 'pagefind'; install one of them, or write 'search: false'")
         }
-        let (pages, warnings) = try Site(configuration, root: root, archives: archives).write(to: site, search: search != nil)
+        let website = try Site(configuration, root: root, archives: archives)
+        let (pages, warnings, searchLinks) = try website.write(to: site, search: search != nil)
         outcome.warnings += warnings
         if strict, !outcome.warnings.isEmpty { return outcome }
         try search?.index(site, log: log)
+        outcome.warnings += website.brokenSearchLinks(searchLinks, in: site)
+        if strict, !outcome.warnings.isEmpty { return outcome }
         outcome.pages = pages
         return outcome
     }

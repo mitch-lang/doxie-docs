@@ -236,6 +236,19 @@ private func media(_ type: String, _ variants: (url: String, traits: String)...,
     <figure><video src="../../../videos/l.mp4" controls preload="metadata" aria-label="b"></video><figcaption>a</figcaption></figure>
 
     """)
+    let video = #"{"type": "video", "identifier": "v"}"#
+    let movie = #""v": {"type": "video", "identifier": "v", "poster": "m", "variants": [{"url": "/videos/l.mp4", "traits": ["1x"]}]}"#
+    #expect(try html(video, references: movie + ", " + media("image", ("/images/p.png", "1x dark"), ("/images/l.png", "1x light")))
+        == "<figure><video src=\"../../../videos/l.mp4\" controls preload=\"metadata\" poster=\"../../../images/l.png\"></video></figure>\n")
+    // A poster that is not there is a missing image.
+    for (poster, warning) in [
+        ("", "the image 'm' is missing"), (", " + topic("m", "/documentation/kit/other"), "the image 'm' is missing"),
+        (", " + media("image"), "the image 'm' has no file"),
+    ] {
+        let (html, renderer) = try page(#""primaryContentSections": [{"kind": "content", "content": [\#(video)]}]"#, references: movie + poster)
+        #expect(html.hasSuffix("<figure><video src=\"../../../videos/l.mp4\" controls preload=\"metadata\"></video></figure>\n"), "\(warning)")
+        #expect(renderer.warnings == [warning])
+    }
 }
 
 private func topic(_ identifier: String, _ url: String, _ fields: String = "") -> String {
