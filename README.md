@@ -22,7 +22,7 @@ Runs on macOS 13 or later, and on Linux. Showing code needs DocC from Swift 6.2.
 
 | `path` | Shows |
 |---|---|
-| `SessionManager.restoreSession()` | A whole declaration, without its documentation comment |
+| `SessionManager.restoreSession()` | A whole declaration. With its documentation comment only if [`doxie.yml` says so](Docs/DoxieDocs.docc/ShowingCode.md#show-documentation-comments-without-access-levels) |
 | `SessionManager.restoreSession()#body` | Only the body |
 | `SessionManager.restoreSession()#signature` | Only the signature |
 | `Sources/Auth/SessionManager.swift#sign-in` | A region between `// snippet.sign-in` and `// snippet.end` |
@@ -42,7 +42,7 @@ SessionLifecycle.md:5: error: 'SessionManager.signIn(with:)' is ambiguous; use o
 In a Swift package, add DoxieDocs. Its code never becomes part of your products.
 
 ```swift
-.package(url: "https://github.com/mitch-lang/doxie-docs", from: "0.3.1"),
+.package(url: "https://github.com/mitch-lang/doxie-docs", from: "0.3.2"),
 ```
 
 Then run it before each documentation build:

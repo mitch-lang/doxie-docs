@@ -430,7 +430,7 @@ extension SiteBuilder {
             if configuration.linkFormat != nil { throw error }
         }
         let (modules, sources) = modules(in: package)
-        let generator = try Generator(root: root, modules: modules, sources: sources, links: links)
+        let generator = try Generator(root: root, modules: modules, sources: sources, links: links, style: configuration.snippets)
         for catalog in catalogs { outcome.errors += try generator.generate(for: catalog).errors }
     }
 

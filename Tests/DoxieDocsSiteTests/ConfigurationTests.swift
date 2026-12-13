@@ -1,3 +1,4 @@
+import DoxieDocsCore
 @testable import DoxieDocsSite
 import Foundation
 import Testing
@@ -20,6 +21,9 @@ import Testing
       custom_dir: theme
       accent: "#7c3aed"
     extra_css: [theme/extra.css]
+    snippets:
+      documentation_comments: true
+      hide_access_levels: [package, public]
     book:
       title: The Book
       author: Jane Doe
@@ -34,10 +38,12 @@ import Testing
     #expect(!configuration.search)
     #expect(configuration.theme == .init(customDirectory: "theme", accent: "#7c3aed"))
     #expect(configuration.extraCSS == ["theme/extra.css"])
+    #expect(configuration.snippets == SnippetStyle(documentationComments: true, hiddenAccessLevels: ["package", "public"]))
     #expect(configuration.book == .init(title: "The Book", author: "Jane Doe", cover: "Docs/cover.png"))
 
     let defaults = try Configuration(yaml: "site_name: A\ndocs: [target: B]")
-    #expect(defaults.directoryURLs && defaults.search && defaults.theme == .init() && defaults.extraCSS == [] && defaults.book == .init())
+    #expect(defaults.directoryURLs && defaults.search && defaults.theme == .init() && defaults.extraCSS == [])
+    #expect(defaults.snippets == SnippetStyle() && defaults.book == .init())
     for color in ["teal", "oklch(0.6 0.2 300 / 90%)", "rgb(10, 20, 30)", "color(display-p3 1 .5 0)"] {
         #expect(try Configuration(yaml: "site_name: A\ndocs: [target: B]\ntheme: {accent: '\(color)'}").theme.accent == color)
     }
@@ -79,6 +85,12 @@ import Testing
     ("site_name: A\ntheme:\n  accent: </style>", 3, "'accent' has to be a color such as \"#7c3aed\""),
     ("site_name: A\nextra_css: a.css", 2, "'extra_css' has to be a list of files"),
     ("site_name: A\nmodules: Sources", 2, "'modules' has to contain lines such as 'Shop: Sources/Shop'"),
+    ("site_name: A\nsnippets: true", 2, "'snippets' has to contain settings such as 'documentation_comments: true'"),
+    ("site_name: A\nsnippets:\n  comments: true", 3, "unknown setting 'comments' in 'snippets'; use 'documentation_comments' or 'hide_access_levels'"),
+    ("site_name: A\nsnippets:\n  documentation_comments: yes please", 3, "'documentation_comments' has to be true or false"),
+    ("site_name: A\nsnippets:\n  hide_access_levels: package", 3, "'hide_access_levels' has to be a list such as [package]"),
+    ("site_name: A\nsnippets:\n  hide_access_levels:\n    - package\n    - static", 5,
+     "'static' is not an access level; use one of fileprivate, internal, open, package, private, public"),
     ("site_name: A\nbook: Mine", 2, "'book' has to contain settings such as 'author: Jane Doe'"),
     ("site_name: A\nbook:\n  isbn: 1", 3, "unknown setting 'isbn' in 'book'; use 'title', 'author', or 'cover'"),
     ("site_name: A\nbook:\n  author: [A, B]", 3, "'author' has to be a text"),

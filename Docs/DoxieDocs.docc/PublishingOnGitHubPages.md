@@ -32,7 +32,7 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
-      - uses: mitch-lang/doxie-docs@0.3.1
+      - uses: mitch-lang/doxie-docs@0.3.2
       - id: deployment
         uses: actions/deploy-pages@v5
 ```
@@ -42,7 +42,7 @@ The address comes from the settings of the repository, so a custom domain works 
 ## Change what it does
 
 ```yaml
-      - uses: mitch-lang/doxie-docs@0.3.1
+      - uses: mitch-lang/doxie-docs@0.3.2
         with:
           config: Docs/doxie.yml
           strict: true
