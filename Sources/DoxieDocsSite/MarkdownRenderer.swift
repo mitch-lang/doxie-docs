@@ -430,18 +430,29 @@ extension MarkdownRenderer {
         // Text in place of the image, which could start a block if it is alone.
         let text = { (text: String) in alone ? Self.guarded(Self.escape(text)) : Self.escape(text) }
         let variants = media.variants.map { (url: Self.absolute($0.url), traits: $0.traits) }
-        guard let light = variants.first(where: { !$0.traits.contains("dark") }) ?? variants.first else { return "" }
+        let lights = variants.filter { !$0.traits.contains("dark") }
+        guard let first = lights.first ?? variants.first else { return "" }
         let alt = media.alt ?? ""
-        guard light.url.hasPrefix("/") else {
+        guard first.url.hasPrefix("/") else {
             // Pandoc would download it.
-            let text = text(alt.isEmpty ? light.url : alt)
-            return runsCode(light.url) || linkDepth > 0 ? text : "[\(Self.escape(alt.isEmpty ? light.url : alt))](\(Self.destination(light.url)))"
+            let text = text(alt.isEmpty ? first.url : alt)
+            return isUnsafe(first.url) || linkDepth > 0 ? text : "[\(Self.escape(alt.isEmpty ? first.url : alt))](\(Self.destination(first.url)))"
         }
+        // The first variant that the archive has, with a warning about those before it, such as for another scale.
+        let local = { (variants: [(url: String, traits: [String])]) in variants.filter { $0.url.hasPrefix("/") } }
+        var light: (file: String, traits: [String])?
+        for variant in local(lights.isEmpty ? variants : lights) {
+            if let file = file(variant.url) { light = (file, variant.traits); break }
+        }
+        guard let light else { return text(alt) }
         let scale = light.traits.first { $0.hasSuffix("x") }
-        let darkVariants = variants.filter { $0.traits.contains("dark") && $0.url.hasPrefix("/") }
-        let dark = darkVariants.first { $0.traits.first { $0.hasSuffix("x") } == scale } ?? darkVariants.first
-        guard let file = file(light.url) else { return text(alt) }
-        return picture(file, dark: dark.flatMap { self.file($0.url) }, alt: alt, alone: alone)
+        let darks = local(variants.filter { $0.traits.contains("dark") })
+        let isSameScale = { (variant: (url: String, traits: [String])) in variant.traits.first { $0.hasSuffix("x") } == scale }
+        var dark: String?
+        for variant in darks.filter(isSameScale) + darks.filter({ !isSameScale($0) }) {
+            if let file = file(variant.url) { dark = file; break }
+        }
+        return picture(light.file, dark: dark, alt: alt, alone: alone)
     }
 
     /// An image that a reader in dark mode sees in its dark variant.
@@ -474,7 +485,7 @@ extension MarkdownRenderer {
             if !picture.isEmpty { chunks.append(picture) }
         }
         let address = url.hasPrefix("/") ? file(url, copy: false).flatMap(book.address(ofFile:)) : url
-        if let address, !runsCode(address) { chunks.append("[\(Self.escape(media.alt ?? "Video"))](\(Self.destination(address)))") }
+        if let address, !isUnsafe(address) { chunks.append("[\(Self.escape(media.alt ?? "Video"))](\(Self.destination(address)))") }
         if chunks.isEmpty {
             warn("the book shows neither a poster of the video '\(video.identifier)' nor a link to it on the website")
             if let alt = media.alt { chunks.append(Self.guarded(Self.escape(alt))) }

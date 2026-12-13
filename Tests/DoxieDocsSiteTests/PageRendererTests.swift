@@ -241,7 +241,7 @@ private func topic(_ identifier: String, _ url: String, _ fields: String = "") -
     let references = #""e": {"type": "link", "identifier": "e", "title": "E", "titleInlineContent": [{"type": "text", "text": "See "}, {"type": "reference", "identifier": "e", "isActive": true}], "url": "https://example.com/"}"#
     let abstract = #""abstract": [{"type": "reference", "identifier": "e", "isActive": true}]"#
     let (html, renderer) = try page(abstract + #", "primaryContentSections": [{"kind": "content", "content": [\#(link("e"))]}]"#, references: references)
-    #expect(html.contains(#"<p><a href="https://example.com/">See <a href="https://example.com/">E</a></a></p>"#))
+    #expect(html.contains(#"<p><a href="https://example.com/">See E</a></p>"#))
     #expect(renderer.summary() == "See E")
     #expect(renderer.warnings == ["the title of the link 'e' contains the link itself"])
 }

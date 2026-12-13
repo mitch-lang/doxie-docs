@@ -22,6 +22,8 @@ final class PageRenderer {
     private var isQuoting = false
     /// The links whose titles are being written.
     private var expanded: Set<String> = []
+    /// How many links the text being written is in. A browser ends a link at the start of another.
+    private var linkDepth = 0
 
     /// - Parameter findLink: Looks for a link to another website on the other pages. DocC leaves out the URL and the text of
     ///   a link in the first paragraph of an article, but includes them in the pages that show this paragraph as a summary.
@@ -447,6 +449,13 @@ extension PageRenderer {
         }.joined()
     }
 
+    /// The text of a link, in which links are only text.
+    private func inLink(_ render: () -> HTML) -> HTML {
+        linkDepth += 1
+        defer { linkDepth -= 1 }
+        return render()
+    }
+
     /// The title of a link can have links, and in a broken archive the same link.
     private func expanding<Result>(_ identifier: String, _ render: () -> Result) -> Result? {
         guard expanded.insert(identifier).inserted else {
@@ -468,12 +477,13 @@ extension PageRenderer {
     }
 
     private func reference(_ reference: Inline.Link) -> HTML {
-        let text = reference.overridingTitleInlineContent.map(inline) ?? reference.overridingTitle.map { "\($0)" as HTML }
+        let text = reference.overridingTitleInlineContent.map { content in inLink { inline(content) } } ?? reference.overridingTitle.map { "\($0)" as HTML }
         return link(reference.identifier, text: text, isActive: reference.isActive)
     }
 
     /// - Parameter text: What to show instead of the title of the target.
     private func link(_ identifier: String, text: HTML? = nil, isActive: Bool = true) -> HTML {
+        let isActive = isActive && linkDepth == 0
         switch node.references?[identifier] ?? findLink(identifier) {
         case .topic(let topic):
             let text = text ?? (topic.fragments == nil ? "\(topic.title)" : "<code>\(topic.title)</code>")
@@ -486,7 +496,7 @@ extension PageRenderer {
             let anchor = parts.count > 1 ? parts[1].removingPercentEncoding ?? parts[1] : nil
             return "<a href=\"\(locations.link(from: path, toPage: target, fragment: anchor))\">\(text)</a>"
         case .link(let url, let title, let content):
-            let text = text ?? content.flatMap { content in expanding(identifier) { inline(content) } } ?? "\(title ?? url)"
+            let text = text ?? content.flatMap { content in expanding(identifier) { inLink { inline(content) } } } ?? "\(title ?? url)"
             guard isActive, isSafe(url), let address = address(url) else { return text }
             return "<a href=\"\(address)\">\(text)</a>"
         case .download(let url):

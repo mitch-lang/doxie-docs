@@ -384,6 +384,16 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(spelled.renderer.files.map { Array($0.utf8) } == [Array("images/cafe\u{301}.png".utf8)])
         let found = SourceFile("images/caf\u{E9}.png", in: ["images/cafe\u{301}.png": URL(fileURLWithPath: "/archive/images/cafe\u{301}.png")])
         #expect(found.map { Array($0.path.utf8) } == Array("images/cafe\u{301}.png".utf8))
+        // If the archive lacks a variant, the book shows another one, for the same scale first.
+        let variants = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(alone)]}]"#, references: media("image",
+            ("/images/missing.png", "1x"), ("/images/a@2x.png", "2x"), ("/images/d.png", "1x dark"), ("/images/missing-d@2x.png", "2x dark"), ("/images/e@2x.png", "2x dark")))
+        #expect(variants.markdown.hasSuffix(#"\#n![](images/a%402x.png){.light-only}`<img src="images/e%402x.png" alt="" class="dark-only" />`{=html}\#n"#))
+        #expect(variants.renderer.warnings == ["the file images/missing.png is missing", "the file images/missing-d@2x.png is missing"])
+        // An image on the web that could run code is only its description.
+        let unsafe = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(alone)]}]"#,
+                                 references: media("image", ("javascript:alert(1)", "1x"), extra: #""alt": "A", "#))
+        #expect(unsafe.markdown.hasSuffix("\n\nA\n"))
+        #expect(unsafe.renderer.warnings == ["the link to 'javascript:alert(1)' is left out, because it can run code"])
         // Also in the summary of a page.
         let summary = try chapter(#""abstract": [\#(image)], "primaryContentSections": []"#, references: media("image", ("/images/a.png", "1x"), extra: #""alt": "A diagram", "#))
         #expect(summary.markdown.hasSuffix("{#kit-page}\n\n![A diagram](images/a.png)\\ \n"))
@@ -442,6 +452,11 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(try markdown(video, references: references) == "![](images/p.png)\\ \n\n[a]{.caption}\n")
         #expect(try markdown(video, references: references, book: book(siteURL: "https://example.org/kit"))
             == "![](images/p.png)\\ \n\n[b](https://example.org/kit/videos/l.mp4)\n\n[a]{.caption}\n")
+        // A video on the web that could run code is only its poster.
+        let unsafe = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(video)]}]"#,
+                                 references: references.replacing("/videos/l.mp4", with: "javascript:alert(1)"))
+        #expect(unsafe.markdown.hasSuffix("\n![](images/p.png)\\ \n\n[a]{.caption}\n"))
+        #expect(unsafe.renderer.warnings == ["the link to 'javascript:alert(1)' is left out, because it can run code"])
         // Without a poster or a website, only the description is left.
         let bare = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(video)]}]"#,
                                references: media("video", ("/videos/l.mp4", "1x"), extra: #""alt": "1. b", "#))
