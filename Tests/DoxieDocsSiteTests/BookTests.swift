@@ -865,6 +865,19 @@ private let hasTypstWriter = executable("pandoc", path: path).flatMap { pandoc i
     #expect(json.contains("☒"))
 }
 
+/// Pandoc reads the text of a subscript or a superscript twice: first for its end, and then as Markdown.
+@Test(.enabled(if: hasPandoc, "Pandoc is not installed"), arguments: ["^", "~"]) func literalSubscriptsAndSuperscripts(delimiter: String) throws {
+    let text = #"Array<Int> *a* _b_ `c` [d](e) $f$ \g @h &amp; ~i^ --j <!-- k --> l!"#
+    let json = try pandoc("x" + MarkdownRenderer.wrap(MarkdownRenderer.spaceless(text), in: delimiter) + "\n")
+    let blocks = try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])["blocks"] as? [[String: Any]]
+    let inlines = try #require(blocks?.first?["c"] as? [[String: Any]])
+    let style = delimiter == "^" ? "Superscript" : "Subscript"
+    let styled = try #require(inlines.first { $0["t"] as? String == style }?["c"] as? [[String: Any]])
+    #expect(styled.allSatisfy { ["Str", "Space"].contains($0["t"] as? String) })
+    let literal = styled.map { $0["t"] as? String == "Space" ? " " : $0["c"] as? String ?? "" }.joined()
+    #expect(literal.replacing("\u{a0}", with: " ") == text)
+}
+
 /// Pandoc reads `[x]` at the start of an item as a checkbox, even with backslashes, unless something is in front of it.
 @Test(.enabled(if: hasPandoc)) func literalCheckboxes() throws {
     #expect(try pandoc("-   \\[x\\] is an array\n").contains("☒"))

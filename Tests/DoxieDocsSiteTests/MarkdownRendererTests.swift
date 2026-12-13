@@ -104,7 +104,7 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         a\\
         ``b`c``  *c **d*** ~~e~~ ~f\\ g~ ^h^ *i*\\
         1\\. j `` `k` ``\\
-        See\\![Title \\<o>](#kit-other) ^Title\\ \\<o>^
+        See\\![Title \\<o>](#kit-other) ^Title\\ \\\\\\<o>^
 
         """)
     }

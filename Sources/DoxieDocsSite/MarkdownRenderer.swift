@@ -843,9 +843,10 @@ extension MarkdownRenderer {
         return core.isEmpty ? content : leading + delimiter + String(core) + delimiter + trailing
     }
 
-    /// Text for subscript and superscript, which Pandoc ends at a space unless it is escaped.
-    private static func spaceless(_ text: String) -> String {
-        escape(text).replacing(/\s/, with: "\\ ")
+    /// Text for subscript and superscript, which Pandoc ends at a space unless it is escaped. Pandoc reads what is inside twice:
+    /// first for the end, without the backslashes, and then as Markdown, so the text is escaped twice.
+    static func spaceless(_ text: String) -> String {
+        escape(escape(text)).replacing(/\s/, with: "\\ ")
     }
 
     /// A book has no scheme for a URL that starts with `//` to use, as a website does.
