@@ -31,6 +31,7 @@ package struct Configuration: Equatable {
     /// Style sheets that a page loads after the one of the theme.
     var extraCSS: [String] = []
     var search = true
+    var snippets = SnippetStyle()
 
     struct Theme: Equatable {
         /// A directory with templates and other files. They replace the ones of the same name, or add to them.
@@ -99,6 +100,7 @@ package struct Configuration: Equatable {
             case "directory_urls": directoryURLs = try value.bool(for: "directory_urls")
             case "search": search = try value.bool(for: "search")
             case "theme": theme = try Theme(value)
+            case "snippets": snippets = try SnippetStyle(value)
             case "extra_css":
                 guard let items = value.sequence else { throw Problem(value, "'extra_css' has to be a list of files") }
                 for item in items { extraCSS.append(try item.text(for: "extra_css")) }
@@ -138,6 +140,32 @@ extension Configuration.Theme {
                 guard color.wholeMatch(of: /[#\w(),.%\/ \-]+/) != nil else { throw .init(value, "'accent' has to be a color such as \"#7c3aed\"") }
                 accent = color
             default: throw .init(key, "unknown setting '\(key.string ?? "")' in 'theme'; use 'custom_dir' or 'accent'")
+            }
+        }
+    }
+}
+
+extension SnippetStyle {
+    fileprivate init(_ node: Node) throws(Configuration.Problem) {
+        guard let mapping = node.mapping else {
+            throw .init(node, "'snippets' has to contain settings such as 'documentation_comments: true'")
+        }
+        self.init()
+        for (key, value) in mapping {
+            switch key.string {
+            case "documentation_comments": documentationComments = try value.bool(for: "documentation_comments")
+            case "hide_access_levels":
+                guard let items = value.sequence else { throw .init(value, "'hide_access_levels' has to be a list such as [package]") }
+                for item in items {
+                    let text = try item.text(for: "hide_access_levels")
+                    do throws(DoxieDocsError) {
+                        hiddenAccessLevels.insert(try SnippetStyle.accessLevel(text))
+                    } catch {
+                        throw .init(item, error.description)
+                    }
+                }
+            default:
+                throw .init(key, "unknown setting '\(key.string ?? "")' in 'snippets'; use 'documentation_comments' or 'hide_access_levels'")
             }
         }
     }

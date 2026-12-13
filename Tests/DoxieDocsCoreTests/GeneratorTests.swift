@@ -9,8 +9,10 @@ private func makePackage(_ article: String, _ others: [String: String] = [:]) th
     try temporaryDirectory(["Sources/M/S.swift": source, "Sources/M/M.docc/A.md": article].merging(others) { $1 })
 }
 
-private func generate(_ root: URL, links: SourceLinks? = nil) throws -> (outcome: Generator.Outcome, code: [String: [String]]?, text: [String: String]) {
-    let generator = try Generator(root: root, modules: Generator.packageModules(root: root), links: links)
+private func generate(
+    _ root: URL, links: SourceLinks? = nil, style: SnippetStyle = SnippetStyle()
+) throws -> (outcome: Generator.Outcome, code: [String: [String]]?, text: [String: String]) {
+    let generator = try Generator(root: root, modules: Generator.packageModules(root: root), links: links, style: style)
     let catalog = try #require(generator.catalogs().first)
     let outcome = try generator.generate(for: catalog)
     guard let data = try? Data(contentsOf: catalog.appendingPathComponent("DoxieDocs.symbols.json")) else { return (outcome, nil, [:]) }
@@ -189,4 +191,146 @@ private let linked = [
     #expect(throws: DoxieDocsError("'origin' is not on github.com; pass --link-format")) { try SourceLinks(root: root, format: nil) }
     #expect(throws: DoxieDocsError("the link format has no {path}")) { try SourceLinks(root: root, format: "https://example.com") }
     #expect(throws: DoxieDocsError.self) { try SourceLinks(root: temporaryDirectory([:]), format: nil) }
+}
+
+private let documented = """
+/// Not shown: a blank line separates it from the declaration.
+
+/// Stores things.
+///
+/// More.
+package struct Store {
+    // A plain comment.
+    /// The count.
+    package private(set) var count = 0
+
+    /**
+     Adds one.
+     */
+    @discardableResult
+    public  func add() -> Int {
+        count += 1
+        return count
+    }
+
+    // snippet.reset
+    /// Starts again.
+    package func reset() { count = 0 }
+    // snippet.end
+}
+
+"""
+
+@Test func documentationCommentsAndHiddenAccessLevels() throws {
+    let paths = ["Store", "Store.count", "Store.add()#signature", "Store.add()#body", "Sources/M/Store.swift#reset", "Sources/M/Store.swift#L9-L9"]
+    let root = try makePackage(snippets(paths), ["Sources/M/Store.swift": documented])
+    let style = SnippetStyle(documentationComments: true, hiddenAccessLevels: ["package", "public"])
+    let result = try generate(root, style: style)
+    #expect(result.outcome.errors == [])
+    #expect(result.code?["Store"] == [
+        "/// Stores things.", "///", "/// More.", "struct Store {", "    // A plain comment.", "    /// The count.", "    private(set) var count = 0", "",
+        "    /**", "     Adds one.", "     */", "    @discardableResult", "    func add() -> Int {", "        count += 1", "        return count", "    }", "",
+        "    /// Starts again.", "    func reset() { count = 0 }", "}",
+    ])
+    #expect(result.code?["Store.count"] == ["/// The count.", "private(set) var count = 0"])
+    #expect(result.code?["Store.add()#signature"] == ["/**", " Adds one.", " */", "@discardableResult", "func add() -> Int"])
+    #expect(result.code?["Store.add()#body"] == ["count += 1", "return count"])
+    #expect(result.code?["Sources/M/Store.swift#reset"] == ["/// Starts again.", "func reset() { count = 0 }"])
+    // Lines keep their numbers.
+    #expect(result.code?["Sources/M/Store.swift#L9-L9"] == ["private(set) var count = 0"])
+
+    let plain = try generate(root)
+    #expect(plain.code?["Store.count"] == ["package private(set) var count = 0"])
+    #expect(plain.code?["Store.add()#signature"] == ["@discardableResult", "public  func add() -> Int"])
+}
+
+@Test func linksIncludeTheDocumentationComment() throws {
+    let root = try makePackage("", ["Sources/M/Store.swift": documented])
+    let index = try SymbolIndex(modules: ["M": root.appendingPathComponent("Sources/M")], root: root)
+    let style = SnippetStyle(documentationComments: true, hiddenAccessLevels: ["package"])
+    #expect(try index.resolve("Store.count").excerpt(.declaration, style: style).lines == 8...9)
+    #expect(try index.resolve("Store.count").excerpt(.declaration).lines == 9...9)
+    #expect(try index.resolve("Store").excerpt(.declaration, style: style).lines == 3...24)
+    let file = root.appendingPathComponent("Sources/M/Store.swift")
+    #expect(try Excerpt(of: .region("reset"), in: file, path: "Store.swift", style: style).lines == 21...22)
+    let upper = root.appendingPathComponent("Sources/M/Upper.SWIFT")
+    try FileManager.default.copyItem(at: file, to: upper)
+    #expect(try Excerpt(of: .region("reset"), in: upper, path: "Upper.SWIFT", style: style).code == ["/// Starts again.", "func reset() { count = 0 }"])
+}
+
+@Test func onlyAccessLevelsCanBeHidden() throws {
+    #expect(try SnippetStyle.accessLevel("package") == "package")
+    #expect(throws: DoxieDocsError("'static' is not an access level; use one of fileprivate, internal, open, package, private, public")) {
+        try SnippetStyle.accessLevel("static")
+    }
+}
+
+private let unusual = """
+struct Odd {
+    public private(
+        set
+    ) var a = 0
+
+    /// Not shown: an indented blank line separates it from the declaration.
+    \("    ")
+    var b = 0
+
+    // snippet.outer
+    public // snippet.end
+    func c() {}
+    // snippet.end
+}
+
+"""
+
+@Test func hidingModifiersKeepsLinesAndMarkers() throws {
+    let paths = ["Odd.a", "Odd.b", "Odd.c()", "Sources/M/Odd.swift#outer", "Sources/M/Odd.swift#L4-L4"]
+    let root = try makePackage(snippets(paths), ["Sources/M/Odd.swift": unusual])
+    let result = try generate(root, style: SnippetStyle(documentationComments: true, hiddenAccessLevels: ["public", "private"]))
+    #expect(result.outcome.errors == [])
+    #expect(result.code?["Odd.a"] == ["var a = 0"])
+    #expect(result.code?["Odd.b"] == ["var b = 0"])
+    // The marker is part of the code, so it is shown, and does not end the region.
+    #expect(result.code?["Odd.c()"] == ["// snippet.end", "func c() {}"])
+    #expect(result.code?["Sources/M/Odd.swift#outer"] == ["// snippet.end", "func c() {}"])
+    #expect(result.code?["Sources/M/Odd.swift#L4-L4"] == ["var a = 0"])
+}
+
+private let malformed = """
+struct Broken {
+    public private(set \"\"\"
+        text
+        \"\"\") var a = 0
+    public var b = 0
+}
+
+"""
+
+@Test func aModifierThatDoesNotParseIsShownAsItIs() throws {
+    let paths = ["Broken.b", "Sources/M/Broken.swift"]
+    let root = try makePackage(snippets(paths), ["Sources/M/Broken.swift": malformed])
+    let result = try generate(root, style: SnippetStyle(hiddenAccessLevels: ["public", "private"]))
+    #expect(result.outcome.errors == [])
+    #expect(result.code?["Broken.b"] == ["var b = 0"])
+    #expect(result.code?["Sources/M/Broken.swift"] == [
+        "struct Broken {", "    private(set \"\"\"", "        text", "        \"\"\") var a = 0", "    var b = 0", "}",
+    ])
+}
+
+@Test func eachSpellingOfAPathIsRead() throws {
+    let root = try makePackage(snippets(["./Sources/M/S.swift#L1-L1", "Sources/Missing/../M/S.swift#L1-L1"]))
+    let result = try generate(root)
+    #expect(result.outcome.errors.count == 1)
+    #expect(result.outcome.errors.first?.contains("cannot read 'Sources/Missing/../M/S.swift'") == true)
+}
+
+@Test func manyFilesAndTheFirstAgain() throws {
+    let files = (0..<12).map { "Sources/M/F\($0).swift" }
+    let paths = files.map { "\($0)#L1-L1" } + ["\(files[0])#L2-L2"]
+    let others = Dictionary(uniqueKeysWithValues: files.enumerated().map { ($1, "package let a\($0) = 0\npackage let b\($0) = 0\n") })
+    let root = try makePackage(snippets(paths), others)
+    let result = try generate(root, style: SnippetStyle(hiddenAccessLevels: ["package"]))
+    #expect(result.outcome.errors == [])
+    #expect(result.code?["\(files[11])#L1-L1"] == ["let a11 = 0"])
+    #expect(result.code?["\(files[0])#L2-L2"] == ["let b0 = 0"])
 }
