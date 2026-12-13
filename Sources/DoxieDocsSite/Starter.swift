@@ -112,9 +112,11 @@ package struct Starter {
     /// That is one with a step that uses one of the common actions for it.
     package func pagesWorkflow() -> String? {
         let directory = root.appendingPathComponent(".github/workflows")
+        // GitHub runs none behind a symbolic link.
+        if hasSymbolicLink(".github/workflows") { return nil }
         let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
         return files.sorted().filter { $0.hasSuffix(".yml") || $0.hasSuffix(".yaml") }.first { file in
-            guard let text = try? String(contentsOf: directory.appendingPathComponent(file), encoding: .utf8),
+            guard !directory.appendingPathComponent(file).isSymbolicLink, let text = try? String(contentsOf: directory.appendingPathComponent(file), encoding: .utf8),
                   let workflow = try? Yams.compose(yaml: text) else { return false }
             return (workflow["jobs"]?.mapping ?? [:]).contains { _, job in
                 (job["steps"]?.sequence ?? []).contains { step in

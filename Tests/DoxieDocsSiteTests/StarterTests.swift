@@ -147,9 +147,16 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
                   - uses: cloudflare/pages-action@v1
             """),
         "broken.yml": (false, "jobs: [\n"),
+        "link.yml": (false, ""),
     ]
     for (name, (publishes, text)) in others {
         let other = try directory(["Docs.docc/Docs.md": "", ".github/workflows/\(name)": text])
+        if name == "link.yml" {
+            // GitHub would not run it.
+            try FileManager.default.removeItem(at: other.appendingPathComponent(".github/workflows/link.yml"))
+            try Data(others["pages.yml"]!.1.utf8).write(to: other.appendingPathComponent("shared.yml"))
+            try FileManager.default.createSymbolicLink(atPath: other.appendingPathComponent(".github/workflows/link.yml").path, withDestinationPath: "../../shared.yml")
+        }
         try git("init", "--quiet", in: other)
         try git("remote", "add", "origin", "https://github.com/Acme/Kit", in: other)
         #expect(Starter(root: other).pagesWorkflow() == (publishes ? ".github/workflows/\(name)" : nil), "\(name)")
@@ -171,6 +178,9 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     try git("update-ref", "refs/remotes/origin/master", "HEAD", in: root)
     #expect(Starter(root: root).branch == "master")
     try git("update-ref", "refs/remotes/origin/main", "HEAD", in: root)
+    #expect(Starter(root: root).branch == "main")
+    // Not one that is gone.
+    try git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/gone", in: root)
     #expect(Starter(root: root).branch == "main")
     try git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master", in: root)
     #expect(Starter(root: root).branch == "master")

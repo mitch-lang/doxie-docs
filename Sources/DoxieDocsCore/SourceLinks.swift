@@ -66,11 +66,11 @@ package func mainBranch(of directory: URL) -> String? {
     func branch(_ reference: String, in prefix: String) -> String? {
         git(["symbolic-ref", reference], in: directory).flatMap { $0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : nil }
     }
-    if let remote = branch("refs/remotes/origin/HEAD", in: "refs/remotes/origin/") { return remote }
+    func exists(_ name: String) -> Bool { git(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/\(name)"], in: directory) != nil }
+    // It can be one that is gone, after the first branch got another name.
+    if let remote = branch("refs/remotes/origin/HEAD", in: "refs/remotes/origin/"), exists(remote) { return remote }
     // Older versions of Git only record the first branch of 'origin' when they clone it.
-    for name in ["main", "master"] where git(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/\(name)"], in: directory) != nil {
-        return name
-    }
+    if let name = ["main", "master"].first(where: exists) { return name }
     return branch("HEAD", in: "refs/heads/")
 }
 
