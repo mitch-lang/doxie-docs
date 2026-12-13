@@ -345,8 +345,8 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         let missing = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(link("g"))]}]"#, references: topic("g", "/documentation/kit/gone"))
         #expect(missing.renderer.warnings == ["there is no page for the link to '/documentation/kit/gone'"])
 
-        // In a table, `|` would end a cell.
-        #expect(MarkdownRenderer.destination("https://example.org/a|b") == "https://example.org/a%7Cb")
+        // In a table, `|` would end a cell, and Pandoc would read `&copy;` as `©`.
+        #expect(MarkdownRenderer.destination("https://example.org/a|b?c&copy;=d") == #"https://example.org/a%7Cb?c\&copy;=d"#)
 
         // An author chose these pages, so the list keeps them, as text if they are neither in the book nor on the website.
         let chosen = #"{"type": "links", "style": "list", "items": ["s", "o"]}"#
@@ -372,6 +372,10 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(try markdown(link("w"), references: web("/downloads/a.zip?b#c"), book: site()) == "[x](https://example.org/kit/downloads/a.zip?b#c)\n")
         #expect(try markdown(link("w"), references: web("../other/")) == "[x](#kit-other)\n")
         #expect(try markdown(link("w"), references: web("/downloads/a.zip")) == "x\n")
+        // The website leaves out a file that the archive does not have.
+        let lost = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(link("w"))]}]"#, references: web("/downloads/missing.zip"), book: site())
+        #expect(lost.markdown.hasSuffix("\nx\n"))
+        #expect(lost.renderer.warnings == ["the file downloads/missing.zip is missing"])
         // A book has no scheme for these to use.
         #expect(try markdown(link("w"), references: web("//example.org/x")) == "[x](https://example.org/x)\n")
         // With `directory_urls: false`, the website adds `.html`, but a link can name the page as DocC does.

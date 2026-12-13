@@ -102,6 +102,22 @@ private func brokenLinks(in markdown: String) -> [String] {
     #expect(markdown.matches(of: /\n# (.+) \{#/).map(\.1) == ["The Guide", "Middle \\& more", "Deep", "Loose"])
 }
 
+/// The next build would read the Markdown of a book in a catalog, or in an archive.
+@Test(arguments: ["Guide.docc/book", "Sources/Kit/Kit.docc/book", "Guide.doccarchive/book"])
+func booksOutsideTheDocumentation(output: String) throws {
+    let root = try directory(guide([
+        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [.target(name: \"Kit\")])\n",
+        "Sources/Kit/Kit.swift": "public struct Box {}\n", "Sources/Kit/Kit.docc/Kit.md": "# ``Kit``\n\nKit.\n",
+    ]))
+    let yaml = "site_name: S\ndocs:\n  - catalog: Guide.docc\n  - target: Kit\n  - archive: Guide.doccarchive\n"
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: yaml))
+    let error = #expect(throws: (any Error).self) {
+        try builder.buildBook(to: root.appendingPathComponent(output), strict: false, options: .init(), path: tools([:]), isRoot: false)
+    }
+    #expect("\(try #require(error))".contains("dxd reads the files in"))
+    #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(output).path))
+}
+
 /// DocC lists articles that no group lists in a group of its own. Pages that its index leaves out come at the end of the book,
 /// after those of all documentation sets.
 @Test func chaptersOfSeveralCatalogs() throws {
@@ -276,6 +292,27 @@ private func pandoc(_ markdown: String, to format: String = "json") throws -> St
     let directory = try directory(["in.md": markdown])
     try run([executable("pandoc", path: path)!.path, "in.md", "--from=markdown", "--to=\(format)", "--output=out"], in: directory, log: .standardError)
     return try text(directory.appendingPathComponent("out"))
+}
+
+/// Addresses that Pandoc reads as they are, also in a table.
+@Test(.enabled(if: hasPandoc, "Pandoc is not installed"), arguments: [
+    "https://example.org/?p=hi&copy;=2&a=b", "https://example.org/a|b", "https://example.org/(a)b", #"https://example.org/a b\c"d<e>"#,
+])
+func addressesStayAddresses(url: String) throws {
+    let markdown = "| a | b |\n|---|---|\n| [x](\(MarkdownRenderer.destination(url))) | c |\n"
+    let json = try JSONSerialization.jsonObject(with: Data(pandoc(markdown).utf8))
+    var targets: [String] = []
+    var texts: [String] = []
+    func visit(_ node: Any) {
+        if let list = node as? [Any] { list.forEach(visit) }
+        guard let object = node as? [String: Any] else { return }
+        if object["t"] as? String == "Link", let content = object["c"] as? [Any], let target = content[2] as? [Any] { targets.append(target[0] as! String) }
+        if object["t"] as? String == "Str", let text = object["c"] as? String { texts.append(text) }
+        object.values.forEach(visit)
+    }
+    visit(json)
+    #expect(targets.map { $0.removingPercentEncoding } == [url], "\(markdown)")
+    #expect(texts == ["a", "b", "x", "c"], "\(markdown)")
 }
 
 /// Text that Pandoc reads as nothing but the same text.

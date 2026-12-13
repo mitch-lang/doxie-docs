@@ -404,16 +404,22 @@ extension MarkdownRenderer {
             warn("the file '\(file)' is left out, because its path could lead outside the documentation")
             return nil
         }
+        guard isInArchive(file) else { return nil }
+        if copy { files.insert(file) }
+        return file
+    }
+
+    /// Whether the archive has a file that the book or the website can contain, with a warning if not.
+    private func isInArchive(_ file: String) -> Bool {
         guard let original = archiveFile(file) else {
             warn("the file \(file) is missing")
-            return nil
+            return false
         }
         if original.isSymbolicLink {
             warn("\(file) is a symbolic link, which is left out; replace it with the file itself")
-            return nil
+            return false
         }
-        if copy { files.insert(file) }
-        return file
+        return true
     }
 }
 
@@ -522,6 +528,8 @@ extension MarkdownRenderer {
             warn("there is no page for the link to '\(url)'")
             return nil
         }
+        // The website copies these from the archive.
+        if ["images", "videos", "downloads"].contains(link.file.prefix { $0 != "/" }), !isInArchive(link.file) { return nil }
         let suffix = url.drop { $0 != "?" && $0 != "#" }
         return book.address(ofFile: link.file).map { $0 + suffix }
     }
@@ -639,11 +647,13 @@ extension MarkdownRenderer {
 
     private static let fileCharacters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~/")
 
-    /// The URL of a link or an image, which cannot contain spaces or unbalanced parentheses. In a table, `|` would end a cell.
+    /// The URL of a link or an image, which cannot contain spaces or unbalanced parentheses. In a table, `|` would end a cell,
+    /// and Pandoc would read `&copy;` as `©`.
     static func destination(_ url: String) -> String {
         var result = ""
         for character in url.unicodeScalars {
             switch character {
+            case "&": result += "\\&"
             case " ", "(", ")", "<", ">", "\\", "\"", "|": result += String(format: "%%%02X", character.value)
             case _ where character.value < 0x20: result += String(format: "%%%02X", character.value)
             default: result.unicodeScalars.append(character)

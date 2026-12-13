@@ -177,7 +177,12 @@ package struct SiteBuilder {
 
     /// The files that articles show by their path, which can be anywhere. They may not exist.
     func filesShown(with package: SwiftPackage?) -> [URL] {
-        let catalogs = configuration.sources.flatMap { source -> [URL] in
+        catalogs(with: package).flatMap { Generator.filesShown(in: $0, root: root) }
+    }
+
+    /// The documentation catalogs that the configuration names, and those of its targets.
+    private func catalogs(with package: SwiftPackage?) -> [URL] {
+        configuration.sources.flatMap { source -> [URL] in
             switch source {
             case .archive: return []
             case .catalog(let path): return [root.appending(path)]
@@ -186,13 +191,17 @@ package struct SiteBuilder {
                 return package.catalogs(of: target)
             }
         }
-        return catalogs.flatMap { Generator.filesShown(in: $0, root: root) }
     }
 
     /// A wrong path must not delete somebody's files.
     private func checkCanReplace(_ output: URL, package: SwiftPackage?) throws {
         for input in [root] + inputs + sources(of: package) where output.contains(input) {
             throw DoxieDocsError("writing to \(output.path) would delete \(input.path); choose another directory")
+        }
+        // The next build would read what is written there, such as the Markdown of a book. The code of a target can be anywhere.
+        let archives = configuration.sources.compactMap { source in if case .archive(let path) = source { root.appending(path) } else { nil } }
+        for input in catalogs(with: package) + archives where input.contains(output) {
+            throw DoxieDocsError("dxd reads the files in \(input.path), so it cannot write to \(output.path); choose another directory")
         }
         if let theme = configuration.theme.customDirectory.map(root.appending), theme.contains(output) {
             throw DoxieDocsError("the files in \(theme.path) are copied to the site, so the site cannot be in there; choose another directory than \(output.path)")
