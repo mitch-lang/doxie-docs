@@ -61,7 +61,7 @@ struct Book {
             result.warnings += renderer.warnings.map { "\(path): \($0)" }
             files += renderer.files.sorted().map { (path, archive, $0) }
         }
-        try Data(text.utf8).write(to: directory.appendingPathComponent(Self.fileName))
+        try Data(index.resolvingLinks(in: text).utf8).write(to: directory.appendingPathComponent(Self.fileName))
         try Data(PackageResources.book_css).write(to: directory.appendingPathComponent(Self.styleSheet))
         var archiveFiles: [URL: [String: URL]] = [:]
         for (page, archive, file) in files {
@@ -176,6 +176,9 @@ final class BookIndex {
     private var taken: Set<String> = []
     private var written: Set<String> = []
     private var links: [(id: String, page: String, target: String)] = []
+    /// Stands for the ID of a heading in a link until all chapters are written. Typst fails on a link to a heading that the
+    /// book does not have, and the heading can be on a later page.
+    private let placeholder = "dxd-" + UUID().uuidString.lowercased() + "-"
     private(set) var diagrams: [String] = []
 
     /// - Parameters:
@@ -201,16 +204,24 @@ final class BookIndex {
         return hasPage(page) ? page : nil
     }
 
-    /// The ID of a chapter, or of a heading in it.
+    /// The ID of a chapter, or of a heading in it, which ``resolvingLinks(in:)`` puts in once the book is written.
     ///
     /// - Returns: `nil` if the book leaves out the page.
     func link(to page: String, anchor: String?, from source: String) -> String? {
         guard chapters.contains(page) else { return nil }
         // Without a name, or with this one, a browser goes to the top of the page.
         guard let anchor, !anchor.isEmpty, anchor.lowercased() != "top" else { return id(page, anchor: nil) }
-        let id = id(page, anchor: anchor)
-        links.append((id, source, page))
-        return id
+        links.append((id(page, anchor: anchor), source, page))
+        return placeholder + String(links.count - 1) + "-"
+    }
+
+    /// Puts the IDs of the headings into the links of `markdown`. A link to a heading that the book does not have leads to the
+    /// top of its page instead, and ``brokenLinks()`` reports it.
+    func resolvingLinks(in markdown: String) -> String {
+        markdown.replacing(try! Regex(placeholder + "([0-9]+)-", as: (Substring, Substring).self)) { match in
+            let link = links[Int(match.1)!]
+            return written.contains(link.id) ? link.id : id(link.target, anchor: nil)
+        }
     }
 
     /// The ID of a chapter, or of a heading in it. DocC gives headings with the same text the same anchor, but an ID has to be
@@ -339,16 +350,22 @@ struct DiagramTool {
 
     private let command: [String]
 
-    /// - Parameter path: The directories to look in, as in the environment variable `PATH`.
-    /// - Returns: `nil` if neither `mmdc` nor `npx` is installed.
-    init?(path: String? = ProcessInfo.processInfo.environment["PATH"]) {
-        if let mmdc = executable("mmdc", path: path) {
-            command = [mmdc.path]
-        } else if let npx = executable("npx", path: path) {
-            command = [npx.path, "--yes", "--loglevel=error", "--package=@mermaid-js/mermaid-cli@\(Self.version)", "--", "mmdc"]
-        } else {
-            return nil
+    /// Why the diagrams stay code.
+    struct Unavailable: Error {
+        let reason: String
+    }
+
+    /// - Parameters:
+    ///   - path: The directories to look in, as in the environment variable `PATH`.
+    ///   - isRoot: Whether this program runs as root, as it often does in a container.
+    static func find(path: String?, isRoot: Bool) -> Result<DiagramTool, Unavailable> {
+        // The diagrams can come from somebody else, so the browser keeps its sandbox.
+        if isRoot { return .failure(Unavailable(reason: "the browser that draws them only runs as root without its sandbox; run dxd as another user")) }
+        if let mmdc = executable("mmdc", path: path) { return .success(DiagramTool(command: [mmdc.path])) }
+        if let npx = executable("npx", path: path) {
+            return .success(DiagramTool(command: [npx.path, "--yes", "--loglevel=error", "--package=@mermaid-js/mermaid-cli@\(version)", "--", "mmdc"]))
         }
+        return .failure(Unavailable(reason: "drawing them needs 'mmdc' from Mermaid's command-line tool, or 'npx' from Node.js"))
     }
 
     /// Writes `diagram-<number>.png` in the light theme and `diagram-<number>-dark.png` in the dark one, from 1.
@@ -359,12 +376,7 @@ struct DiagramTool {
         // One file for all diagrams, because the tool starts a browser for each file.
         let markdown = diagrams.map { "```mermaid\n\($0)\n```\n" }.joined(separator: "\n")
         try Data(markdown.utf8).write(to: work.url.appendingPathComponent("diagrams.md"))
-        var options = ["--quiet", "--input", "diagrams.md", "--outputFormat", "png", "--backgroundColor", "transparent", "--scale", "2"]
-        // Chrome only runs as root without its sandbox.
-        if getuid() == 0 {
-            try Data(#"{"args": ["--no-sandbox"]}"#.utf8).write(to: work.url.appendingPathComponent("puppeteer.json"))
-            options += ["--puppeteerConfigFile", "puppeteer.json"]
-        }
+        let options = ["--quiet", "--input", "diagrams.md", "--outputFormat", "png", "--backgroundColor", "transparent", "--scale", "2"]
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         for (theme, suffix) in [("default", ""), ("dark", "-dark")] {
             try run(command + options + ["--theme", theme, "--output", "\(theme).md"], in: work.url, log: log)

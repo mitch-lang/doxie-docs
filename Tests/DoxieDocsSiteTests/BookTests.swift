@@ -54,8 +54,9 @@ private func buildBook(
     _ root: URL, _ yaml: String = "docs:\n  - catalog: Guide.docc\n", options: SiteBuilder.BookOptions = .init(), path: String? = nil,
     strict: Bool = true
 ) throws -> SiteBuilder.Outcome {
+    // Tests in a container run as root.
     try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: The <Book>\n" + yaml))
-        .buildBook(to: root.appendingPathComponent("book"), strict: strict, options: options, path: path ?? tools(["mmdc": mmdc]))
+        .buildBook(to: root.appendingPathComponent("book"), strict: strict, options: options, path: path ?? tools(["mmdc": mmdc]), isRoot: false)
 }
 
 /// The links inside the book that lead nowhere.
@@ -154,6 +155,15 @@ private func brokenLinks(in markdown: String) -> [String] {
     error = #expect(throws: (any Error).self) { try buildBook(root, options: .init(epub: true), path: failing) }
     #expect("\(try #require(error))" == "'pandoc book.md' failed; see its messages above")
     #expect(try files(in: root.appendingPathComponent("book")).contains("book.epub"))
+}
+
+/// The diagrams can come from somebody else, so the browser that draws them keeps its sandbox, which it cannot as root.
+@Test func diagramsAsRoot() throws {
+    let root = try directory(guide())
+    let outcome = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: A\ndocs:\n  - catalog: Guide.docc\n"))
+        .buildBook(to: root.appendingPathComponent("book"), strict: false, options: .init(), path: tools(["mmdc": mmdc]), isRoot: true)
+    #expect(outcome.warnings == ["the diagrams stay Mermaid code, because the browser that draws them only runs as root without its sandbox; run dxd as another user"])
+    #expect(try text(root.appendingPathComponent("book/book.md")).contains("```mermaid\ngraph LR"))
 }
 
 @Test func failedDiagrams() throws {
@@ -312,5 +322,13 @@ func pdf() throws {
     let root = try guideWithoutDiagrams()
     let outcome = try buildBook(root, options: .init(pdf: true), path: path)
     #expect(outcome.errors + outcome.warnings == [])
+    #expect(try Data(contentsOf: root.appendingPathComponent("book/book.pdf")).starts(with: Data("%PDF".utf8)))
+
+    // Typst fails on a link to a heading that it does not have. DocC does not check this link.
+    let deep = root.appendingPathComponent("Guide.docc/Deep.md")
+    try write(text(deep) + "\nSee [nothing](/documentation/guide/middle#Nothing).\n", to: deep)
+    let broken = try buildBook(root, options: .init(pdf: true), path: path, strict: false)
+    #expect(broken.warnings == ["/documentation/guide/deep: there is no heading 'Nothing' on /documentation/guide/middle"])
+    #expect(try text(root.appendingPathComponent("book/book.md")).contains("See [nothing](#guide-middle)."))
     #expect(try Data(contentsOf: root.appendingPathComponent("book/book.pdf")).starts(with: Data("%PDF".utf8)))
 }

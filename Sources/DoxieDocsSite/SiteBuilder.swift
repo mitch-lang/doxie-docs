@@ -55,8 +55,10 @@ package struct SiteBuilder {
     ///   - strict: Whether to treat warnings like errors.
     ///   - path: The directories to look for Pandoc and Mermaid's tool in, as in the environment variable `PATH`.
     /// - Returns: The number of chapters as `pages`.
+    /// - Parameter isRoot: Whether this program runs as root, in which case the diagrams stay code.
     package func buildBook(
-        to output: URL, strict: Bool, options: BookOptions, path: String? = ProcessInfo.processInfo.environment["PATH"]
+        to output: URL, strict: Bool, options: BookOptions, path: String? = ProcessInfo.processInfo.environment["PATH"],
+        isRoot: Bool = getuid() == 0
     ) throws -> Outcome {
         // Building takes a while, so a missing program should stop it before.
         let pandoc = options.epub || options.pdf ? try Pandoc(pdf: options.pdf, strict: strict, path: path) : nil
@@ -66,12 +68,13 @@ package struct SiteBuilder {
             if !outcome.errors.isEmpty { return outcome }
 
             try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
-            let diagrams = DiagramTool(path: path)
+            let tool = DiagramTool.find(path: path, isRoot: isRoot)
+            let diagrams = try? tool.get()
             let book = try Book(configuration, root: root, archives: archives, symbols: options.symbols)
             let result = try book.write(to: new, drawsDiagrams: diagrams != nil)
             outcome.warnings += result.warnings
-            if diagrams == nil, !result.diagrams.isEmpty {
-                outcome.warnings.append("the diagrams stay Mermaid code, because drawing them needs 'mmdc' from Mermaid's command-line tool, or 'npx' from Node.js")
+            if case .failure(let problem) = tool, !result.diagrams.isEmpty {
+                outcome.warnings.append("the diagrams stay Mermaid code, because \(problem.reason)")
             }
             if strict, !outcome.warnings.isEmpty { return outcome }
             try diagrams?.draw(result.diagrams, in: new.appendingPathComponent("diagrams"), log: log)

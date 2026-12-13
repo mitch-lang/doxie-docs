@@ -52,7 +52,8 @@ img {
   }
 }
 
-pre {
+/* Long lines wrap instead of leaving the page. Pandoc's own rules keep lines of colored code as they are. */
+pre, pre > code.sourceCode {
   white-space: pre-wrap;
 }
 

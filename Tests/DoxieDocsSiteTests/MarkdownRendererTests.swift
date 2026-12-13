@@ -19,10 +19,11 @@ private func chapter(
     {"kind": "\(kind)", "hierarchy": {"paths": []}, "references": {\(references)}, "metadata": {\(metadata)}, \(fields)}
     """
     let node = try JSONDecoder().decode(RenderNode.self, from: Data(json.utf8))
-    let renderer = MarkdownRenderer(path: "/documentation/kit/page", node: node, book: try book ?? DoxieDocsSiteTests.book()) {
+    let book = try book ?? DoxieDocsSiteTests.book()
+    let renderer = MarkdownRenderer(path: "/documentation/kit/page", node: node, book: book) {
         $0 == "https://example.com/elsewhere" ? .link(url: $0, title: "Found", content: nil) : nil
     }
-    return (renderer.render(), renderer)
+    return (book.resolvingLinks(in: renderer.render()), renderer)
 }
 
 /// Renders blocks, without the title of the page.
@@ -287,13 +288,18 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(try markdown(video, references: references) == "![](images/p.png)\\ \n\n[a]{.caption}\n")
         #expect(try markdown(video, references: references, book: book(siteURL: "https://example.org/kit"))
             == "![](images/p.png)\\ \n\n[b](https://example.org/kit/videos/l.mp4)\n\n[a]{.caption}\n")
+        // Without a poster or a website, only the description is left.
+        let bare = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(video)]}]"#,
+                               references: media("video", ("/videos/l.mp4", "1x"), extra: #""alt": "1. b", "#))
+        #expect(bare.markdown.hasSuffix("\n1\\. b\n\n[a]{.caption}\n"))
+        #expect(bare.renderer.warnings == ["the video 'm' has no poster, and the book cannot lead to it without 'site_url'"])
     }
 
     @Test func links() throws {
         #expect(try markdown(link("o"), references: topic("o", "/documentation/kit/other")) == "[Title \\<o>](#kit-other)\n")
         #expect(try markdown(link("o"), references: topic("o", "/documentation/kit/other", #", "fragments": []"#)) == "[`Title <o>`](#kit-other)\n")
         #expect(try markdown(link("o", #", "overridingTitle": "x", "overridingTitleInlineContent": [{"type": "codeVoice", "code": "x"}]"#),
-                             references: topic("o", "/documentation/kit/other#%C3%9C-1")) == "[`x`](#kit-other--1)\n")
+                             references: topic("o", "/documentation/kit/other#%C3%9C-1")) == "[`x`](#kit-other)\n")
         #expect(try markdown(link("e"), references: #""e": {"type": "link", "identifier": "e", "title": "E", "titleInlineContent": [{"type": "text", "text": "E & F"}], "url": "https://example.com/?a=(1)"}"#)
             == "[E \\& F](https://example.com/?a=%281%29)\n")
         #expect(try markdown(link("u"), references: #""u": {"type": "unresolvable", "identifier": "u", "title": "Swift.Int"}"#) == "`Swift.Int`\n")
@@ -324,6 +330,10 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(try markdown(link("w"), references: web("/documentation/kit/other#Top"), book: flat()) == "[x](#kit-other)\n")
         #expect(try markdown(link("w"), references: web("/documentation/kit/other.html"), book: flat()) == "[x](#kit-other)\n")
         #expect(try markdown(link("w"), references: web("/documentation/kit/symbol"), book: flat()) == "[x](https://example.org/kit/documentation/kit/symbol.html)\n")
+        // DocC does not check these.
+        let missing = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(link("w"))]}]"#, references: web("/documentation/kit/gone#a"), book: site())
+        #expect(missing.markdown.hasSuffix("\nx\n"))
+        #expect(missing.renderer.warnings == ["there is no page for the link to '/documentation/kit/gone#a'"])
         let unsafe = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(link("w"))]}]"#, references: web("javascript:alert(1)"))
         #expect(unsafe.markdown.hasSuffix("\nx\n"))
         #expect(unsafe.renderer.warnings == ["the link to 'javascript:alert(1)' is left out, because it can run code"])
@@ -334,7 +344,7 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         let heading = #"{"type": "heading", "level": 2, "text": "Über", "anchor": "%C3%9Cber"}"#
         #expect(try markdown([link("o"), link("p"), heading].joined(separator: ","),
                              references: [topic("o", "/documentation/kit/other#Gone"), topic("p", "/documentation/kit/page#%C3%9Cber")].joined(separator: ","), book: book)
-            == "[Title \\<o>](#kit-other--gone)\n\n[Title \\<p>](#kit-page--ber)\n\n## Über {#kit-page--ber}\n")
+            == "[Title \\<o>](#kit-other)\n\n[Title \\<p>](#kit-page--ber)\n\n## Über {#kit-page--ber}\n")
         #expect(book.brokenLinks() == ["/documentation/kit/page: there is no heading 'Gone' on /documentation/kit/other"])
     }
 

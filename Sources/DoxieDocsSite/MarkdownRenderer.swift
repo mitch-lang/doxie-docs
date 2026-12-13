@@ -368,6 +368,10 @@ extension MarkdownRenderer {
         if let poster = media.poster, case .image(let image)? = node.references?[poster] { chunks.append(self.image(image, alone: true)) }
         let address = url.hasPrefix("/") ? file(url, copy: false).flatMap(book.address(ofFile:)) : url
         if let address, !runsCode(address) { chunks.append("[\(Self.escape(media.alt ?? "Video"))](\(Self.destination(address)))") }
+        if chunks.isEmpty {
+            warn("the video '\(video.identifier)' has no poster, and the book cannot lead to it without 'site_url'")
+            if let alt = media.alt { chunks.append(Self.guarded(Self.escape(alt))) }
+        }
         chunks.append(caption(video.metadata) ?? "")
         return Self.join(chunks)
     }
@@ -485,6 +489,11 @@ extension MarkdownRenderer {
         if let page = book.page(atFile: link.file) {
             if let id = book.link(to: page, anchor: link.anchor, from: path) { return "#" + id }
             return book.address(of: page, anchor: link.anchor)
+        }
+        // DocC does not check these.
+        if link.file == "documentation" || link.file.hasPrefix("documentation/") {
+            warn("there is no page for the link to '\(url)'")
+            return nil
         }
         let suffix = url.drop { $0 != "?" && $0 != "#" }
         return book.address(ofFile: link.file).map { $0 + suffix }
