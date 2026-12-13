@@ -17,7 +17,8 @@
 
   const check = async () => {
     try {
-      const status = await (await fetch("/.dxd/status")).json();
+      // Not just the path, because a page can have another base address.
+      const status = await (await fetch(location.origin + "/.dxd/status")).json();
       if (status.build !== build) return location.reload();
       show(status.problem);
     } catch {} // 'dxd serve' has stopped, and may start again.

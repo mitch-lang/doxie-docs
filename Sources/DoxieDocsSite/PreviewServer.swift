@@ -104,13 +104,14 @@ final class PreviewServer: @unchecked Sendable {
             head.append(contentsOf: buffer[..<count])
         }
         let response = Request(String(decoding: head, as: UTF8.self)).map(response) ?? Response(status: "400 Bad Request")
-        response.data.withUnsafeBytes { bytes in
+        response.write { bytes in
             var sent = 0
             while sent < bytes.count {
                 let count = send(connection, bytes.baseAddress! + sent, bytes.count - sent, flags)
-                if count <= 0 { return }
+                if count <= 0 { return false }
                 sent += count
             }
+            return true
         }
     }
 }
@@ -144,17 +145,39 @@ extension PreviewServer {
     struct Response {
         var status = "200 OK"
         var headers: [String: String] = [:]
-        var body = Data()
+        var body = Body.data(Data())
         var isHead = false
 
-        var data: Data {
-            var headers = headers
-            headers["Content-Length"] = headers["Content-Length"] ?? "\(body.count)"
-            headers["Connection"] = "close"
+        enum Body {
+            case data(Data)
+            /// A part of a file, which can be too large to keep in memory.
+            case file(FileHandle, Range<Int>)
+        }
+
+        /// - Parameter send: Returns `false` if nobody receives the answer any more.
+        func write(to send: (UnsafeRawBufferPointer) -> Bool) {
+            let length = switch body {
+            case .data(let data): data.count
+            case .file(_, let range): range.count
+            }
             // The next build can change every file.
-            headers["Cache-Control"] = "no-store"
+            let headers = headers.merging(["Content-Length": "\(length)", "Connection": "close", "Cache-Control": "no-store"]) { $1 }
             let lines = ["HTTP/1.1 \(status)"] + headers.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }
-            return Data((lines.joined(separator: "\r\n") + "\r\n\r\n").utf8) + (isHead ? Data() : body)
+            guard Data((lines.joined(separator: "\r\n") + "\r\n\r\n").utf8).withUnsafeBytes(send), !isHead else { return }
+
+            switch body {
+            case .data(let data):
+                _ = data.withUnsafeBytes(send)
+            case .file(let file, let range):
+                guard lseek(file.fileDescriptor, off_t(range.lowerBound), SEEK_SET) >= 0 else { return }
+                var buffer = [UInt8](repeating: 0, count: min(range.count, 1 << 18))
+                var left = range.count
+                while left > 0 {
+                    let count = read(file.fileDescriptor, &buffer, min(left, buffer.count))
+                    guard count > 0, buffer[..<count].withUnsafeBytes(send) else { return }
+                    left -= count
+                }
+            }
         }
     }
 
@@ -175,13 +198,13 @@ extension PreviewServer {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         let body = try? encoder.encode(Status(build: content.build, problem: content.problem))
-        return Response(headers: ["Content-Type": "application/json"], body: body ?? Data())
+        return Response(headers: ["Content-Type": "application/json"], body: .data(body ?? Data()))
     }
 
     private static func page(_ request: Request, _ content: Content) -> Response {
         func html(_ data: Data, status: String = "200 OK") -> Response {
             let script = "<script data-build=\"\(content.build)\">\(String(decoding: PackageResources.preview_js, as: UTF8.self))</script>\n"
-            return Response(status: status, headers: ["Content-Type": "text/html; charset=utf-8"], body: data + Data(script.utf8))
+            return Response(status: status, headers: ["Content-Type": "text/html; charset=utf-8"], body: .data(data + Data(script.utf8)))
         }
         func redirect(to address: String) -> Response { Response(status: "302 Found", headers: ["Location": address]) }
 
@@ -210,23 +233,25 @@ extension PreviewServer {
         } else if request.path.hasSuffix("/") {
             return notFound()
         }
-        guard let data = try? Data(contentsOf: file) else { return notFound() }
-        if ["html", "htm"].contains(file.pathExtension.lowercased()) { return html(data) }
+        if ["html", "htm"].contains(file.pathExtension.lowercased()) { return (try? Data(contentsOf: file)).map { html($0) } ?? notFound() }
+        guard let handle = try? FileHandle(forReadingFrom: file), let size = try? Int(handle.seekToEnd()) else { return notFound() }
         let type = types[file.pathExtension.lowercased()] ?? "application/octet-stream"
-        return part(of: data, range: request.headers["range"], type: type)
+        return part(of: handle, size: size, range: request.headers["range"], type: type)
     }
 
     /// Safari only plays videos from a server that can send a part of a file.
-    private static func part(of data: Data, range: String?, type: String) -> Response {
+    private static func part(of file: FileHandle, size: Int, range: String?, type: String) -> Response {
         let headers = ["Content-Type": type, "Accept-Ranges": "bytes"]
-        guard let match = range?.wholeMatch(of: /bytes=(\d*)-(\d*)/), !(match.1.isEmpty && match.2.isEmpty) else { return Response(headers: headers, body: data) }
+        guard let match = range?.wholeMatch(of: /bytes=(\d*)-(\d*)/), !(match.1.isEmpty && match.2.isEmpty) else {
+            return Response(headers: headers, body: .file(file, 0..<size))
+        }
         // Without a start, this is the number of bytes at the end.
-        let first = match.1.isEmpty ? max(0, data.count - (Int(match.2) ?? data.count)) : Int(match.1) ?? data.count
-        let last = match.1.isEmpty || match.2.isEmpty ? data.count - 1 : min(Int(match.2) ?? data.count, data.count - 1)
-        guard first <= last else { return Response(status: "416 Range Not Satisfiable", headers: ["Content-Range": "bytes */\(data.count)"]) }
+        let first = match.1.isEmpty ? max(0, size - (Int(match.2) ?? size)) : Int(match.1) ?? size
+        let last = match.1.isEmpty || match.2.isEmpty ? size - 1 : min(Int(match.2) ?? size, size - 1)
+        guard first <= last else { return Response(status: "416 Range Not Satisfiable", headers: ["Content-Range": "bytes */\(size)"]) }
         return Response(
-            status: "206 Partial Content", headers: headers.merging(["Content-Range": "bytes \(first)-\(last)/\(data.count)"]) { $1 },
-            body: data.subdata(in: first..<last + 1)
+            status: "206 Partial Content", headers: headers.merging(["Content-Range": "bytes \(first)-\(last)/\(size)"]) { $1 },
+            body: .file(file, first..<last + 1)
         )
     }
 

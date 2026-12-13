@@ -119,6 +119,20 @@ package struct SiteBuilder {
         ((package?.targets.map(\.path) ?? []) + (configuration.modules ?? [:]).values.sorted()).map(root.appending)
     }
 
+    /// The files that articles show by their path, which can be anywhere. They may not exist.
+    func filesShown(with package: SwiftPackage?) -> [URL] {
+        let catalogs = configuration.sources.flatMap { source -> [URL] in
+            switch source {
+            case .archive: return []
+            case .catalog(let path): return [root.appending(path)]
+            case .target(let name):
+                guard let package, let target = package.targets.first(where: { $0.name == name }) else { return [] }
+                return package.catalogs(of: target)
+            }
+        }
+        return catalogs.flatMap { Generator.filesShown(in: $0, root: root) }
+    }
+
     /// A wrong path must not delete somebody's files.
     private func checkCanReplace(_ output: URL, package: SwiftPackage?) throws {
         for input in [root] + inputs + sources(of: package) where output.contains(input) {
@@ -152,6 +166,7 @@ extension SiteBuilder {
                 guard isDirectory(catalog) else { throw DoxieDocsError("there is no documentation catalog at \(catalog.path)") }
                 return Job(archive: archive, catalog: catalog, target: nil)
             case .target(let name):
+                if package?.emptyTargets.contains(name) == true { throw DoxieDocsError("target '\(name)' has no source files") }
                 guard let target = package?.targets.first(where: { $0.name == name }) else {
                     throw DoxieDocsError("the package has no target '\(name)'; it has \((package?.targets ?? []).map(\.name).sorted().joined(separator: ", "))")
                 }

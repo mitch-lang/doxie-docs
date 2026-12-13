@@ -41,6 +41,8 @@ struct SwiftPackage {
     let root: URL
     /// In the order of `Package.swift`.
     let targets: [Target]
+    /// The targets that SwiftPM leaves out, with a warning, because it finds no files for them.
+    let emptyTargets: [String]
 
     /// Takes a moment, because SwiftPM compiles `Package.swift`. It may also have to download the dependencies.
     init(root: URL, log: FileHandle) throws {
@@ -56,6 +58,7 @@ struct SwiftPackage {
             target.excluded = declared.exclude ?? []
             return target
         }
+        emptyTargets = manifest.targets.map(\.name).filter { name in !described.contains { $0.name == name } }
     }
 
     /// The catalogs in the directory of `target`, except those that it excludes or that belong to a target further down.

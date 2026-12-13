@@ -58,7 +58,7 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     try git("init", "--quiet", in: root)
     try git("remote", "add", "origin", "git@github.com:Acme/Kit.git", in: root)
     #expect(try Starter(root: root).create() == [".gitignore", "doxie.yml"])
-    #expect(try text(root.appendingPathComponent(".gitignore")) == ".build/\nsite/\nDoxieDocs.symbols.json\n")
+    #expect(try text(root.appendingPathComponent(".gitignore")) == ".build/\n/site/\nDoxieDocs.symbols.json\n")
     #expect(try Configuration(contentsOf: root.appendingPathComponent("doxie.yml")).siteURL == "https://acme.github.io/Kit/")
 
     // In a directory of a repository that ignores one of them already.
@@ -66,7 +66,43 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     try write("", to: part.appendingPathComponent("Docs.docc/Docs.md"))
     try write("*.symbols.json\n", to: root.appendingPathComponent(".gitignore"))
     #expect(try Starter(root: part).create() == [".gitignore", "doxie.yml"])
-    #expect(try text(part.appendingPathComponent(".gitignore")) == "site/\n")
+    #expect(try text(part.appendingPathComponent(".gitignore")) == "/site/\n")
+    #expect(isIgnored("site/index.html", in: part) == true)
+    #expect(isIgnored("Sources/site/S.swift", in: part) == false)
+}
+
+@Test func filesThatTheStarterFinds() throws {
+    // This catalog is not in the list, because it belongs to another package.
+    let root = try directory(["Docs/Package.swift": "", "Docs/Guide.docc/Guide.md": "mine"])
+    #expect(try Starter(root: root).create() == ["doxie.yml"])
+    #expect(try files(in: root) == ["Docs/Package.swift", "Docs/Guide.docc/Guide.md", "doxie.yml"])
+    #expect(try text(root.appendingPathComponent("Docs/Guide.docc/Guide.md")) == "mine")
+    #expect(try Configuration(contentsOf: root.appendingPathComponent("doxie.yml")).sources == [.catalog("Docs/Guide.docc")])
+
+    // This is not UTF-8.
+    let old = Data("secret\n# gel".utf8) + [0xF6] + Data("scht\n".utf8)
+    for content in [old, Data(), Data("secret\r\n".utf8), Data("secret".utf8)] {
+        let root = try directory(["Docs.docc/Docs.md": ""])
+        let ignored = root.appendingPathComponent(".gitignore")
+        try git("init", "--quiet", in: root)
+        try content.write(to: ignored)
+        #expect(try Starter(root: root).create() == [".gitignore", "doxie.yml"])
+        let end = content.isEmpty || content.last == 10 ? "" : "\n"
+        #expect(try Data(contentsOf: ignored) == content + Data("\(end)/site/\nDoxieDocs.symbols.json\n".utf8))
+    }
+
+    // The administrator, as whom tests run in a container, can read everything.
+    if geteuid() != 0 {
+        let root = try directory([".gitignore": "secret\n"])
+        let ignored = root.appendingPathComponent(".gitignore")
+        try git("init", "--quiet", in: root)
+        try FileManager.default.setAttributes([.posixPermissions: 0o200], ofItemAtPath: ignored.path)
+        #expect(throws: (any Error).self) { try Starter(root: root).create() }
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: ignored.path)
+        #expect(try text(ignored) == "secret\n")
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("doxie.yml").path))
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Docs").path))
+    }
 }
 
 @Test func addressesOnGitHubPages() {

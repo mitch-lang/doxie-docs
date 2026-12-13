@@ -25,6 +25,20 @@ private func problem(_ server: PreviewServer) async throws -> String? {
     return try await JSONDecoder().decode(Status.self, from: Data(get("/.dxd/status", from: server).text.utf8)).problem
 }
 
+/// Waits for a change like the program does, but not forever.
+private func nextChange(_ preview: Preview) throws -> String {
+    final class Result: @unchecked Sendable { var file: String? }
+    let result = Result()
+    let done = DispatchSemaphore(value: 0)
+    nonisolated(unsafe) let preview = preview
+    Thread.detachNewThread {
+        result.file = preview.waitForChange()
+        done.signal()
+    }
+    guard done.wait(timeout: .now() + 20) == .success, let file = result.file else { throw DoxieDocsError("the preview does not notice the change") }
+    return file
+}
+
 /// From the first mistake to the last one, like somebody who writes an article.
 @Test func previewWhileWriting() async throws {
     let root = try directory([
@@ -37,7 +51,7 @@ private func problem(_ server: PreviewServer) async throws -> String? {
     /// Changes a file, and builds the site like the program does.
     func change(_ file: String, _ text: String) throws {
         try write(text, to: root.appendingPathComponent(file))
-        #expect(preview.waitForChange() == URL(fileURLWithPath: file).lastPathComponent)
+        #expect(try nextChange(preview) == URL(fileURLWithPath: file).lastPathComponent)
         preview.build()
     }
 
@@ -80,6 +94,67 @@ private func problem(_ server: PreviewServer) async throws -> String? {
     #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("site").path))
 }
 
+/// Files that are neither in a catalog nor in a target, and a directory that is missing at first.
+@Test func previewOfFilesElsewhere() throws {
+    let yaml = "site_name: A\nsearch: false\ndocs:\n  - catalog: Guide.docc\n"
+    let root = try directory(["doxie.yml": yaml, "Guide.docc/Guide.md": page("@Snippet(path: \"Examples/a.txt\")"), "Examples/a.txt": "1"])
+    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0) { _ in }
+    func problem(after change: String, _ body: () throws -> Void) throws -> String? {
+        try body()
+        #expect(try nextChange(preview) == change)
+        preview.build()
+        return preview.server.content.problem
+    }
+    func file(_ path: String) -> URL { root.appendingPathComponent(path) }
+
+    preview.build()
+    #expect(preview.server.content.problem == nil)
+    let first = preview.server.content.build
+    #expect(try problem(after: "a.txt") { try write("22", to: file("Examples/a.txt")) } == nil)
+    #expect(preview.server.content.build != first)
+    #expect(try problem(after: "Guide.md") { try write(page("@Snippet(path: \"Examples/b.txt\")"), to: file("Guide.docc/Guide.md")) }?.contains("cannot read 'Examples/b.txt'") == true)
+    #expect(try problem(after: "b.txt") { try write("1", to: file("Examples/b.txt")) } == nil)
+
+    #expect(try problem(after: "doxie.yml") { try write(yaml + "theme:\n  custom_dir: theme\n", to: file("doxie.yml")) }?.contains("there is no directory") == true)
+    #expect(try problem(after: "theme") { try FileManager.default.createDirectory(at: file("theme"), withIntermediateDirectories: true) } == nil)
+
+    // Builds that fail at the end leave nothing behind. The last two sites stay.
+    let sites = try #require(preview.server.content.site).deletingLastPathComponent()
+    for number in 1...3 {
+        #expect(try problem(after: "base.mustache") { try write("{{#\(number)}}", to: file("theme/base.mustache")) } != nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: sites.path).filter { $0.hasPrefix("site-") }.count == 2)
+    }
+}
+
+/// SwiftPM does not say where a target is if it has no files.
+@Test func previewOfTargetsWithoutFiles() throws {
+    let targets = ".target(name: \"A\"), .target(name: \"B\", path: \"Code/B\")"
+    let root = try directory([
+        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"Kit\", targets: [\(targets)])\n",
+        "Sources/A/A.swift": "public struct One {}\n", "doxie.yml": "site_name: A\nsearch: false\ndocs:\n  - target: A\n", "log": "",
+    ])
+    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0) { _ in }
+    preview.build()
+    // There is no directory for it.
+    #expect(preview.server.content.problem?.hasSuffix("'swift package describe' failed; see its messages above") == true)
+    // This is not a file that helps. Otherwise, the messages in a log would lead to another build, and so on.
+    try write("more", to: root.appendingPathComponent("log"))
+    try write("", to: root.appendingPathComponent("Code/B/B.swift"))
+    #expect(try nextChange(preview) == "B.swift")
+    preview.build()
+    #expect(preview.server.content.problem == nil)
+
+    let file = root.appendingPathComponent("Sources/A/A.swift")
+    try FileManager.default.removeItem(at: file)
+    #expect(try nextChange(preview) == "A.swift")
+    preview.build()
+    #expect(preview.server.content.problem?.hasSuffix("target 'A' has no source files") == true)
+    try write("public struct One {}\n", to: file)
+    #expect(try nextChange(preview) == "A.swift")
+    preview.build()
+    #expect(preview.server.content.problem == nil)
+}
+
 /// What the tools print is part of the problem, and the code is only compiled if it is different.
 @Test func previewOfATarget() async throws {
     let manifest = "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"Kit\", targets: [.target(name: \"A\")])\n"
@@ -95,20 +170,20 @@ private func problem(_ server: PreviewServer) async throws -> String? {
     let compiled = try FileManager.default.attributesOfItem(atPath: symbols.path)[.modificationDate] as? Date
 
     try write("# ``A``\n\nSecond.\n", to: root.appendingPathComponent("Sources/A/A.docc/A.md"))
-    #expect(preview.waitForChange() == "A.md")
+    #expect(try nextChange(preview) == "A.md")
     preview.build()
     let page = try await get("/documentation/a/", from: preview.server).text
     #expect(page.contains("Second.") && page.contains("One"))
     #expect(try FileManager.default.attributesOfItem(atPath: symbols.path)[.modificationDate] as? Date == compiled)
 
     try write("public struct One {}\npublic let two: Int = \"\"\n", to: root.appendingPathComponent("Sources/A/A.swift"))
-    #expect(preview.waitForChange() == "A.swift")
+    #expect(try nextChange(preview) == "A.swift")
     preview.build()
     let problem = try #require(preview.server.content.problem)
     #expect(problem.contains("A.swift:2:") && problem.contains("error: cannot convert value") && problem.hasSuffix("'swift build' failed; see its messages above"))
 
     try write("public struct One {}\npublic struct Two {}\n", to: root.appendingPathComponent("Sources/A/A.swift"))
-    #expect(preview.waitForChange() == "A.swift")
+    #expect(try nextChange(preview) == "A.swift")
     preview.build()
     #expect(try await get("/documentation/a/two/", from: preview.server).status == 200)
 }
@@ -122,7 +197,11 @@ private func problem(_ server: PreviewServer) async throws -> String? {
     server.content = .init(site: site, basePath: "/my%20kit/", build: "b")
     func answer(_ path: String, _ headers: String = "Host: localhost:1", method: String = "GET") throws -> (status: String, headers: [String: String], body: String) {
         let response = server.response(to: try #require(PreviewServer.Request("\(method) \(path) HTTP/1.1\r\n\(headers)\r\n\r\n")))
-        return (response.status, response.headers, String(decoding: response.body, as: UTF8.self))
+        var bytes = Data()
+        response.write { bytes += $0; return true }
+        let parts = String(decoding: bytes, as: UTF8.self).split(separator: "\r\n\r\n", maxSplits: 1, omittingEmptySubsequences: false)
+        #expect((parts[0] + "\r\n").contains("\r\nContent-Length: \(parts[1].utf8.count)\r\n") || method == "HEAD")
+        return (response.status, response.headers, String(parts[1]))
     }
     for (path, start) in [("/my%20kit/", "home"), ("/my%20kit/?a#b", "home"), ("/my%20kit/a%20b/", "directory"), ("/my%20kit/page.html", "page")] {
         let answer = try answer(path)
@@ -151,6 +230,13 @@ private func problem(_ server: PreviewServer) async throws -> String? {
         #expect(answer.status == status && answer.body == part, "\(range)")
     }
     #expect(try answer("/my%20kit/a.css", "host: 127.0.0.1\r\nrange: bytes=2-4").headers["Content-Range"] == "bytes 2-4/10")
+    #expect(try answer("/my%20kit/a.css", method: "HEAD").body == "")
+
+    // A video can be larger than the memory. Nobody reads more of it than the browser asks for.
+    let video = try #require(PreviewServer.Request("GET /my%20kit/a.css HTTP/1.1\r\nHost: localhost\r\nRange: bytes=2-4\r\n\r\n"))
+    guard case .file(let file, 2..<5) = server.response(to: video).body else { throw DoxieDocsError("this is not a part of a file") }
+    #expect(try file.offset() == 10)
+
     for request in ["", "GET\r\n\r\n", "GET / HTTP/2\r\n\r\n", "GET http://example.org/ HTTP/1.1\r\n\r\n"] { #expect(PreviewServer.Request(request) == nil) }
 }
 
@@ -191,11 +277,22 @@ private func problem(_ server: PreviewServer) async throws -> String? {
     #expect(try change("a/c.docc/d.md", "22") == "d.md")
     #expect(try change("a/new/g.md", "1") == "g.md")
     #expect(try change("a/new/g.md", nil) == "g.md")
+    #expect(try change("a/new", nil) == "new", "an empty directory")
     #expect(try change("f", "22") == "link", "the link leads to this file")
     for ignored in ["a/DoxieDocs.symbols.json", "a/.hidden/e", "elsewhere"] { #expect(try change(ignored, "22") == nil, "\(ignored)") }
 
     let old = Snapshot(place)
     _ = try change("a/c.docc/d.md", "333")
     #expect(Snapshot(place) != old && Snapshot(place).withoutCatalogs == old.withoutCatalogs)
-    #expect(Snapshot(root.appendingPathComponent("nothing")).firstDifference(from: Snapshot(root.appendingPathComponent("nothing"))) == nil)
+
+    let names = Snapshot(root, onlyNames: true)
+    _ = try change("a/b.md", "4444")
+    #expect(names.now == names)
+    _ = try change("a/b.md", nil)
+    #expect(names.now.firstDifference(from: names)?.hasSuffix("/a/b.md") == true)
+
+    let nothing = Snapshot(root.appendingPathComponent("nothing"))
+    #expect(nothing.now == nothing)
+    try FileManager.default.createDirectory(at: root.appendingPathComponent("nothing"), withIntermediateDirectories: true)
+    #expect(nothing.now.firstDifference(from: nothing)?.hasSuffix("/nothing") == true)
 }

@@ -7,6 +7,8 @@ package struct Starter {
 
     package init(root: URL) { self.root = root.standardizedFileURL }
 
+    private static let guideCatalog = "Docs/Guide.docc"
+
     /// Never changes a file that exists, except that it adds lines to `.gitignore`.
     ///
     /// - Returns: The files that are new or different, relative to the directory.
@@ -17,18 +19,25 @@ package struct Starter {
         var files: [String: String] = [:]
         var sources = try existingSources()
         if sources.isEmpty {
-            sources = [.catalog("Docs/Guide.docc")]
-            files = Self.guide(name: name)
+            sources = [.catalog(Self.guideCatalog)]
+            // It can exist without being listed above, if the directory around it is a package of its own.
+            if !FileManager.default.fileExists(atPath: root.appendingPathComponent(Self.guideCatalog).path) { files = Self.guide(name: name) }
         }
-        files[Configuration.fileName] = Self.yaml(name: name, siteURL: gitHubRepository(of: root).map(Self.pagesURL), sources: sources)
-        if let ignored = ignoredFiles() { files[".gitignore"] = ignored }
 
-        for (path, text) in files {
-            let file = root.appendingPathComponent(path)
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data(text.utf8).write(to: file)
+        var written = try addIgnoredFiles() ? [".gitignore"] : []
+        for (path, text) in files.sorted(by: { $0.key < $1.key }) {
+            try create(path, text)
+            written.append(path)
         }
-        return files.keys.sorted()
+        // The last one, because this does nothing if it exists.
+        try create(Configuration.fileName, Self.yaml(name: name, siteURL: gitHubRepository(of: root).map(Self.pagesURL), sources: sources))
+        return written + [Configuration.fileName]
+    }
+
+    private func create(_ path: String, _ text: String) throws {
+        let file = root.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: file, options: .withoutOverwriting)
     }
 
     private var name: String { root.lastPathComponent }
@@ -56,13 +65,28 @@ package struct Starter {
         return false
     }
 
-    /// The content of `.gitignore` with the generated files, or `nil` if it needs no change.
-    private func ignoredFiles() -> String? {
-        let missing = [("site/", "site/index.html"), (Generator.outputName, Generator.outputName)].filter { isIgnored($0.1, in: root) == false }.map(\.0)
-        if missing.isEmpty { return nil }
-        var text = (try? String(contentsOf: root.appendingPathComponent(".gitignore"), encoding: .utf8)) ?? ""
-        if !text.isEmpty, text.last?.isNewline == false { text += "\n" }
-        return text + missing.joined(separator: "\n") + "\n"
+    /// Adds the generated files to `.gitignore`. What is in there stays, whatever it is.
+    ///
+    /// - Returns: Whether that was necessary.
+    private func addIgnoredFiles() throws -> Bool {
+        let missing = [("/site/", "site/index.html"), (Generator.outputName, Generator.outputName)].filter { isIgnored($0.1, in: root) == false }.map(\.0)
+        if missing.isEmpty { return false }
+        let lines = missing.joined(separator: "\n") + "\n"
+        let file = root.appendingPathComponent(".gitignore")
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            try create(".gitignore", lines)
+            return true
+        }
+        let handle = try FileHandle(forUpdating: file)
+        let size = try handle.seekToEnd()
+        var endsLine = true
+        if size > 0 {
+            try handle.seek(toOffset: size - 1)
+            endsLine = try handle.readToEnd() == Data("\n".utf8)
+        }
+        try handle.write(contentsOf: Data(((endsLine ? "" : "\n") + lines).utf8))
+        try handle.close()
+        return true
     }
 
     /// The address of a repository's site on GitHub Pages.
@@ -96,7 +120,7 @@ package struct Starter {
 
     private static func guide(name: String) -> [String: String] {
         [
-            "Docs/Guide.docc/Guide.md": """
+            "\(guideCatalog)/Guide.md": """
                 # \(name)
 
                 @Metadata {
@@ -116,7 +140,7 @@ package struct Starter {
                 - <doc:GettingStarted>
 
                 """,
-            "Docs/Guide.docc/GettingStarted.md": """
+            "\(guideCatalog)/GettingStarted.md": """
                 # Getting Started
 
                 How to write an article.

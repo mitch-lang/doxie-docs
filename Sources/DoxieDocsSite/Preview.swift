@@ -77,9 +77,10 @@ package final class Preview {
         // Each snapshot is older than what the build reads, so that a change in the meantime leads to another build.
         let manifest = root.appendingPathComponent("Package.swift")
         watch(builder.inputs + [manifest])
-        let package = try builder.package()
+        let package = try package(of: builder)
         let sources = package == nil && configuration.modules == nil ? [root.appendingPathComponent("Sources")] : builder.sources(of: package)
         watch(sources)
+        watch([root.appendingPathComponent("Snippets")] + builder.filesShown(with: package).filter { !isDirectory($0) })
 
         let intermediates = work.url.appendingPathComponent("build")
         let code = watched.filter { ([manifest] + sources).contains($0.key) }.mapValues(\.withoutCatalogs)
@@ -90,12 +91,24 @@ package final class Preview {
         try FileManager.default.createDirectory(at: intermediates, withIntermediateDirectories: true)
 
         let site = work.url.appendingPathComponent("site-\(UUID().uuidString)")
+        defer { if sites.last != site { try? FileManager.default.removeItem(at: site) } }
         let outcome = try builder.write(to: site, package: package, strict: false, work: intermediates)
         if outcome.pages == 0 { return outcome }
         server.content = .init(site: site, basePath: configuration.basePath, build: site.lastPathComponent)
         sites.append(site)
         if sites.count > 2 { try? FileManager.default.removeItem(at: sites.removeFirst()) }
         return outcome
+    }
+
+    private func package(of builder: SiteBuilder) throws -> SwiftPackage? {
+        // SwiftPM does not say where a target is if it finds no files for it, or some that do not fit. In this case, a new or
+        // deleted file anywhere can be what helps.
+        let names = Snapshot(root, onlyNames: true)
+        var isComplete = false
+        defer { if !isComplete, watched[root] == nil { watched[root] = names } }
+        let package = try builder.package()
+        isComplete = package?.emptyTargets.isEmpty ?? true
+        return package
     }
 
     // MARK: - Changes
@@ -108,8 +121,8 @@ package final class Preview {
     func waitForChange() -> String {
         while true {
             let start = ContinuousClock.now
-            for (place, old) in watched {
-                guard let file = Snapshot(place).firstDifference(from: old) else { continue }
+            for old in watched.values {
+                guard let file = old.now.firstDifference(from: old) else { continue }
                 waitForQuiet()
                 return URL(fileURLWithPath: file).lastPathComponent
             }
@@ -122,7 +135,7 @@ package final class Preview {
     private func waitForQuiet() {
         var last: [Snapshot] = []
         for _ in 0..<50 {
-            let current = watched.keys.sorted { $0.path < $1.path }.map(Snapshot.init)
+            let current = watched.sorted { $0.key.path < $1.key.path }.map(\.value.now)
             if current == last { return }
             last = current
             Thread.sleep(forTimeInterval: 0.1)
@@ -144,17 +157,28 @@ package final class Preview {
 
 /// The files in a directory, with what changes when somebody writes to them.
 struct Snapshot: Equatable {
-    private struct State: Equatable { var date: Date?, size: Int? }
+    /// A directory has no date here, because that changes with each file that a build writes there.
+    private struct State: Equatable { var date: Date?, size: Int?, isDirectory = false }
 
+    private let place: URL
+    private let onlyNames: Bool
     private var files: [String: State] = [:]
 
-    /// - Parameter place: A file or a directory. It does not have to exist.
-    init(_ place: URL) {
-        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey]
+    /// - Parameters:
+    ///   - place: A file or a directory. It does not have to exist.
+    ///   - onlyNames: Whether it does not matter what is in the files.
+    init(_ place: URL, onlyNames: Bool = false) {
+        self.place = place
+        self.onlyNames = onlyNames
+        let keys: Set<URLResourceKey> = onlyNames ? [.isDirectoryKey] : [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey]
         func add(_ file: URL) {
-            guard var values = try? file.resourceValues(forKeys: keys), values.isDirectory != true else { return }
-            if values.isSymbolicLink == true, let target = try? file.resolvingSymlinksInPath().resourceValues(forKeys: keys) { values = target }
-            files[file.path] = State(date: values.contentModificationDate, size: values.fileSize)
+            guard var values = try? file.resourceValues(forKeys: keys) else { return }
+            if values.isDirectory == true {
+                files[file.path] = State(isDirectory: true)
+                return
+            }
+            if !onlyNames, values.isSymbolicLink == true, let target = try? file.resolvingSymlinksInPath().resourceValues(forKeys: keys) { values = target }
+            files[file.path] = onlyNames ? State() : State(date: values.contentModificationDate, size: values.fileSize)
         }
         // Each URL keeps what it has read before.
         let place = URL(fileURLWithPath: place.path)
@@ -162,6 +186,7 @@ struct Snapshot: Equatable {
             add(place)
             return
         }
+        files[place.path] = State(isDirectory: true)
         let enumerator = FileManager.default.enumerator(at: place.resolvingSymlinksInPath(), includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])
         while let file = enumerator?.nextObject() as? URL {
             // Each build writes this file itself.
@@ -169,17 +194,21 @@ struct Snapshot: Equatable {
         }
     }
 
+    /// The same place at this moment.
+    var now: Snapshot { Snapshot(place, onlyNames: onlyNames) }
+
     /// Without the articles, which are not part of the code.
     var withoutCatalogs: Snapshot {
         var copy = self
-        copy.files = files.filter { !$0.key.contains(".docc/") }
+        copy.files = files.filter { !($0.key + "/").contains(".docc/") }
         return copy
     }
 
-    /// - Returns: The path of a file.
+    /// - Returns: The path of a file, or of a directory if no file is different.
     func firstDifference(from old: Snapshot) -> String? {
         if self == old { return nil }
-        return Set(files.keys).union(old.files.keys).sorted().first { files[$0] != old.files[$0] }
+        let paths = Set(files.keys).union(old.files.keys).sorted().filter { files[$0] != old.files[$0] }
+        return paths.first { (files[$0] ?? old.files[$0])?.isDirectory == false } ?? paths.first
     }
 }
 
