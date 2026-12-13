@@ -298,6 +298,22 @@ func booksOutsideTheDocumentation(output: String) throws {
     #expect(try builder.build(to: root.appendingPathComponent("book"), strict: false).pages == 3)
 }
 
+
+/// dxd cannot tell what somebody added to an output that it cannot list all of.
+@Test(.enabled(if: getuid() != 0, "root can list every directory")) func outputsThatCannotBeListed() throws {
+    let marker = "dxd created this directory, and replaces it with each build.\n\nThe files that it wrote:\n[\"book.md\", \"files\", \"files/a.txt\"]\n"
+    let root = try directory(guide(["book/.doxiedocs": marker, "book/book.md": "", "book/files/a.txt": "", "book/files/notes.txt": "Notes\n"]))
+    for locked in ["book/files", "book"] {
+        let path = root.appendingPathComponent(locked).path
+        try FileManager.default.setAttributes([.posixPermissions: 0o311], ofItemAtPath: path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path) }
+        let error = #expect(throws: (any Error).self) { try buildBook(root) }
+        #expect("\(try #require(error))".contains("dxd cannot list all that is in"))
+        #expect(!SiteBuilder.hasOnlyWhatItWrote(root.appendingPathComponent("book")))
+    }
+    #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("book/files/notes.txt").path))
+}
+
 /// SwiftPM finds the only target of a kind also right in `Sources`, without a directory of its own.
 @Test func booksInResourcesOfALoneTarget() throws {
     let root = try directory(guide([

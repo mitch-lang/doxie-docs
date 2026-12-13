@@ -21,15 +21,10 @@ struct SwiftPackage {
 
         struct Resource: Decodable { var path: String }
 
-        /// The resources as `Package.swift` declares them, also directories, relative to `path`.
-        var declaredResources: [String] = []
-
         /// What does not belong to the target, relative to `path`.
         var excluded: [String] = []
 
         private enum CodingKeys: String, CodingKey { case name, c99name, path, sources, type, resources, moduleType = "module_type" }
-
-        var declared: DeclaredResources { DeclaredResources(directory: path, resources: declaredResources) }
 
         /// Whether `@Snippet` finds code in it.
         var isSwiftModule: Bool { moduleType == "SwiftTarget" && !["test", "snippet"].contains(type) }
@@ -47,8 +42,16 @@ struct SwiftPackage {
     /// reads.
     static func declaredResources(in root: URL, log: FileHandle) throws -> [DeclaredResources] {
         let manifest = try JSONDecoder().decode(Manifest.self, from: Data(output(of: ["swift", "package", "dump-package"], in: root, log: log).utf8))
-        return manifest.targets.compactMap { target in
+        return resources(of: manifest, in: root, described: [])
+    }
+
+    /// The resources of all targets in `manifest`, also of those that SwiftPM does not describe, as it finds no files for them yet.
+    private static func resources(of manifest: Manifest, in root: URL, described: [Target]) -> [DeclaredResources] {
+        manifest.targets.compactMap { target in
             guard let resources = target.resources, !resources.isEmpty else { return nil }
+            if let described = described.first(where: { $0.name == target.name }) {
+                return DeclaredResources(directory: described.path, resources: resources.map(\.path))
+            }
             // Where SwiftPM looks for a target without a path: in the first of these directories that exists, in one with the name
             // of the target, or else, for the only target of its kind, in that directory itself. A package where neither is right
             // builds nothing.
@@ -92,6 +95,8 @@ struct SwiftPackage {
     let targets: [Target]
     /// The targets that SwiftPM leaves out, with a warning, because it finds no files for them.
     let emptyTargets: [String]
+    /// What `Package.swift` declares, which SwiftPM builds into the package.
+    let resources: [DeclaredResources]
 
     /// Takes a moment, because SwiftPM compiles `Package.swift`. It may also have to download the dependencies.
     init(root: URL, log: FileHandle) throws {
@@ -105,10 +110,10 @@ struct SwiftPackage {
         targets = manifest.targets.compactMap { declared in
             guard var target = described.first(where: { $0.name == declared.name }) else { return nil }
             target.excluded = declared.exclude ?? []
-            target.declaredResources = declared.resources?.map(\.path) ?? []
             return target
         }
         emptyTargets = manifest.targets.map(\.name).filter { name in !described.contains { $0.name == name } }
+        resources = Self.resources(of: manifest, in: root, described: described)
     }
 
     /// The catalogs in the directory of `target`, except those that it excludes or that belong to a target further down.

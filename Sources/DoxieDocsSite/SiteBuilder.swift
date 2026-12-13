@@ -101,7 +101,7 @@ package struct SiteBuilder {
     ) throws -> Outcome {
         let package = try needsPackage ? loadPackage() : nil
         // SwiftPM builds them into the package, also where the documentation does not need it.
-        var resources = package?.targets.map(\.declared) ?? []
+        var resources = package?.resources ?? []
         if package == nil, SwiftPackage.exists(in: root) {
             do {
                 resources = try SwiftPackage.declaredResources(in: root, log: log)
@@ -123,7 +123,8 @@ package struct SiteBuilder {
         if outcome.pages == 0 { return outcome }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
-        let written = try encoder.encode(Self.entries(of: new))
+        guard let entries = Self.entries(of: new) else { throw DoxieDocsError("dxd cannot list what it wrote in \(new.path)") }
+        let written = try encoder.encode(entries)
         try Data((Self.marker.content + Self.writtenFiles).utf8 + written + Data("\n".utf8)).write(to: new.appendingPathComponent(Self.marker.name))
         // Building takes a while.
         try checkCanReplace()
@@ -248,9 +249,11 @@ package struct SiteBuilder {
         let named: [URL] = [root] + inputs + [configurationFile].compactMap { $0 } + manifests
         // Also where the documentation does not need the package, whose description has the resources.
         let declared = resources.flatMap { target in target.resources.map(root.appending(target.directory).appending) }
-        // A module of the package is also a target, with the same files.
-        var checked: Set<String> = []
-        let all = (named + sources(of: package) + catalogs + shown + code + declared + authored).filter { checked.insert($0.standardizedFileURL.path).inserted }
+        // A module of the package is also a target, with the same files. Linux tells apart names that differ only in how their
+        // letters are encoded, which are the same to `String`.
+        var checked: Set<[UInt8]> = []
+        let all = (named + sources(of: package) + catalogs + shown + code + declared + authored)
+            .filter { checked.insert(Array($0.standardizedFileURL.path.utf8)).inserted }
         for input in all where deleted.contains(partOf: input) {
             throw DoxieDocsError("writing to \(output.path) would delete \(input.path); choose another directory")
         }
@@ -275,17 +278,22 @@ package struct SiteBuilder {
         if needsList, let marker = Self.readMarker(in: output), marker.written == nil {
             throw DoxieDocsError("\(output.path) is from a dxd before 0.3, which did not list the files that it wrote, so it could delete some that somebody added; choose another directory, or delete it")
         }
-        if let added = Self.addedEntry(in: output) {
+        if let added = try Self.addedEntry(in: output) {
             throw DoxieDocsError("dxd did not write \(output.appendingPathComponent(added).path), which it would delete; move it, or delete \(output.path)")
         }
     }
 
     /// A file or directory that somebody put in an output since dxd wrote it, which a build would delete.
-    private static func addedEntry(in output: URL) -> String? {
+    ///
+    /// - Throws: If dxd cannot list all that is in the output.
+    private static func addedEntry(in output: URL) throws -> String? {
         guard let written = readMarker(in: output)?.written else { return nil }
+        guard let entries = entries(of: output) else {
+            throw DoxieDocsError("dxd cannot list all that is in \(output.path), so it cannot tell whether a build would delete files that somebody added; make it readable, or delete it")
+        }
         // Finder adds a file of its own to a folder that somebody opens in it. What is in a folder of that name counts.
         let isFinders = { (entry: String) in (entry as NSString).lastPathComponent == ".DS_Store" }
-        return entries(of: output).first { $0 != marker.name && !written.contains(Array($0.utf8)) && !isFinders($0) }
+        return entries.first { $0 != marker.name && !written.contains(Array($0.utf8)) && !isFinders($0) }
     }
 
     /// Whether `directory` is missing, empty, or has only what dxd wrote there, so that a repository can leave it out.
@@ -293,12 +301,28 @@ package struct SiteBuilder {
         guard canReplace(directory) else { return false }
         // A marker from before dxd 0.3 does not say what dxd wrote, so somebody could have added anything.
         guard let marker = readMarker(in: directory) else { return true }
-        return marker.written != nil && addedEntry(in: directory) == nil
+        guard marker.written != nil else { return false }
+        do {
+            return try addedEntry(in: directory) == nil
+        } catch {
+            return false
+        }
     }
 
-    /// The files and directories in `directory`, relative to it, in order.
-    private static func entries(of directory: URL) -> [String] {
-        ((FileManager.default.enumerator(atPath: directory.path)?.allObjects as? [String]) ?? []).sorted()
+    /// The files and directories in `directory`, relative to it, in order, or `nil` if dxd cannot list them all.
+    private static func entries(of directory: URL) -> [String]? {
+        let manager = FileManager.default
+        // The enumerator leaves out what is in a directory that it cannot list, without an error.
+        let canList = { (path: String) in manager.isReadableFile(atPath: path) && manager.isExecutableFile(atPath: path) }
+        guard canList(directory.path), let enumerator = manager.enumerator(atPath: directory.path) else { return nil }
+        var entries: [String] = []
+        while let entry = enumerator.nextObject() as? String {
+            entries.append(entry)
+            if enumerator.fileAttributes?[.type] as? FileAttributeType == .typeDirectory, !canList(directory.appendingPathComponent(entry).path) {
+                return nil
+            }
+        }
+        return entries.sorted()
     }
 
     /// The directory and the symbolic links in it, which can lead anywhere. Its other files are only where it is, and if that is
