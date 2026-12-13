@@ -8,19 +8,18 @@ final class PageRenderer {
     private let hasPage: (String) -> Bool
     private let findLink: (String) -> Reference?
 
-    /// The anchors on this page.
-    private(set) var anchors: Set<String> = []
-    /// The links to anchors, on this or other pages.
-    private(set) var anchorLinks: [AnchorLink] = []
-    private(set) var localLinks: [Locations.LocalLink] = []
+    /// The IDs on this page.
+    private var anchors: Set<String> = []
     /// The images, videos, and downloads of the archive that this page refers to, relative to the site.
     private(set) var files: Set<String> = []
     private(set) var warnings: [String] = []
+    /// The headings for the list of what is on the page.
+    private var headings: [(level: Int, id: String, title: String)] = []
+    private(set) var hasDiagrams = false
     private var tabNavigators = 0
+    private var isInTabs = false
     /// Whether the content is the abstract of another page. DocC does not say where the images of that page are.
     private var isQuoting = false
-
-    struct AnchorLink { var path: String, anchor: String }
 
     /// - Parameter findLink: Looks for a link to another website on the other pages. DocC leaves out the URL and the text of
     ///   a link in the first paragraph of an article, but includes them in the pages that show this paragraph as a summary.
@@ -32,8 +31,10 @@ final class PageRenderer {
         self.findLink = findLink
     }
 
-    func render() -> HTML {
-        var html = header()
+    /// - Returns: What is at the top of the page, such as the title, and the rest.
+    func render() -> (intro: HTML, content: HTML) {
+        let intro = header()
+        var html: HTML = ""
         for section in node.primaryContentSections ?? [] { html += self.section(section) }
         if node.topicSectionsStyle != "hidden" {
             html += linkSections(node.topicSections, title: "Topics", anchor: "topics", style: node.topicSectionsStyle ?? "list")
@@ -41,7 +42,15 @@ final class PageRenderer {
         html += linkSections(node.defaultImplementationsSections, title: "Default Implementations", anchor: "default-implementations")
         html += linkSections(node.relationshipsSections, title: "Relationships", anchor: "relationships", condition: \.conformancePrefix)
         html += linkSections(node.seeAlsoSections, title: "See Also", anchor: "see-also")
-        return html
+        return (intro, html)
+    }
+
+    /// Links to the headings of the page. Empty if there are not enough to choose from.
+    func toc() -> HTML {
+        let items = headings.filter { (2...3).contains($0.level) }.map { heading -> HTML in
+            "<li class=\"level-\(heading.level)\"><a href=\"\(locations.link(from: path, toPage: path, fragment: heading.id))\">\(heading.title)</a></li>\n"
+        }
+        return items.count < 2 ? "" : "<ul>\n\(items.joined())</ul>\n"
     }
 
     /// The links from the documentation set's first page down to this one.
@@ -50,8 +59,19 @@ final class PageRenderer {
         return items.isEmpty ? "" : "<nav class=\"breadcrumbs\" aria-label=\"Breadcrumbs\"><ol>\(items.joined())</ol></nav>\n"
     }
 
+    /// The titles of the pages above this one.
+    func trail() -> String { (node.hierarchy.paths.first ?? []).map(plainTitle).joined(separator: " / ") }
+
     /// The first paragraph without any formatting.
     func summary() -> String { plainText(node.abstract ?? []) }
+
+    /// The file of the image that the author chose for this page, relative to the site.
+    func cardImage() -> String? {
+        guard let card = node.metadata.images?.first(where: { $0.type == "card" }),
+              case .image(let media)? = node.references?[card.identifier], let url = media.url, url.hasPrefix("/") else { return nil }
+        let file = file(url)
+        return locations.link(from: "/", toFile: file)
+    }
 
     private func warn(_ message: String) {
         if !warnings.contains(message) { warnings.append(message) }
@@ -68,6 +88,13 @@ final class PageRenderer {
         }
         return id
     }
+
+    private func heading(_ level: Int, _ title: String, anchor: String) -> HTML {
+        let id = id(anchor)
+        // The page does not show a heading in a tab until somebody chooses that tab.
+        if !isInTabs { headings.append((level, id, title)) }
+        return "<h\(level) id=\"\(id)\">\(title)</h\(level)>\n"
+    }
 }
 
 // MARK: - Sections
@@ -77,12 +104,12 @@ extension PageRenderer {
         let title = node.metadata.title ?? ""
         let isSymbol = node.kind == "symbol" && node.metadata.symbolKind != "module"
         var html: HTML = ""
-        if let heading = node.metadata.roleHeading { html += "<p class=\"eyebrow\">\(heading)</p>\n" }
+        if let heading = node.metadata.roleHeading { html += "<p class=\"eyebrow\" data-pagefind-ignore>\(heading)</p>\n" }
         html += isSymbol ? "<h1><code>\(title)</code></h1>\n" : "<h1>\(title)</h1>\n"
         if let abstract = node.abstract, !abstract.isEmpty { html += "<p class=\"abstract\">\(inline(abstract))</p>\n" }
         if let platforms = node.metadata.platforms {
             let items = platforms.compactMap(availability).map { "<li>\($0)</li>" as HTML }
-            if !items.isEmpty { html += "<ul class=\"platforms\" aria-label=\"Availability\">\(items.joined())</ul>\n" }
+            if !items.isEmpty { html += "<ul class=\"platforms\" aria-label=\"Availability\" data-pagefind-ignore>\(items.joined())</ul>\n" }
         }
         if let summary = node.deprecationSummary {
             html += "<aside class=\"deprecated\"><p class=\"label\">Deprecated</p>\n\(blocks(summary))</aside>\n"
@@ -123,12 +150,12 @@ extension PageRenderer {
             }.joined()
         case .parameters(let parameters):
             let items = parameters.map { "<dt><code>\($0.name)</code></dt>\n<dd>\(item($0.content))</dd>\n" as HTML }
-            return "<h2 id=\"\(id("parameters"))\">Parameters</h2>\n<dl class=\"parameters\">\n\(items.joined())</dl>\n"
+            return "\(heading(2, "Parameters", anchor: "parameters"))<dl class=\"parameters\">\n\(items.joined())</dl>\n"
         case .content(let content):
             return blocks(content)
         case .mentions(let identifiers):
             let items = identifiers.map { "<li>\(link($0))</li>" as HTML }
-            return "<h2 id=\"\(id("mentions"))\">Mentioned In</h2>\n<ul>\(items.joined())</ul>\n"
+            return "\(heading(2, "Mentioned In", anchor: "mentions"))<ul>\(items.joined())</ul>\n"
         case .unsupported(let kind):
             warn("the section '\(kind)' is not supported")
             return ""
@@ -141,9 +168,10 @@ extension PageRenderer {
         condition: KeyPath<RenderNode.Conformance, [Inline]> = \.availabilityPrefix
     ) -> HTML {
         guard let sections, !sections.isEmpty else { return "" }
-        var html: HTML = "<section class=\"\(anchor)\">\n<h2 id=\"\(id(anchor))\">\(title)</h2>\n"
+        // Not in the search index: a page would otherwise also be found by the titles of all its neighbors.
+        var html: HTML = "<section class=\"\(anchor)\" data-pagefind-ignore>\n\(heading(2, title, anchor: anchor))"
         for section in sections {
-            if let title = section.title { html += "<h3 id=\"\(id(section.anchor ?? title))\">\(title)</h3>\n" }
+            if let title = section.title { html += heading(3, title, anchor: section.anchor ?? title) }
             if let abstract = section.abstract, !abstract.isEmpty { html += "<p>\(inline(abstract))</p>\n" }
             html += blocks(section.discussion?.content ?? [])
             html += links(section.identifiers, style: style, condition: condition)
@@ -202,11 +230,9 @@ extension PageRenderer {
             }
             return "<p>\(inline(content))</p>\n"
         case .heading(let heading):
-            let level = min(max(heading.level, 1), 6)
-            return "<h\(level) id=\"\(id(heading.anchor ?? heading.text))\">\(heading.text)</h\(level)>\n"
+            return self.heading(min(max(heading.level, 1), 6), heading.text, anchor: heading.anchor ?? heading.text)
         case .code(let code):
-            let language: HTML = code.syntax.map { " class=\"language-\($0)\"" } ?? ""
-            return figure("<pre><code\(language)>\(code.code.joined(separator: "\n"))\n</code></pre>", code.metadata, always: false)
+            return figure(self.code(code), code.metadata, always: false)
         case .aside(let aside):
             return "<aside class=\"\(aside.style)\"><p class=\"label\">\(aside.name ?? aside.style.capitalized)</p>\n\(blocks(aside.content))</aside>\n"
         case .orderedList(let list):
@@ -235,6 +261,20 @@ extension PageRenderer {
         case .unsupported(let type):
             warn("the element '\(type)' is not supported")
             return ""
+        }
+    }
+
+    private func code(_ listing: Block.Code) -> HTML {
+        let code = listing.code.joined(separator: "\n") + "\n"
+        // DocC leaves options behind the language, as in "swift, showLineNumbers".
+        let language = String((listing.syntax ?? "").prefix { $0 != "," && !$0.isWhitespace })
+        switch language.lowercased() {
+        case "": return "<pre><code>\(code)</code></pre>"
+        case "mermaid":
+            hasDiagrams = true
+            return "<pre class=\"mermaid\" data-pagefind-ignore>\(code)</pre>"
+        case "swift": return "<pre><code class=\"language-swift\">\(HTML(swift: code))</code></pre>"
+        default: return "<pre><code class=\"language-\(language)\">\(code)</code></pre>"
         }
     }
 
@@ -276,6 +316,9 @@ extension PageRenderer {
     /// Radio buttons, so that the tabs work without JavaScript and with the keyboard.
     private func tabs(_ tabs: [Block.Tab]) -> HTML {
         tabNavigators += 1
+        let wasInTabs = isInTabs
+        isInTabs = true
+        defer { isInTabs = wasInTabs }
         let name = "tabs-\(tabNavigators)"
         let items = tabs.enumerated().map { index, tab -> HTML in
             let id = id("\(name)-\(index + 1)")
@@ -354,10 +397,14 @@ extension PageRenderer {
 
     /// DocC writes the path of a file in the archive, or the URL of a file elsewhere.
     private func asset(_ url: String) -> String {
-        guard url.hasPrefix("/") else { return url }
+        url.hasPrefix("/") ? locations.link(from: path, toFile: file(url)) : url
+    }
+
+    /// - Parameter url: The path of a file in the archive.
+    private func file(_ url: String) -> String {
         let file = String((url.removingPercentEncoding ?? url).dropFirst())
         files.insert(file)
-        return locations.link(from: path, toFile: file)
+        return file
     }
 }
 
@@ -425,7 +472,6 @@ extension PageRenderer {
                 return text
             }
             let anchor = parts.count > 1 ? parts[1].removingPercentEncoding ?? parts[1] : nil
-            if let anchor { anchorLinks.append(AnchorLink(path: target, anchor: anchor)) }
             return "<a href=\"\(locations.link(from: path, toPage: target, fragment: anchor))\">\(text)</a>"
         case .link(let url, let title, let content):
             let text = text ?? content.map(inline) ?? "\(title ?? url)"
@@ -445,22 +491,13 @@ extension PageRenderer {
 
     /// The address for a link that an author wrote without `doc:`, or `nil` if it does not work on this page.
     private func address(_ url: String) -> String? {
-        guard var link = locations.localLink(url, from: path) else { return url }
-        guard url.hasPrefix("/") else {
-            // Relative to the page that the summary belongs to.
-            if isQuoting { return nil }
-            localLinks.append(link)
-            return url
-        }
+        guard let link = locations.localLink(url, from: locations.file(of: path)) else { return url }
+        // Relative to the page that the summary belongs to.
+        guard url.hasPrefix("/") else { return isQuoting ? nil : url }
         // The site is not necessarily at the root of its domain.
         let suffix = url.drop { $0 != "?" && $0 != "#" }
         let target = link.file == "index.html" ? "/" : "/" + link.file.replacing(/\/index\.html$/, with: "")
-        if target == "/" || hasPage(target) {
-            link.file = locations.file(of: target)
-            localLinks.append(link)
-            return locations.link(from: path, toPage: target) + suffix
-        }
-        localLinks.append(link)
+        if target == "/" || hasPage(target) { return locations.link(from: path, toPage: target) + suffix }
         return locations.link(from: path, toFile: link.file) + suffix
     }
 

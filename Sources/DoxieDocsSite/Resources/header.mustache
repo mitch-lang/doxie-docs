@@ -1,0 +1,24 @@
+<header class="top">
+{{#sidebar}}
+<button class="icon menu" popovertarget="dxd-sidebar" aria-label="Pages">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+</button>
+{{/sidebar}}
+<a class="site" href="{{root}}">{{site_name}}</a>
+{{#search}}
+<button class="search" data-action="search" aria-label="Search" aria-haspopup="dialog">
+<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+<span>Search</span> <kbd>/</kbd>
+</button>
+{{/search}}
+<button class="icon" data-action="theme" aria-label="Switch between light and dark">
+<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>
+</button>
+</header>
+{{#search}}
+<dialog id="dxd-search" aria-label="Search">
+<form><input type="search" placeholder="Search" aria-label="Search" autocomplete="off" spellcheck="false"></form>
+<p role="status"></p>
+<ol></ol>
+</dialog>
+{{/search}}

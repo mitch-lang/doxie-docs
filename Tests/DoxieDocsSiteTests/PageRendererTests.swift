@@ -11,7 +11,8 @@ private func page(_ fields: String, kind: String = "article", metadata: String =
     let renderer = PageRenderer(path: "/documentation/kit/page", node: node, locations: Locations()) {
         ["/documentation/kit", "/documentation/kit/page", "/documentation/kit/other"].contains($0)
     } findLink: { $0 == "https://example.com/elsewhere" ? .link(url: $0, title: "Found", content: nil) : nil }
-    return (renderer.render().source, renderer)
+    let (intro, content) = renderer.render()
+    return (intro.source + content.source, renderer)
 }
 
 /// Renders blocks, without the header of the page.
@@ -55,14 +56,56 @@ private func paragraph(_ text: String) -> String { #"{"type": "paragraph", "inli
 }
 
 @Test func code() throws {
-    #expect(try html(#"{"type": "codeListing", "syntax": "swift", "code": ["if a < b {", "", "}"]}"#) == """
-    <pre><code class="language-swift">if a &lt; b {
+    #expect(try html(#"{"type": "codeListing", "syntax": "c, nocopy", "code": ["if a < b {", "", "}"]}"#) == """
+    <pre><code class="language-c">if a &lt; b {
 
     }
     </code></pre>
 
     """)
     #expect(try html(#"{"type": "codeListing", "syntax": null, "code": ["a"]}"#) == "<pre><code>a\n</code></pre>\n")
+}
+
+@Test func swiftCode() throws {
+    func swift(_ code: String) -> String { HTML(swift: code).source.replacing(/<span class="(\w+)">(.*?)<\/span>/) { "[\($0.1) \($0.2)]" } }
+    #expect(swift("@MainActor public func f<T>(_ a: Int = 0x1F) async -> [String: T] {}") ==
+        "[attribute @MainActor] [keyword public] [keyword func] f&lt;T&gt;(_ a: [typeIdentifier Int] = [number 0x1F]) [keyword async] -&gt; [[typeIdentifier String]: [typeIdentifier T]] {}")
+    #expect(swift("let s = \"é \\(a) <b>\" // c & d\n") == "[keyword let] s = [string &quot;é ]\\(a)[string  &lt;b&gt;&quot;] [comment // c &amp; d]\n")
+    // Nothing gets lost, whatever it is.
+    for code in ["", "\n", "}} else ((", ".task { await", "a\r\nb\tc", "🏳️‍🌈 <#x#> \\ \0", "/* open", "\"\"\"\nopen"] {
+        #expect(HTML(swift: code).source.replacing(/<[^>]*>/, with: "") == ("\(code)" as HTML).source)
+    }
+}
+
+@Test func diagrams() throws {
+    let listing = #""primaryContentSections": [{"kind": "content", "content": [{"type": "codeListing", "syntax": "Mermaid, nocopy", "code": ["A --> B"]}]}]"#
+    let (html, renderer) = try page(listing)
+    #expect(html == "<h1></h1>\n<pre class=\"mermaid\" data-pagefind-ignore>A --&gt; B\n</pre>\n")
+    #expect(renderer.hasDiagrams)
+    #expect(try !page(#""sections": []"#).renderer.hasDiagrams)
+}
+
+/// A heading in a tab is not visible until somebody chooses the tab.
+@Test func headingsOnThisPage() throws {
+    func heading(_ level: Int, _ text: String) -> String { #"{"type": "heading", "level": \#(level), "text": "\#(text)", "anchor": "\#(text)"}"# }
+    func toc(_ blocks: String...) throws -> String {
+        try page(#""primaryContentSections": [{"kind": "content", "content": [\#(blocks.joined(separator: ","))]}], "seeAlsoSections": []"#).renderer.toc().source
+    }
+    let tabs = #"{"type": "tabNavigator", "tabs": [{"title": "T", "content": [\#(heading(2, "Tab"))]}]}"#
+    #expect(try toc(heading(2, "A & B"), tabs, heading(3, "C"), heading(4, "D")) == """
+    <ul>
+    <li class="level-2"><a href="#A-&amp;-B">A &amp; B</a></li>
+    <li class="level-3"><a href="#C">C</a></li>
+    </ul>
+
+    """)
+    #expect(try toc(heading(2, "A"), tabs) == "")
+}
+
+@Test func trails() throws {
+    let json = #"{"kind": "article", "hierarchy": {"paths": [["a", "b"], ["a"]]}, "metadata": {}, "references": {\#([topic("a", "/documentation/kit"), topic("b", "/documentation/kit/other")].joined(separator: ","))}}"#
+    let renderer = PageRenderer(path: "/documentation/kit/page", node: try JSONDecoder().decode(RenderNode.self, from: Data(json.utf8)), locations: Locations()) { _ in true } findLink: { _ in nil }
+    #expect(renderer.trail() == "Title <a> / Title <b>")
 }
 
 @Test func asides() throws {
@@ -311,10 +354,10 @@ func otherLinks(url: String) throws {
         #""u": {"type": "unresolvable", "identifier": "u", "title": "Swift.Error"}"#,
     ].joined(separator: ","))
     #expect(html == """
-    <p class="eyebrow">Method</p>
+    <p class="eyebrow" data-pagefind-ignore>Method</p>
     <h1><code>f(_:)</code></h1>
     <p class="abstract">Does it.</p>
-    <ul class="platforms" aria-label="Availability"><li>iOS 16.0+</li><li>macOS 12.0–14.0 Deprecated</li><li>tvOS 26.0+ Beta</li></ul>
+    <ul class="platforms" aria-label="Availability" data-pagefind-ignore><li>iOS 16.0+</li><li>macOS 12.0–14.0 Deprecated</li><li>tvOS 26.0+ Beta</li></ul>
     <aside class="deprecated"><p class="label">Deprecated</p>
     <p>Use g.</p>
     </aside>
@@ -326,7 +369,7 @@ func otherLinks(url: String) throws {
     </dl>
     <h2 id="mentions">Mentioned In</h2>
     <ul><li><a href="../other/">Title &lt;o&gt;</a></li></ul>
-    <section class="topics">
+    <section class="topics" data-pagefind-ignore>
     <h2 id="topics">Topics</h2>
     <h3 id="Group">Group</h3>
     <p>About.</p>
@@ -334,14 +377,14 @@ func otherLinks(url: String) throws {
     <li><a href="../other/"><code><span class="keyword">var</span> s</code></a> <span class="badge">Deprecated</span> <span class="badge">Beta</span></li>
     </ul>
     </section>
-    <section class="relationships">
+    <section class="relationships" data-pagefind-ignore>
     <h2 id="relationships">Relationships</h2>
     <h3 id="Conforms-To">Conforms To</h3>
     <ul class="links list">
     <li><code>Swift.Error</code></li>
     </ul>
     </section>
-    <section class="see-also">
+    <section class="see-also" data-pagefind-ignore>
     <h2 id="see-also">See Also</h2>
     <h3 id="Group-2">Group</h3>
     <ul class="links list">

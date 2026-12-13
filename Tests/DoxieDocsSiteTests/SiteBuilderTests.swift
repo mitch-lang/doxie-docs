@@ -29,20 +29,20 @@ private func guide(_ files: [String: String] = [:]) -> [String: String] {
 }
 
 private func build(_ root: URL, _ yaml: String, strict: Bool = true) throws -> SiteBuilder.Outcome {
-    try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: My <Docs>\n" + yaml))
+    try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: My <Docs>\nsite_url: https://example.org/project\nsearch: false\n" + yaml))
         .build(to: root.appendingPathComponent("site"), strict: strict)
 }
 
 @Test(arguments: [true, false])
 func articles(directoryURLs: Bool) throws {
     let root = try directory(guide())
-    let outcome = try build(root, "site_url: https://example.org/project\ndirectory_urls: \(directoryURLs)\ndocs:\n  - catalog: Guide.docc\n")
+    let outcome = try build(root, "directory_urls: \(directoryURLs)\ndocs:\n  - catalog: Guide.docc\n")
     #expect(outcome.errors + outcome.warnings == [])
     #expect(outcome.pages == 3)
 
     let site = root.appendingPathComponent("site")
     #expect(try files(in: site) == Set([
-        "index.html", "documentation/guide/index.html", ".doxiedocs", "assets/doxiedocs.css",
+        "index.html", "404.html", "sitemap.xml", "documentation/guide/index.html", ".doxiedocs", "assets/doxiedocs.css", "assets/doxiedocs.js",
         directoryURLs ? "documentation/guide/middle/index.html" : "documentation/guide/middle.html",
         directoryURLs ? "documentation/guide/deep/index.html" : "documentation/guide/deep.html",
         "images/Guide/picture.svg", "images/Guide/picture~dark.svg",
@@ -193,6 +193,74 @@ private func convert(_ catalog: String, in root: URL) throws {
     #expect(try text(deep) != before)
 }
 
+/// What counts is the finished page, not what it would be without the theme.
+@Test func headingsThatAThemeLeavesOut() throws {
+    let root = try directory(guide([
+        "Guide.docc/Deep.md": landing.replacing("landing", with: "short") + "\n[here](#Größe-C++)\n",
+        "theme/short.mustache": "{{<base}}{{$main}}{{{intro}}}{{/main}}{{/base}}",
+    ]))
+    let yaml = "docs:\n  - catalog: Guide.docc\ntheme:\n  custom_dir: theme\n"
+    // Not the link from the page to itself, which is gone as well.
+    let warnings = ["/documentation/guide/middle: there is no heading 'Größe-C++' on /documentation/guide/deep"]
+    #expect(try build(root, yaml, strict: false).warnings == warnings)
+    // The theme can also have the heading, or the whole page.
+    try write("{{<base}}{{$main}}<h2 id='Größe-C++'>{{title}}</h2>{{/main}}{{/base}}", to: root.appendingPathComponent("theme/short.mustache"))
+    #expect(try build(root, yaml).warnings == [])
+    try write("<a href='../middle/#Nothing'>x</a>", to: root.appendingPathComponent("theme/documentation/guide/deep/index.html"))
+    #expect(try build(root, yaml, strict: false).warnings == ["/documentation/guide/deep: there is no heading 'Nothing' on /documentation/guide/middle"] + warnings)
+}
+
+@Test func linksOfTheTheme() throws {
+    let root = try directory(guide(["theme/about/index.html": "<p id=team>", "theme/data.txt": ""]))
+    let yaml = "docs:\n  - catalog: Guide.docc\ntheme:\n  custom_dir: theme\n"
+    func onAllPages(_ problem: String) -> [String] {
+        ["/documentation/guide/deep", "/documentation/guide/middle", "/documentation/guide", "404.html"].map { "\($0): \(problem)" }
+    }
+    func warnings(_ link: String) throws -> [String] {
+        try write("<!-- <a href='nothing' id='old'> --><a href='\(link)'>x</a>", to: root.appendingPathComponent("theme/footer.mustache"))
+        return try build(root, yaml, strict: false).warnings
+    }
+    for good in ["{{root}}about/#team", "{{root}}about#team", "{{root}}", "{{root}}data.txt#line=2", "#dxd-main", "https://example.org/nothing"] {
+        #expect(try warnings(good) == [], "\(good)")
+    }
+    #expect(try warnings("{{root}}missing/#team") == onAllPages("a link leads to /missing/index.html, which is not on this site"))
+    #expect(try warnings("{{root}}about/#nobody") == onAllPages("there is no heading 'nobody' on about/index.html"))
+    // The first page, which only leads to the documentation.
+    #expect(try warnings("{{root}}#contact") == onAllPages("there is no heading 'contact' on index.html"))
+    #expect(try warnings("#old") == onAllPages("there is no heading 'old' on this page"))
+    // Below the address of the site, or next to it.
+    #expect(try warnings("/project/missing") == onAllPages("a link leads to /missing, which is not on this site"))
+    #expect(try warnings("/blog/") == [])
+
+    try write("<a href='../#top'>x</a><a href='#nothing'>x</a><a href='../about'>x</a>", to: root.appendingPathComponent("theme/about/index.html"))
+    #expect(try warnings("#dxd-main") == ["about/index.html: there is no heading 'nothing' on this page"])
+    // Relative to another address than the one of the page.
+    for (base, problems) in [
+        ("/project/", []), ("https://example.org/project/", []), ("..", []), ("/blog/", []), ("https://example.com/", []),
+        ("/project/about/", ["a link leads to /about/about/index.html, which is not on this site", "there is no heading 'top-1' on this page"]),
+    ] {
+        try write("<base href='\(base)'><a href='about/'>x</a><a href='#top-1'>x</a>", to: root.appendingPathComponent("theme/about/index.html"))
+        try write("<p id='top-1'>", to: root.appendingPathComponent("theme/index.html"))
+        #expect(try warnings("#dxd-main") == problems.map { "about/index.html: \($0)" }, "\(base)")
+    }
+    try write("", to: root.appendingPathComponent("theme/about/index.html"))
+    // Other names for pages. The case of the name still counts.
+    try write("<a href='New.HTML#x'>x</a><a href='new.html'>x</a>", to: root.appendingPathComponent("theme/old.htm"))
+    try write("", to: root.appendingPathComponent("theme/New.HTML"))
+    #expect(try warnings("{{root}}old.htm#y") == (onAllPages("there is no heading 'y' on old.htm") + [
+        "old.htm: a link leads to /new.html, which is not on this site", "old.htm: there is no heading 'x' on New.HTML",
+    ]))
+    try FileManager.default.removeItem(at: root.appendingPathComponent("theme/old.htm"))
+    // A server shows this page at any address.
+    try write("{{<base}}{{$body}}<main id='dxd-main'><a href='index.html'>x</a><a href='{{root}}'>x</a></main>{{/body}}{{/base}}", to: root.appendingPathComponent("theme/not-found.mustache"))
+    #expect(try warnings("#dxd-main") == ["404.html: the link 'index.html' only works at the top of the site; write '{{root}}' in front of it"])
+    try FileManager.default.removeItem(at: root.appendingPathComponent("theme/not-found.mustache"))
+    // One mistake in a template, and not a warning for each page.
+    for number in 1...9 { try write("# Page \(number)\n\nText.\n", to: root.appendingPathComponent("Guide.docc/Page\(number).md")) }
+    try write("", to: root.appendingPathComponent("theme/about/index.html"))
+    #expect(try warnings("{{root}}missing") == ["/documentation/guide: a link leads to /missing, which is not on this site (and 12 more pages)"])
+}
+
 @Test func filesOfSeveralDocumentationSets() throws {
     let root = try directory(guide(["Other.docc/Other.md": "# Other\n\n@Metadata {\n   @TechnologyRoot\n}\n\nText.\n"]))
     try convert("Guide", in: root)
@@ -204,7 +272,150 @@ private func convert(_ catalog: String, in root: URL) throws {
 
     try write("<svg xmlns='http://www.w3.org/2000/svg'/>", to: copy)
     let error = #expect(throws: (any Error).self) { try build(root, yaml) }
-    #expect("\(try #require(error))" == "two documentation sets contain different files named Guide/picture.svg")
+    #expect("\(try #require(error))".contains("there are different files for images/Guide/picture.svg on the site"))
+}
+
+// MARK: - The theme
+
+private let landing = "# Deep\n\n@Metadata {\n   @CustomMetadata(key: \"layout\", value: \"landing\")\n   @CustomMetadata(key: \"team\", value: \"A & <B>\")\n   @PageImage(purpose: card, source: \"picture\")\n}\n\nFar *down*.\n\n## Größe C++\n\nText.\n"
+
+@Test(arguments: [true, false])
+func whatOtherSitesShow(directoryURLs: Bool) throws {
+    let root = try directory(guide(["Guide.docc/Deep.md": landing]))
+    _ = try build(root, "directory_urls: \(directoryURLs)\ndocs:\n  - catalog: Guide.docc\n")
+    let site = root.appendingPathComponent("site")
+    let (middle, deep) = directoryURLs ? ("middle/", "deep/") : ("middle.html", "deep.html")
+    let html = try text(site.appendingPathComponent("documentation/guide/" + (directoryURLs ? "deep/index.html" : deep)))
+    for tag in [
+        "<meta name=\"description\" content=\"Far down.\">", "<meta property=\"og:title\" content=\"Deep\">",
+        "<meta property=\"og:url\" content=\"https://example.org/project/documentation/guide/\(deep)\">",
+        "<meta property=\"og:image\" content=\"https://example.org/project/images/Guide/picture.svg\">",
+    ] {
+        #expect(html.contains(tag))
+    }
+    let first = directoryURLs ? "documentation/guide/" : "documentation/guide/index.html"
+    #expect(try text(site.appendingPathComponent("sitemap.xml")) == """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+    <url><loc>https://example.org/project/\(first)</loc></url>
+    <url><loc>https://example.org/project/documentation/guide/\(deep)</loc></url>
+    <url><loc>https://example.org/project/documentation/guide/\(middle)</loc></url>
+    </urlset>
+
+    """)
+}
+
+/// GitHub Pages shows this page at any address, so only links from the top of the domain work.
+@Test func aPageForAddressesThatDoNotExist() throws {
+    let root = try directory(guide())
+    _ = try build(root, "docs:\n  - catalog: Guide.docc\n")
+    let page = root.appendingPathComponent("site/404.html")
+    #expect(try text(page).contains("<a href=\"/project/\">Go to the first page</a>"))
+    #expect(try !text(page).contains("rel=\"canonical\""))
+    #expect(try brokenLinks(in: root.appendingPathComponent("site")) == [])
+
+    _ = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: A\nsearch: false\ndocs:\n  - catalog: Guide.docc\n"))
+        .build(to: root.appendingPathComponent("site"), strict: true)
+    #expect(try text(page).contains("<link rel=\"stylesheet\" href=\"/assets/doxiedocs.css\">"))
+    #expect(try !files(in: root.appendingPathComponent("site")).contains("sitemap.xml"))
+}
+
+@Test func layouts() throws {
+    let root = try directory(guide(["Guide.docc/Deep.md": landing]))
+    let page = root.appendingPathComponent("site/documentation/guide/deep/index.html")
+    _ = try build(root, "docs:\n  - catalog: Guide.docc\n")
+    #expect(try text(page).contains("<body class=\"landing\">"))
+    #expect(try !text(page).contains("class=\"sidebar\""))
+    #expect(try text(page).contains("<img src=\"../../../images/Guide/picture.svg\" alt=\"\">"))
+    #expect(try brokenLinks(in: root.appendingPathComponent("site")) == [])
+
+    // A template of the same name replaces the built-in one, and can show anything that the author writes.
+    try write("{{<base}}{{$main}}<b>{{custom.team}}</b>{{{content}}}{{/main}}{{/base}}", to: root.appendingPathComponent("theme/landing.mustache"))
+    try write("<footer>© {{site_name}}</footer>", to: root.appendingPathComponent("theme/footer.mustache"))
+    let theme = "theme:\n  custom_dir: theme\ndocs:\n  - catalog: Guide.docc\n"
+    _ = try build(root, theme)
+    #expect(try text(page).contains("<main id=\"dxd-main\">\n<b>A &amp; &lt;B&gt;</b><h2 id=\"Größe-C++\">"))
+    let other = try text(root.appendingPathComponent("site/documentation/guide/index.html"))
+    #expect(other.contains("<footer>© My &lt;Docs&gt;</footer>") && other.contains("<body class=\"article\">"))
+
+    // A name without a template.
+    try write(landing.replacing("landing", with: "wide"), to: root.appendingPathComponent("Guide.docc/Deep.md"))
+    #expect(try build(root, theme, strict: false).warnings == [
+        "/documentation/guide/deep: there is no layout 'wide'; the layouts are article, landing, symbol",
+    ])
+    #expect(try text(page).contains("<body class=\"article\">"))
+    // A template that is only a part of a page.
+    for part in ["footer", "base", "not-found"] {
+        try write(landing.replacing("landing", with: part), to: root.appendingPathComponent("Guide.docc/Deep.md"))
+        #expect(try build(root, theme, strict: false).warnings.map { $0.contains("there is no layout '\(part)'") } == [true])
+        #expect(try text(page).contains("<body class=\"article\">"))
+    }
+    try write(landing.replacing("landing", with: "wide"), to: root.appendingPathComponent("Guide.docc/Deep.md"))
+    try write("{{> article}}", to: root.appendingPathComponent("theme/wide.mustache"))
+    #expect(try build(root, theme).warnings == [])
+    #expect(try text(page).contains("<body class=\"wide\">"))
+}
+
+@Test func ownFiles() throws {
+    let root = try directory(guide([
+        "theme/CNAME": "docs.example.org", "theme/index.html": "my home", "theme/assets/doxiedocs.js": "// mine", "theme/css/extra.css": "a {}",
+        "theme/base.mustache": "{{> head}}{{#stylesheets}}<{{root}}{{.}}>{{/stylesheets}}", "styles/more & more.css": "b {}",
+    ]))
+    let yaml = "docs:\n  - catalog: Guide.docc\ntheme:\n  custom_dir: ./theme\nextra_css:\n  - theme/css/extra.css\n"
+    _ = try build(root, yaml + "  - styles/more & more.css\n")
+    let site = root.appendingPathComponent("site")
+    #expect(try text(site.appendingPathComponent("CNAME")) == "docs.example.org")
+    #expect(try text(site.appendingPathComponent("index.html")) == "my home")
+    #expect(try text(site.appendingPathComponent("assets/doxiedocs.js")) == "// mine")
+    #expect(try text(site.appendingPathComponent("assets/more & more.css")) == "b {}")
+    #expect(try !files(in: site).contains { $0.hasSuffix(".mustache") })
+    #expect(try text(site.appendingPathComponent("documentation/guide/index.html")).contains("<../../css/extra.css><../../assets/more%20&amp;%20more.css>"))
+
+    func message(_ yaml: String) throws -> String { "\(try #require(#expect(throws: (any Error).self) { try build(root, yaml) }))" }
+    #expect(try message(yaml + "  - nothing.css\n").contains("'extra_css': there is no file "))
+    #expect(try message(yaml + "  - styles\n").contains("'extra_css': there is no file "))
+    for file in ["theme/linked.css", "styles/linked.css"] {
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent(file), withDestinationURL: root.appendingPathComponent("styles/more & more.css"))
+        #expect(try message(yaml + "  - \(file)\n").hasSuffix("/\(file) is a symbolic link; replace it with the file itself"))
+    }
+    try FileManager.default.removeItem(at: root.appendingPathComponent("theme/linked.css"))
+    try write("d {}", to: root.appendingPathComponent("theme/.css/hidden.css"))
+    #expect(try message(yaml + "  - theme/.css/hidden.css\n").contains("'extra_css': .css/hidden.css is not copied to the site"))
+    #expect(try message("docs:\n  - catalog: Guide.docc\ntheme:\n  custom_dir: nothing\n").contains("'custom_dir': there is no directory "))
+    try write("c {}", to: root.appendingPathComponent("doxiedocs.css"))
+    #expect(try message(yaml + "  - doxiedocs.css\n").contains("there are different files for assets/doxiedocs.css"))
+    try FileManager.default.moveItem(at: root.appendingPathComponent("theme"), to: site.appendingPathComponent("theme"))
+    #expect(try message("docs:\n  - catalog: Guide.docc\ntheme:\n  custom_dir: site/theme\n").contains("would delete"))
+}
+
+/// Files of the theme replace others, but not a whole directory of pages.
+@Test(arguments: ["documentation", "assets", "documentation/guide/middle"])
+func ownFilesDoNotReplaceDirectories(path: String) throws {
+    let root = try directory(guide(["theme/\(path)": "x"]))
+    let error = #expect(throws: (any Error).self) { try build(root, "docs:\n  - catalog: Guide.docc\ntheme:\n  custom_dir: theme\n") }
+    #expect("\(try #require(error))".contains("would replace the directory \(path) of the site"))
+}
+
+/// Each build would copy the previous site.
+@Test func sitesAreNotPartOfTheTheme() throws {
+    let root = try directory(guide(["logo.svg": image]))
+    let error = #expect(throws: (any Error).self) { try build(root, "docs:\n  - catalog: Guide.docc\ntheme:\n  custom_dir: .\n") }
+    #expect("\(try #require(error))".contains("are copied to the site, so the site cannot be in there"))
+}
+
+@Test func diagramsLoadMermaid() throws {
+    let root = try directory(guide(["Guide.docc/Deep.md": "# Deep\n\nText.\n\n```mermaid\nflowchart LR\n  A --> B\n```\n", "Guide.docc/Middle.md": "# Middle\n\nText.\n"]))
+    func script(_ page: String) throws -> String? {
+        try text(root.appendingPathComponent("site/documentation/guide/\(page)/index.html")).firstMatch(of: /data-mermaid="([^"]*)"/).map { String($0.1) }
+    }
+    _ = try build(root, "docs:\n  - catalog: Guide.docc\n")
+    #expect(try script("deep")?.wholeMatch(of: /https:\/\/cdn\.jsdelivr\.net\/npm\/mermaid@[0-9.]+\/dist\/mermaid\.esm\.min\.mjs/) != nil)
+    #expect(try script("middle") == nil)
+
+    // A copy of it on the site itself.
+    try write("", to: root.appendingPathComponent("theme/assets/mermaid/mermaid.esm.min.mjs"))
+    _ = try build(root, "docs:\n  - catalog: Guide.docc\ntheme:\n  custom_dir: theme\n")
+    #expect(try script("deep") == "../../../assets/mermaid/mermaid.esm.min.mjs")
 }
 
 @Test(arguments: [true, false])
@@ -230,8 +441,13 @@ func linksWithoutDoc(directoryURLs: Bool) throws {
     ]))
     let outcome = try build(root, "directory_urls: \(directoryURLs)\ndocs:\n  - catalog: Guide.docc\n", strict: false)
     let page = "/documentation/guide/deep: "
-    #expect(Set(outcome.warnings) == Set(bad.dropFirst().map { page + "the link '\($0)' leads to nothing on this site" } + [
-        page + "there is no heading 'Nothing' on /documentation/guide/deep", page + "there is no heading 'Nothing' on /documentation/guide/middle",
+    let targets = [
+        "documentation/guide/\(directoryURLs ? "deep/" : "")missing.html", "missing", directoryURLs ? "../missing" : "../../missing",
+        "documentation/guide/\(directoryURLs ? "deep/" : "")Middle", "images", "images/index.html", "documentation/Guide/Middle",
+        "documentation/guide/" + (directoryURLs ? "middle/index.html/index.html" : "middle.html/index.html"), "../index.html",
+    ]
+    #expect(Set(outcome.warnings) == Set(targets.map { page + "a link leads to /\($0), which is not on this site" } + [
+        page + "there is no heading 'Nothing' on this page", page + "there is no heading 'Nothing' on /documentation/guide/middle",
     ]))
 }
 
@@ -343,13 +559,13 @@ func anEmptyResultIsAnError(files: [String: String]) throws {
     ]))
     #expect(try build(root, "docs:\n  - catalog: Guide.docc\n").pages == 3)
     let page = root.appendingPathComponent("site/documentation/guide/deep/index.html")
-    #expect(try text(page).contains("<pre><code class=\"language-swift\">let a = 1 &lt; 2\n</code></pre>"))
+    #expect(try text(page).contains("<pre><code class=\"language-swift\"><span class=\"keyword\">let</span> a = <span class=\"number\">1</span> &lt; <span class=\"number\">2</span>\n</code></pre>"))
 
     // A broken reference names the line, and leaves the site as it was.
     try write("# Deep\n\nText.\n\n@Snippet(path: \"M.g()\")\n", to: root.appendingPathComponent("Guide.docc/Deep.md"))
     let outcome = try build(root, "docs:\n  - catalog: Guide.docc\n", strict: false)
     #expect(outcome.errors.count == 1 && outcome.errors.first?.contains("Guide.docc/Deep.md:5: error: ") == true)
-    #expect(try text(page).contains("let a = 1 &lt; 2"))
+    #expect(try text(page).contains("<span class=\"keyword\">let</span> a = <span class=\"number\">1</span>"))
 }
 
 /// The manifest, not the directory 'Sources', says where the modules are.
@@ -361,7 +577,7 @@ func anEmptyResultIsAnError(files: [String: String]) throws {
         "Modules/Core/Docs.docc/Core.md": "# ``Kit_Core``\n\nText.\n\n@Snippet(path: \"Kit_Core.f()#body\")\n",
         "Guide.docc/Deep.md": "# Deep\n\nText.\n\n## Größe C++\n\n@Snippet(path: \"f()#body\")\n",
     ]))
-    let code = "<pre><code class=\"language-swift\">let a = 1\n</code></pre>"
+    let code = "<pre><code class=\"language-swift\"><span class=\"keyword\">let</span> a = <span class=\"number\">1</span>\n</code></pre>"
     for (docs, page) in [("catalog: Guide.docc", "guide/deep"), ("target: Kit-Core", "kit_core")] {
         let outcome = try build(root, "docs:\n  - \(docs)\n")
         #expect(outcome.errors + outcome.warnings == [])
@@ -408,7 +624,7 @@ func anEmptyResultIsAnError(files: [String: String]) throws {
     try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked)
     let outcome = try build(root, yaml)
     #expect(outcome.pages == 3)
-    #expect(try files(in: site).count == 8)
+    #expect(try files(in: site).count == 11)
     // The administrator, as whom tests run in a container, can delete everything.
     if geteuid() != 0 {
         #expect(outcome.warnings.count == 1 && outcome.warnings.first?.contains("could not delete the previous site") == true)

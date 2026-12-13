@@ -14,6 +14,12 @@ struct Build: ParsableCommand {
                 - catalog: Docs/Guide.docc          # articles only
                 - target: AcmeAuth                  # articles and symbols of a target in Package.swift
                 - archive: build/App.doccarchive    # already built, for example by Xcode
+              theme:
+                accent: "#7c3aed"                   # the color of links
+                custom_dir: theme                   # your own templates and files
+              extra_css: [theme/extra.css]
+
+            The search needs 'pagefind' or 'npx'. 'search: false' turns it off.
             """
     )
 
