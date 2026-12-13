@@ -19,6 +19,8 @@ final class MarkdownRenderer {
     private var isQuoting = false
     /// The links whose titles are being written.
     private var expanded: Set<String> = []
+    /// How many links the text being written is in. Pandoc shows a link in a link as Markdown.
+    private var linkDepth = 0
     /// The delimiters of the styles around the text being written.
     private var styles: Set<String> = []
     private var listDepth = 0
@@ -425,7 +427,7 @@ extension MarkdownRenderer {
         guard light.url.hasPrefix("/") else {
             // Pandoc would download it.
             let text = Self.escape(alt.isEmpty ? light.url : alt)
-            return runsCode(light.url) ? text : "[\(text)](\(Self.destination(light.url)))"
+            return runsCode(light.url) || linkDepth > 0 ? text : "[\(text)](\(Self.destination(light.url)))"
         }
         let scale = light.traits.first { $0.hasSuffix("x") }
         let darkVariants = variants.filter { $0.traits.contains("dark") && $0.url.hasPrefix("/") }
@@ -559,6 +561,13 @@ extension MarkdownRenderer {
     }
 
     /// The title of a link can have links, and in a broken archive the same link.
+    /// The text of a link, in which links are only text.
+    private func inLink(_ render: () -> String) -> String {
+        linkDepth += 1
+        defer { linkDepth -= 1 }
+        return render()
+    }
+
     private func expanding<Result>(_ identifier: String, _ render: () -> Result) -> Result? {
         guard expanded.insert(identifier).inserted else {
             warn("the title of the link '\(identifier)' contains the link itself")
@@ -579,12 +588,13 @@ extension MarkdownRenderer {
     }
 
     private func reference(_ reference: Inline.Link) -> String {
-        let text = reference.overridingTitleInlineContent.map(inline) ?? reference.overridingTitle.map(Self.escape)
+        let text = reference.overridingTitleInlineContent.map { content in inLink { inline(content) } } ?? reference.overridingTitle.map(Self.escape)
         return link(reference.identifier, text: text, isActive: reference.isActive)
     }
 
     /// - Parameter text: What to show instead of the title of the target.
     private func link(_ identifier: String, text: String? = nil, isActive: Bool = true) -> String {
+        let isActive = isActive && linkDepth == 0
         switch node.references?[identifier] ?? findLink(identifier) {
         case .topic(let topic):
             let text = text ?? (topic.fragments == nil ? Self.escape(topic.title) : Self.code(topic.title))
@@ -597,7 +607,7 @@ extension MarkdownRenderer {
             let anchor = parts.count > 1 ? parts[1].removingPercentEncoding ?? parts[1] : nil
             return link(text, to: target, anchor: anchor)
         case .link(let url, let title, let content):
-            let text = text ?? content.flatMap { content in expanding(identifier) { inline(content) } } ?? Self.escape(title ?? url)
+            let text = text ?? content.flatMap { content in expanding(identifier) { inLink { inline(content) } } } ?? Self.escape(title ?? url)
             guard isActive, !isUnsafe(url), let address = address(url) else { return text }
             return "[\(text)](\(Self.destination(address)))"
         case .download(let url):
@@ -652,15 +662,22 @@ extension MarkdownRenderer {
             return nil
         }
         // The website copies these from the archive.
+        let index = link.file + "/index.html"
+        let target = siteFile(link.file) == nil && siteFile(index) != nil ? index : link.file
         if ["images", "videos", "downloads"].contains(link.file.prefix { $0 != "/" }) {
-            let index = link.file + "/index.html"
-            if !isAvailable(siteFile(link.file) == nil && siteFile(index) != nil ? index : link.file, inBook: false) { return nil }
+            if !isAvailable(target, inBook: false) { return nil }
         } else if !isSiteFile(link.file), !book.isWrittenBySite(link.file) {
             // Nor from the theme, nor of the website itself.
             warn("the website has no file \(link.file) for the link to '\(url)'")
             return nil
         }
-        let suffix = url.drop { $0 != "?" && $0 != "#" }
+        var suffix = url.drop { $0 != "?" && $0 != "#" }
+        // As on the website, a page of the theme or an archive should have the heading, unless the link is to its top.
+        if let anchor = link.anchor, !anchor.isEmpty, anchor.lowercased() != "top", [".html", ".htm"].contains(where: target.lowercased().hasSuffix),
+           let file = siteFile(target), let html = try? Data(contentsOf: file), !HTMLScanner(html).ids.contains(anchor) {
+            warn("there is no heading '\(anchor)' on /\(target)")
+            suffix = suffix.prefix { $0 != "#" }
+        }
         return book.address(ofFile: link.file).map { $0 + suffix }
     }
 

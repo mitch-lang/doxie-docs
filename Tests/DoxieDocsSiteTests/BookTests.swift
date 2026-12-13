@@ -277,6 +277,12 @@ func booksOutsideTheDocumentation(output: String) throws {
     try write("Changed.\n", to: book.appendingPathComponent("book.md"))
     #expect(try build().errors == [])
     #expect(try text(book.appendingPathComponent("book.md")) != "Changed.\n")
+    // Finder adds a file to a folder that somebody opens in it, but somebody can also add a folder with that name.
+    try write("x", to: book.appendingPathComponent(".DS_Store"))
+    #expect(try build().errors == [])
+    try write("x", to: book.appendingPathComponent(".DS_Store/kept.txt"))
+    let kept = #expect(throws: (any Error).self) { try build() }
+    #expect("\(try #require(kept))".contains(/dxd did not write \S*\/book\/\.DS_Store\/kept\.txt/))
 }
 
 /// SwiftPM does not read a directory that the target excludes.
@@ -577,13 +583,31 @@ func booksDoNotReplaceCodeOfModules(modules: String) throws {
         "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"Kit\", targets: [.target(name: \"Kit\")])\n",
         "Sources/Kit/Kit.swift": "/// A box.\npublic struct Box {\n    /// Opens it.\n    public func open() {}\n}\n",
         "Sources/Kit/Kit.docc/Kit.md": "# ``Kit``\n\nThe module.\n\n## Topics\n\n- <doc:Article>\n- ``Box``\n",
-        "Sources/Kit/Kit.docc/Article.md": "# Article\n\nAn article.\n\nSee [its own](/documentation/kit/box#own) and [its methods](/documentation/kit/box#topics).\n",
+        "Sources/Kit/Kit.docc/Article.md": """
+        # Article
+
+        An article.
+
+        See [its own](/documentation/kit/box#own) and [its methods](/documentation/kit/box#topics).
+
+        Also [one](/examples.html#one), [two](/examples.html?a=b#two), [three](/more#three) and [four](/more#four).
+        """,
         "theme/documentation/kit/box/index.html": "<h1 id=\"own\">Box</h1>\n",
+        "theme/examples.html": "<h1 id=\"one\">Examples</h1>\n",
+        "theme/more/index.html": "<h1 id=\"three\">More</h1>\n",
     ])
     let outcome = try buildBook(root, "site_url: https://example.org/kit\ntheme:\n  custom_dir: theme\ndocs:\n  - target: Kit\n", strict: false)
-    #expect(outcome.errors + outcome.warnings == ["/documentation/kit/article: there is no heading 'topics' on /documentation/kit/box"])
+    #expect(outcome.errors + outcome.warnings == [
+        "/documentation/kit/article: there is no heading 'topics' on /documentation/kit/box",
+        "/documentation/kit/article: there is no heading 'two' on /examples.html",
+        "/documentation/kit/article: there is no heading 'four' on /more/index.html",
+    ])
     let markdown = try text(root.appendingPathComponent("book/book.md"))
     #expect(markdown.contains("See [its own](https://example.org/kit/documentation/kit/box/#own) and [its methods](https://example.org/kit/documentation/kit/box/)."))
+    #expect(markdown.contains("""
+        Also [one](https://example.org/kit/examples.html#one), [two](https://example.org/kit/examples.html?a=b), \
+        [three](https://example.org/kit/more#three) and [four](https://example.org/kit/more).
+        """.replacingOccurrences(of: "\\\n", with: "")))
 }
 
 /// Pages of symbols are only chapters if asked for. Otherwise, links to them lead to the website.

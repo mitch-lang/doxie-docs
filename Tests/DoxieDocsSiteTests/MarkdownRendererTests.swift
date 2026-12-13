@@ -309,7 +309,7 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         let references = #""e": {"type": "link", "identifier": "e", "title": "E", "titleInlineContent": [{"type": "text", "text": "See "}, {"type": "reference", "identifier": "e", "isActive": true}], "url": "https://example.com/"}"#
         let small = #"{"type": "paragraph", "inlineContent": [{"type": "superscript", "inlineContent": [{"type": "reference", "identifier": "e", "isActive": true}]}]}"#
         let (markdown, renderer) = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(link("e")), \#(small)]}]"#, references: references)
-        #expect(markdown.hasSuffix("[See [E](https://example.com/)](https://example.com/)\n\n^See\\ E^\n"))
+        #expect(markdown.hasSuffix("[See E](https://example.com/)\n\n^See\\ E^\n"))
         #expect(renderer.warnings == ["the title of the link 'e' contains the link itself"])
     }
 
@@ -358,6 +358,14 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
             == "a ![](images/a.png)\n")
         // Pandoc would download it.
         #expect(try markdown(alone, references: media("image", ("https://example.com/a.png", "1x"))) == "[https://example.com/a.png](https://example.com/a.png)\n")
+        // Pandoc shows a link in a link as Markdown, so there it is only text. An image of the book stays.
+        let linked = #"{"type": "paragraph", "inlineContent": [{"type": "reference", "identifier": "e", "isActive": true}]}"#
+        let ci = #""e": {"type": "link", "identifier": "e", "title": "E", "titleInlineContent": [\#(image)], "url": "https://example.com/ci"}"#
+        #expect(try markdown(linked, references: media("image", ("https://example.com/badge.svg", "1x"), extra: #""alt": "CI", "#) + "," + ci)
+            == "[CI](https://example.com/ci)\n")
+        #expect(try markdown(linked, references: media("image", ("/images/a.png", "1x")) + "," + ci) == "[![](images/a.png)](https://example.com/ci)\n")
+        let titled = #"{"type": "paragraph", "inlineContent": [{"type": "reference", "identifier": "e", "isActive": true, "overridingTitleInlineContent": [{"type": "reference", "identifier": "o", "isActive": true}]}]}"#
+        #expect(try markdown(titled, references: ci + "," + topic("o", "/documentation/kit/other")) == "[Title \\<o>](https://example.com/ci)\n")
 
         // Pandoc decodes the path of a file.
         let encoded = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(alone)]}]"#,

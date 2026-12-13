@@ -248,7 +248,9 @@ package struct SiteBuilder {
         }
         // Somebody may have put something there since, which a build would delete.
         if let written = Self.readMarker(in: output)?.written {
-            if let added = Self.entries(of: output).first(where: { $0 != Self.marker.name && !written.contains($0) }) {
+            // Finder adds a file of its own to a folder that somebody opens in it. What is in a folder of that name counts.
+            let isFinders = { (entry: String) in (entry as NSString).lastPathComponent == ".DS_Store" }
+            if let added = Self.entries(of: output).first(where: { $0 != Self.marker.name && !written.contains($0) && !isFinders($0) }) {
                 throw DoxieDocsError("dxd did not write \(output.appendingPathComponent(added).path), which it would delete; move it, or delete \(output.path)")
             }
         }
