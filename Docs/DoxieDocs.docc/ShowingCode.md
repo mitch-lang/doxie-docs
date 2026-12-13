@@ -51,7 +51,7 @@ swift package --allow-writing-to-package-directory dxd --documentation-comments 
 Add the package. Its code never becomes part of your products, and a normal `swift build` does not compile it.
 
 ```swift
-.package(url: "https://github.com/mitch-lang/doxie-docs", from: "0.3.2"),
+.package(url: "https://github.com/mitch-lang/doxie-docs", from: "0.4.0"),
 ```
 
 Ignore the generated file. It contains the current commit, so a committed copy would always be out of date.
