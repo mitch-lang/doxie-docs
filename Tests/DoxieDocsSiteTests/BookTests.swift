@@ -102,6 +102,31 @@ private func brokenLinks(in markdown: String) -> [String] {
     #expect(markdown.matches(of: /\n# (.+) \{#/).map(\.1) == ["The Guide", "Middle \\& more", "Deep", "Loose"])
 }
 
+/// DocC lists articles that no group lists in a group of its own. Pages that its index leaves out come at the end of the book,
+/// after those of all documentation sets.
+@Test func chaptersOfSeveralCatalogs() throws {
+    let root = try directory(guide([
+        "Guide.docc/Loose.md": "# Loose\n\nNobody lists this.\n",
+        "Other.docc/Other.md": "# Other\n\n@Metadata {\n   @TechnologyRoot\n}\n\nMore.\n",
+    ]))
+    try run(doccCommand() + ["convert", "Guide.docc", "--output-dir", "Guide.doccarchive"], in: root, log: .standardError)
+    let index = root.appendingPathComponent("Guide.doccarchive/index/index.json")
+    func leaveOut(_ node: Any) -> Any? {
+        if let list = node as? [Any] { return list.compactMap(leaveOut) }
+        guard var object = node as? [String: Any] else { return node }
+        if object["path"] as? String == "/documentation/guide/loose" { return nil }
+        for (key, value) in object { object[key] = leaveOut(value) }
+        return object
+    }
+    let json = try JSONSerialization.jsonObject(with: Data(contentsOf: index))
+    try JSONSerialization.data(withJSONObject: leaveOut(json)!).write(to: index)
+    #expect(try text(index).contains("/documentation/guide/loose") == false)
+
+    #expect(try buildBook(root, "docs:\n  - archive: Guide.doccarchive\n  - catalog: Other.docc\n", path: tools([:]), strict: false).pages == 5)
+    let markdown = try text(root.appendingPathComponent("book/book.md"))
+    #expect(markdown.matches(of: /\n# (.+) \{#/).map(\.1) == ["The Guide", "Middle \\& more", "Deep", "Other", "Loose"])
+}
+
 @Test func withoutMermaidsTool() throws {
     let root = try directory(guide())
     let empty = try directory([:]).path

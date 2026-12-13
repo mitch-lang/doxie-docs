@@ -73,6 +73,15 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     #expect(isIgnored("Sources/site/S.swift", in: part) == false)
 }
 
+/// A directory with the name of an output, which dxd did not make, could contain documentation.
+@Test func documentationInADirectoryNamedBook() throws {
+    let root = try directory(["book/Guide.docc/Guide.md": ""])
+    try git("init", "--quiet", in: root)
+    #expect(try Starter(root: root).create() == [".gitignore", "doxie.yml"])
+    #expect(try text(root.appendingPathComponent(".gitignore")) == "/site/\nDoxieDocs.symbols.json\n")
+    #expect(try Configuration(contentsOf: root.appendingPathComponent("doxie.yml")).sources == [.catalog("book/Guide.docc")])
+}
+
 @Test func filesThatTheStarterFinds() throws {
     // This catalog is not in the list, because it belongs to another package.
     let root = try directory(["Docs/Package.swift": "", "Docs/Guide.docc/Guide.md": "mine"])

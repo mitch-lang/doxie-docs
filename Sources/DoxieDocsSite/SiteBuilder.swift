@@ -200,10 +200,16 @@ package struct SiteBuilder {
         if output.contains(scratch) || scratch.contains(output) {
             throw DoxieDocsError("dxd keeps intermediate files in \(scratch.path); choose another directory than \(output.path)")
         }
-        guard FileManager.default.fileExists(atPath: output.path) else { return }
-        if (try? FileManager.default.contentsOfDirectory(atPath: output.path))?.isEmpty == true { return }
-        if (try? String(contentsOf: output.appendingPathComponent(Self.marker.name), encoding: .utf8)) == Self.marker.content { return }
-        throw DoxieDocsError("\(output.path) already exists, and dxd did not create it; choose another directory, or delete it")
+        guard Self.canReplace(output) else {
+            throw DoxieDocsError("\(output.path) already exists, and dxd did not create it; choose another directory, or delete it")
+        }
+    }
+
+    /// Whether `directory` is missing, empty, or one that dxd made.
+    static func canReplace(_ directory: URL) -> Bool {
+        guard FileManager.default.fileExists(atPath: directory.path) else { return true }
+        if (try? FileManager.default.contentsOfDirectory(atPath: directory.path))?.isEmpty == true { return true }
+        return (try? String(contentsOf: directory.appendingPathComponent(marker.name), encoding: .utf8)) == marker.content
     }
 }
 

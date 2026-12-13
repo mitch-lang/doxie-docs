@@ -10,8 +10,8 @@ The documentation that `doxie.yml` lists can also become a book. This writes `bo
 dxd book
 ```
 
-Each article is a chapter, in the order of the topic groups. Articles that no group lists come at the end. The title of an
-article becomes a heading of level 1, and the headings inside keep their levels.
+Each article is a chapter, in the order of the topic groups. DocC puts articles that no group lists into a group of their
+own. The title of an article becomes a heading of level 1, and the headings inside keep their levels.
 
 `--symbols` makes chapters of the pages of symbols too. Without it, a link to a symbol leads to its page on the website, if
 `site_url` says where the website is, and is plain text otherwise. `--strict` makes any warning fail the build, and a failed

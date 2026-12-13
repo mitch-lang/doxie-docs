@@ -90,10 +90,8 @@ struct Book {
             }
             node.children?.forEach(visit)
         }
-        for archive in archives {
-            archive.navigation.forEach(visit)
-            order += archive.pages.keys.sorted().filter { seen.insert($0).inserted }
-        }
+        for archive in archives { archive.navigation.forEach(visit) }
+        for archive in archives { order += archive.pages.keys.sorted().filter { seen.insert($0).inserted } }
         // The first page of a documentation set describes all of it, even if it is about a module.
         let roots = Set(archives.flatMap { $0.navigation.compactMap(\.path) })
         return try order.filter { path in
@@ -175,7 +173,8 @@ final class BookIndex {
     private var ids: [String: String] = [:]
     private var taken: Set<String> = []
     private var written: Set<String> = []
-    private var links: [(id: String, page: String, target: String)] = []
+    /// A link to `Top` leads to the top of the page if there is no such heading.
+    private var links: [(id: String, page: String, target: String, isTop: Bool)] = []
     /// Stands for the ID of a heading in a link until all chapters are written. Typst fails on a link to a heading that the
     /// book does not have, and the heading can be on a later page.
     private let placeholder = "dxd-" + UUID().uuidString.lowercased() + "-"
@@ -209,9 +208,9 @@ final class BookIndex {
     /// - Returns: `nil` if the book leaves out the page.
     func link(to page: String, anchor: String?, from source: String) -> String? {
         guard chapters.contains(page) else { return nil }
-        // Without a name, or with this one, a browser goes to the top of the page.
-        guard let anchor, !anchor.isEmpty, anchor.lowercased() != "top" else { return id(page, anchor: nil) }
-        links.append((id(page, anchor: anchor), source, page))
+        // Without a name, a browser goes to the top of the page, and with `top` too, unless there is such a heading.
+        guard let anchor, !anchor.isEmpty else { return id(page, anchor: nil) }
+        links.append((id(page, anchor: anchor), source, page, anchor.lowercased() == "top"))
         return placeholder + String(links.count - 1) + "-"
     }
 
@@ -253,7 +252,7 @@ final class BookIndex {
     /// The links to headings that the book does not contain.
     func brokenLinks() -> [String] {
         let anchors = Dictionary(ids.map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-        return Set(links.filter { !written.contains($0.id) }.map { link in
+        return Set(links.filter { !$0.isTop && !written.contains($0.id) }.map { link in
             let anchor = anchors[link.id].map { String($0.drop { $0 != "#" }.dropFirst()) } ?? link.id
             return "\(link.page): there is no heading '\(anchor)' on \(link.target == link.page ? "this page" : link.target)"
         }).sorted()

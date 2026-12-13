@@ -482,6 +482,8 @@ extension MarkdownRenderer {
 
     /// Where a link that an author wrote without `doc:` leads, or `nil` if there is no such place in the book or on the web.
     private func address(_ url: String) -> String? {
+        // A book has no scheme for these to use, as a website does.
+        if url.hasPrefix("//") { return "https:" + url }
         let locations = book.locations
         guard let link = locations.localLink(url, from: locations.file(of: path)) else { return url }
         // Relative to the page that the summary belongs to.

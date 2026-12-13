@@ -325,6 +325,8 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(try markdown(link("w"), references: web("/downloads/a.zip?b#c"), book: site()) == "[x](https://example.org/kit/downloads/a.zip?b#c)\n")
         #expect(try markdown(link("w"), references: web("../other/")) == "[x](#kit-other)\n")
         #expect(try markdown(link("w"), references: web("/downloads/a.zip")) == "x\n")
+        // A book has no scheme for these to use.
+        #expect(try markdown(link("w"), references: web("//example.org/x")) == "[x](https://example.org/x)\n")
         // With `directory_urls: false`, the website adds `.html`, but a link can name the page as DocC does.
         func flat() throws -> BookIndex { try book(siteURL: "https://example.org/kit", directoryURLs: false) }
         #expect(try markdown(link("w"), references: web("/documentation/kit/other#Top"), book: flat()) == "[x](#kit-other)\n")
@@ -346,6 +348,14 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
                              references: [topic("o", "/documentation/kit/other#Gone"), topic("p", "/documentation/kit/page#%C3%9Cber")].joined(separator: ","), book: book)
             == "[Title \\<o>](#kit-other)\n\n[Title \\<p>](#kit-page--ber)\n\n## Über {#kit-page--ber}\n")
         #expect(book.brokenLinks() == ["/documentation/kit/page: there is no heading 'Gone' on /documentation/kit/other"])
+
+        // A link to `Top` leads to such a heading if there is one, and otherwise to the top of the page.
+        let top = #"{"type": "heading", "level": 2, "text": "Top", "anchor": "Top"}"#
+        let topBook = try DoxieDocsSiteTests.book()
+        #expect(try markdown([link("o"), link("p"), top].joined(separator: ","),
+                             references: [topic("o", "/documentation/kit/other#top"), topic("p", "/documentation/kit/page#Top")].joined(separator: ","), book: topBook)
+            == "[Title \\<o>](#kit-other)\n\n[Title \\<p>](#kit-page--top)\n\n## Top {#kit-page--top}\n")
+        #expect(topBook.brokenLinks() == [])
     }
 
     @Test func topicGroups() throws {
