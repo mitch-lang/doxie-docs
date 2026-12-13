@@ -210,7 +210,8 @@ extension MarkdownRenderer {
         case .table(let table):
             return self.table(table)
         case .row(let row):
-            return Self.join(row.columns.map { blocks($0.content) })
+            // One after the other, and lists in two columns stay two.
+            return blocks(row.columns.flatMap(\.content))
         case .tabs(let tabs):
             // A book cannot hide the content of the other tabs.
             return Self.join(tabs.flatMap { ["**\(Self.escape($0.title))**", blocks($0.content)] })
@@ -559,7 +560,7 @@ extension MarkdownRenderer {
         if isQuoting, !url.hasPrefix("/") { return nil }
         if let page = book.page(atFile: link.file) {
             if let id = book.link(to: page, anchor: link.anchor, from: path) { return "#" + id }
-            return book.address(of: page, anchor: link.anchor)
+            return book.address(of: page, anchor: link.anchor, query: String(url.prefix { $0 != "#" }.drop { $0 != "?" }))
         }
         // DocC does not check these.
         if link.file == "documentation" || link.file.hasPrefix("documentation/") {
@@ -638,7 +639,8 @@ extension MarkdownRenderer {
 
     static func fenced(_ code: String, language: String) -> String {
         let fence = String(repeating: "`", count: max(3, longestRun(of: "`", in: code) + 1))
-        let language = language.filter { $0.isLetter || $0.isNumber || "+-_#.".contains($0) }
+        // Typst would read the code from a `#` on, as in `c#`.
+        let language = language.lowercased().replacing("#", with: "sharp").filter { $0.isLetter || $0.isNumber || "+-_.".contains($0) }
         return "\(fence)\(language)\n\(code)\n\(fence)"
     }
 

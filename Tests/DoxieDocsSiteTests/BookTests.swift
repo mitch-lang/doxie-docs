@@ -387,7 +387,7 @@ func epub() throws {
     let css = try files.filter { $0.hasSuffix(".css") }.map { try output(of: ["unzip", "-p", epub, $0], in: book, log: .standardError) }.joined()
     #expect(css.contains("prefers-color-scheme: dark"))
     // Browsers would join the spaces in code.
-    #expect(css.contains("pre, code, pre > code.sourceCode {\n  white-space: pre-wrap;"))
+    #expect(css.contains("pre, code, pre > code.sourceCode {\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;"))
     // Pandoc would turn the tab in the code into spaces.
     #expect(xhtml.contains("\t<span"))
     // Pandoc's colors for code are unreadable in dark mode, so the style sheet replaces all of them.

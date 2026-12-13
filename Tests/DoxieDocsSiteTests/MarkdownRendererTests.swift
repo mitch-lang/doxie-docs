@@ -128,6 +128,8 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         ````
 
         """)
+        // Typst would read the code from a `#` on.
+        #expect(try markdown(#"{"type": "codeListing", "syntax": "C#", "code": ["a"]}"#) == "```csharp\na\n```\n")
         let caption = #""metadata": {"title": "A <title>", "abstract": [{"type": "text", "text": "More."}]}"#
         #expect(try markdown(#"{"type": "codeListing", "code": ["a"], \#(caption)}"#) == "```\na\n```\n\n[**A \\<title>** More.]{.caption}\n")
     }
@@ -252,6 +254,13 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(try markdown(both) == "|  | x |\n| :-- | :-- |\n| **y** |  |\n")
         let none = #"{"type": "table", "header": "none", "rows": [[\#(cell("a"))]]}"#
         #expect(try markdown(none) == "|  |\n| :-- |\n| a |\n")
+    }
+
+    /// Lists in two columns stay two.
+    @Test func listsInColumns() throws {
+        let list = #"{"type": "orderedList", "items": [{"content": [\#(paragraph("a"))]}]}"#
+        let row = #"{"type": "row", "numberOfColumns": 2, "columns": [{"size": 1, "content": [\#(list)]}, {"size": 1, "content": [\#(list)]}]}"#
+        #expect(try markdown(row) == "1.  a\n\n```{=typst}\n#v(0pt)\n```\n\n1.  a\n")
     }
 
     @Test func columnsTabsAndSmallPrint() throws {
@@ -418,6 +427,8 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(try markdown(link("w"), references: web("../other/"), book: site()) == "[x](#kit-other)\n")
         #expect(try markdown(link("w"), references: web("/documentation/kit#Top"), book: site()) == "[x](#kit)\n")
         #expect(try markdown(link("w"), references: web("/documentation/kit/symbol"), book: site()) == "[x](https://example.org/kit/documentation/kit/symbol/)\n")
+        #expect(try markdown(link("w"), references: web("/documentation/kit/symbol?view=source#a%20b"), book: site())
+            == "[x](https://example.org/kit/documentation/kit/symbol/?view=source#a-b)\n")
         #expect(try markdown(link("w"), references: web("/downloads/a.zip?b#c"), book: site()) == "[x](https://example.org/kit/downloads/a.zip?b#c)\n")
         #expect(try markdown(link("w"), references: web("../other/")) == "[x](#kit-other)\n")
         #expect(try markdown(link("w"), references: web("/downloads/a.zip")) == "x\n")

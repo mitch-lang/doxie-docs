@@ -262,9 +262,12 @@ final class BookIndex {
     }
 
     /// The address of a page on the website, if `site_url` says where that is.
-    func address(of page: String, anchor: String?) -> String? {
+    /// - Parameter query: Such as `?a=b`, or nothing.
+    func address(of page: String, anchor: String?, query: String = "") -> String? {
         guard let siteURL, pages.contains(page) else { return nil }
-        return siteURL + locations.link(from: "/", toPage: page, fragment: anchor?.replacing(/\s+/, with: "-"))
+        let link = locations.link(from: "/", toPage: page, fragment: anchor?.replacing(/\s+/, with: "-"))
+        let hash = link.firstIndex(of: "#") ?? link.endIndex
+        return siteURL + String(link[..<hash]) + query + String(link[hash...])
     }
 
     /// - Parameter file: The path of a file on the website.
