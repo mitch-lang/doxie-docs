@@ -24,3 +24,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: swift test
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that GitHub Actions can set up the action
+        # A runner refuses to set up an action whose repository contains a symbolic link that points at nothing.
+        run: |
+          links="$(git ls-files --stage | awk '$1 == "120000"' | cut -f2)"
+          if [ -n "$links" ]; then printf 'Remove these symbolic links:\n%s\n' "$links"; exit 1; fi
