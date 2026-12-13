@@ -22,12 +22,20 @@ struct SwiftPackage {
         struct Resource: Decodable { var path: String }
 
         /// The resources as `Package.swift` declares them, also directories, relative to `path`.
-        var declaredResources: [String] = []
+        var declaredResources: [DeclaredResource] = []
 
         /// What does not belong to the target, relative to `path`.
         var excluded: [String] = []
 
         private enum CodingKeys: String, CodingKey { case name, c99name, path, sources, type, resources, moduleType = "module_type" }
+
+        struct DeclaredResource {
+            /// Relative to the directory of the target.
+            var path: String
+            /// SwiftPM leaves out what the target excludes from a directory that it processes, but copies all of one that it
+            /// copies.
+            var isProcessed: Bool
+        }
 
         /// Whether `@Snippet` finds code in it.
         var isSwiftModule: Bool { moduleType == "SwiftTarget" && !["test", "snippet"].contains(type) }
@@ -44,7 +52,13 @@ struct SwiftPackage {
             var exclude: [String]?
             var resources: [Resource]?
 
-            struct Resource: Decodable { var path: String }
+            struct Resource: Decodable {
+                var path: String
+                /// Such as `process`, with its options.
+                var rule: [String: Options]?
+
+                struct Options: Decodable { init(from decoder: any Decoder) {} }
+            }
         }
     }
 
@@ -68,7 +82,7 @@ struct SwiftPackage {
         targets = manifest.targets.compactMap { declared in
             guard var target = described.first(where: { $0.name == declared.name }) else { return nil }
             target.excluded = declared.exclude ?? []
-            target.declaredResources = declared.resources?.map(\.path) ?? []
+            target.declaredResources = declared.resources?.map { .init(path: $0.path, isProcessed: $0.rule?["process"] != nil) } ?? []
             return target
         }
         emptyTargets = manifest.targets.map(\.name).filter { name in !described.contains { $0.name == name } }

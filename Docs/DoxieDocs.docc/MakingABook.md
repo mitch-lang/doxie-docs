@@ -27,10 +27,11 @@ dxd book --epub --pdf
 ```
 
 This writes `book.epub` and `book.pdf` next to `book.md`. Both start with a table of contents. To choose other options, or
-another format, run Pandoc yourself in the `book` directory:
+another format, run Pandoc yourself in the `book` directory, and write the result outside it, as `dxd book` replaces only
+a directory with nothing but what it wrote:
 
 ```bash
-pandoc book.md --toc --lua-filter=book.lua --output book.docx
+pandoc book.md --toc --lua-filter=book.lua --output ../book.docx
 ```
 
 The filter `book.lua` puts in what Pandoc's Markdown cannot say: the number of a list inside a list item, which it always

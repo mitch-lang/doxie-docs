@@ -21,6 +21,8 @@ final class MarkdownRenderer {
     private var expanded: Set<String> = []
     /// How many links the text being written is in. Pandoc shows a link in a link as Markdown.
     private var linkDepth = 0
+    /// As on the website, whose tabs have IDs that headings after them cannot have.
+    private var tabNavigators = 0
     /// The delimiters of the styles around the text being written.
     private var styles: Set<String> = []
     private var listDepth = 0
@@ -228,8 +230,12 @@ extension MarkdownRenderer {
             // One after the other, and lists in two columns stay two.
             return blocks(row.columns.flatMap(\.content))
         case .tabs(let tabs):
+            tabNavigators += 1
             // A book cannot hide the content of the other tabs.
-            return Self.join(tabs.flatMap { ["**\(Self.escape($0.title))**", blocks($0.content)] })
+            return Self.join(tabs.enumerated().flatMap { index, tab in
+                _ = heading(0, "", anchor: "tabs-\(tabNavigators)-\(index + 1)", isWritten: false)
+                return ["**\(Self.escape(tab.title))**", blocks(tab.content)]
+            })
         case .links(let links):
             return self.links(links.items, style: links.style, keepsAll: true) ?? ""
         case .video(let video):

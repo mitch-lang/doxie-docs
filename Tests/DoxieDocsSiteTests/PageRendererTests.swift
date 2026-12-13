@@ -180,6 +180,9 @@ private func paragraph(_ text: String) -> String { #"{"type": "paragraph", "inli
 
     """)
     let tabs = #"{"type": "tabNavigator", "tabs": [{"title": "A & B", "content": [\#(paragraph("a"))]}, {"title": "C", "content": []}]}"#
+    // A heading after the tabs cannot have the ID of one, which the book knows too.
+    let afterTabs = #"{"type": "heading", "level": 2, "text": "tabs-1-1", "anchor": "tabs-1-1"}"#
+    #expect(try html(tabs + "," + afterTabs).hasSuffix("<h2 id=\"tabs-1-1-2\">tabs-1-1</h2>\n"))
     let result = try html(tabs + "," + tabs)
     #expect(result.hasPrefix("""
     <div class="tabs">

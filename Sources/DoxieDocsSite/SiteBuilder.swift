@@ -275,16 +275,16 @@ package struct SiteBuilder {
     }
 
     /// A directory whose files SwiftPM reads for a target, which `output` would be in: a resource that `Package.swift`
-    /// declares, also a directory, all of whose files SwiftPM takes, or else the directory of the target, unless it is the
-    /// whole package, or the target excludes that part of it.
+    /// declares, also a directory, all of whose files SwiftPM takes, unless it processes them and the target excludes that part
+    /// of it, or else the directory of the target, unless it is the whole package, or the target excludes that part of it.
     private func directoryOfTarget(reading output: URL, in package: SwiftPackage?) -> URL? {
         for target in package?.targets ?? [] {
             let directory = root.appending(target.path)
-            if let resource = target.declaredResources.map(directory.appending).first(where: { $0.contains(partOf: output) }) { return resource }
-            if !directory.contains(root), directory.contains(partOf: output),
-               !target.excluded.contains(where: { directory.appending($0).contains(partOf: output) }) {
-                return directory
+            let isExcluded = target.excluded.contains { directory.appending($0).contains(partOf: output) }
+            for resource in target.declaredResources where directory.appending(resource.path).contains(partOf: output) {
+                if !(resource.isProcessed && isExcluded) { return directory.appending(resource.path) }
             }
+            if !directory.contains(root), directory.contains(partOf: output), !isExcluded { return directory }
         }
         return nil
     }
