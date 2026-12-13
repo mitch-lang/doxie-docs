@@ -176,8 +176,8 @@ extension MarkdownRenderer {
         var chunks: [String] = []
         var previous: Block?
         for block in blocks {
-            // Otherwise, Markdown would make one list of two that follow each other.
-            if let previous, previous.listKind != nil, previous.listKind == block.listKind { chunks.append("<!-- -->") }
+            // Otherwise, Markdown would make one list of two that follow each other. Typst would too, without anything between.
+            if let previous, previous.listKind != nil, previous.listKind == block.listKind { chunks.append("```{=typst}\n#v(0pt)\n```") }
             chunks.append(self.block(block))
             previous = block
         }
@@ -620,12 +620,13 @@ extension MarkdownRenderer {
 
     /// Inline code, between more backticks than it contains in a row.
     static func code(_ code: String) -> String {
-        let code = code.replacing("\n", with: " ")
+        let code = String(code.map { $0.isNewline ? " " : $0 })
         if code.isEmpty { return "" }
         // Pandoc's Markdown reader would drop spaces at the ends, so the book's filter puts in the code from the span.
         if code.first!.isWhitespace || code.last!.isWhitespace {
             let encoded = code.addingPercentEncoding(withAllowedCharacters: letters) ?? ""
-            return "[\(Self.code(code.trimmingCharacters(in: .whitespaces)))]{code=\"\(encoded)\"}"
+            let trimmed = String(code.drop(while: \.isWhitespace).reversed().drop(while: \.isWhitespace).reversed())
+            return "[\(Self.code(trimmed))]{code=\"\(encoded)\"}"
         }
         let fence = String(repeating: "`", count: longestRun(of: "`", in: code) + 1)
         let space = code.hasPrefix("`") || code.hasSuffix("`") ? " " : ""

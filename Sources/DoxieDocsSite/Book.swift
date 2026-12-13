@@ -118,9 +118,12 @@ struct Book {
         // For the PDF: links look like links, and table cells are not justified, which leaves gaps between words.
         lines.append("linkcolor: \"#1a5fb4\"")
         // Pandoc puts a table into a figure, which stays on one page, so that the rows on the next pages would be drawn on
-        // top of each other.
+        // top of each other. Typst breaks lines of code only at spaces, so that a long word would leave the page. In a box,
+        // each character can start a line, and a copy of the code has no other characters.
         lines += ["header-includes: |", "  ```{=typst}", "  #show table.cell: set par(justify: false)",
-                  "  #show figure.where(kind: table): set block(breakable: true)", "  ```"]
+                  "  #show figure.where(kind: table): set block(breakable: true)",
+                  #"  #show raw.line: it => if it.text.contains(regex("\S{40,}")) { show regex("\S"): c => box(c.text); it } else { it }"#,
+                  "  ```"]
         if let cover = configuration.book.cover {
             // Moved into the book, a relative symbolic link would lead nowhere.
             let file = root.appending(cover).resolvingSymlinksInPath()

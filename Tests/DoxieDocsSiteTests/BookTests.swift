@@ -2,6 +2,9 @@ import DoxieDocsCore
 @testable import DoxieDocsSite
 import Foundation
 import Testing
+#if canImport(PDFKit)
+import PDFKit
+#endif
 
 // These tests build documentation with the installed DocC. Pandoc and Mermaid's tool are scripts that do what the real ones
 // do with the files, except in the tests at the end, which need the real ones.
@@ -81,7 +84,7 @@ private func brokenLinks(in markdown: String) -> [String] {
     #expect(try text(book.appendingPathComponent("book.css")).contains("@media (prefers-color-scheme: dark)"))
 
     let markdown = try text(book.appendingPathComponent("book.md"))
-    #expect(markdown.hasPrefix("---\ntitle: \"The \\\\<Book>\"\nlang: en\ncss: book.css\nlinkcolor: \"#1a5fb4\"\nheader-includes: |\n  ```{=typst}\n  #show table.cell: set par(justify: false)\n  #show figure.where(kind: table): set block(breakable: true)\n  ```\n---\n\n# The Guide {#guide}\n"))
+    #expect(markdown.hasPrefix("---\ntitle: \"The \\\\<Book>\"\nlang: en\ncss: book.css\nlinkcolor: \"#1a5fb4\"\nheader-includes: |\n  ```{=typst}\n  #show table.cell: set par(justify: false)\n  #show figure.where(kind: table): set block(breakable: true)\n  #show raw.line: it => if it.text.contains(regex(\"\\S{40,}\")) { show regex(\"\\S\"): c => box(c.text); it } else { it }\n  ```\n---\n\n# The Guide {#guide}\n"))
     // The order of the topic groups.
     #expect(markdown.matches(of: /\n# (.+) \{#/).map(\.1) == ["The Guide", "Middle \\& more", "Deep"])
     #expect(brokenLinks(in: markdown) == [])
@@ -234,7 +237,7 @@ func booksOutsideTheDocumentation(output: String) throws {
     let yaml = "book:\n  title: \"1. Book\"\n  author: A \"B\" C\n  cover: cover.PNG\ndocs:\n  - catalog: Guide.docc\n"
     #expect(try buildBook(root, yaml).pages == 3)
     let markdown = try text(root.appendingPathComponent("book/book.md"))
-    #expect(markdown.hasPrefix("---\ntitle: \"1\\\\. Book\"\nauthor: \"A \\\"B\\\" C\"\nlang: en\ncss: book.css\nlinkcolor: \"#1a5fb4\"\nheader-includes: |\n  ```{=typst}\n  #show table.cell: set par(justify: false)\n  #show figure.where(kind: table): set block(breakable: true)\n  ```\ncover-image: \"cover.png\"\n---\n"))
+    #expect(markdown.hasPrefix("---\ntitle: \"1\\\\. Book\"\nauthor: \"A \\\"B\\\" C\"\nlang: en\ncss: book.css\nlinkcolor: \"#1a5fb4\"\nheader-includes: |\n  ```{=typst}\n  #show table.cell: set par(justify: false)\n  #show figure.where(kind: table): set block(breakable: true)\n  #show raw.line: it => if it.text.contains(regex(\"\\S{40,}\")) { show regex(\"\\S\"): c => box(c.text); it } else { it }\n  ```\ncover-image: \"cover.png\"\n---\n"))
     #expect(try text(root.appendingPathComponent("book/cover.png")) == "picture")
 
     // Moved into the book, a relative symbolic link would lead nowhere.
@@ -402,7 +405,7 @@ func epub() throws {
 /// code.
 @Test(.enabled(if: hasPandoc, "Pandoc is not installed"))
 func numbersAndSpaces() throws {
-    let deep = "# Deep\n\nFar down.\n\n- a\n\n  3. c\n  4. d\n\n- b\n\n  3. ```\n     x\n     ```\n\n- e\n\n  1. f\n\n- g\n\n  1. h\n\n  7) i\n\nCode: ` foo`, `a  ` and ` \"\\`.\n"
+    let deep = "# Deep\n\nFar down.\n\n- a\n\n  3. c\n  4. d\n\n- b\n\n  3. ```\n     x\n     ```\n\n- e\n\n  1. f\n\n- g\n\n  1. h\n\n  7) i\n\n1. j\n2. k\n\n1) l\n\nCode: ` foo`, `a  ` and ` \"\\`.\n"
     let root = try guideWithoutDiagrams(["Guide.docc/Deep.md": deep])
     #expect(try buildBook(root, path: path, strict: false).errors == [])
     let book = root.appendingPathComponent("book")
@@ -428,11 +431,33 @@ func numbersAndSpaces() throws {
         object.values.forEach(visit)
     }
     visit(json)
-    #expect(starts == [3, 3, 1, 1, 7])
+    #expect(starts == [3, 3, 1, 1, 7, 1, 1])
     #expect(codes.filter { $0.first == " " || $0.last == " " } == [" foo", "a  ", #" "\"#])
     #expect(spans.isEmpty)
+    // Typst would make one list of two, without anything between.
+    #expect(try convert("typst").contains("+ k\n\n#v(0pt)\n+ l"))
     // Nothing is left of the span in the first item of a list that starts with code.
     #expect(try convert("html").contains("<ol start=\"3\" type=\"1\">\n<li><pre><code>x</code></pre></li>"))
+}
+
+/// Typst breaks lines of code only at spaces, so that a long word would leave the page.
+@Test(.enabled(if: hasPandoc && hasTypst, "Pandoc or Typst is not installed"))
+func longWordsInCode() throws {
+    #if canImport(PDFKit)
+    let word = String(repeating: "x", count: 150)
+    let root = try guideWithoutDiagrams(["Guide.docc/Deep.md": "# Deep\n\nCode.\n\n```swift\nlet s = \"\(word)\"\n```\n\nIn a line: `\(word)`.\n"])
+    #expect(try buildBook(root, options: .init(pdf: true), path: path, strict: false).errors == [])
+    let document = try #require(PDFDocument(url: root.appendingPathComponent("book/book.pdf")))
+    var outside = 0
+    for index in 0..<document.pageCount {
+        let page = try #require(document.page(at: index))
+        let width = page.bounds(for: .mediaBox).maxX
+        outside += (0..<page.numberOfCharacters).filter { page.characterBounds(at: $0).maxX > width }.count
+    }
+    #expect(outside == 0)
+    // A copy of the code has no other characters.
+    #expect(document.string?.replacing("\n", with: "").contains(word) == true)
+    #endif
 }
 
 /// Pandoc puts a table into a figure, which Typst keeps on one page, unless the book says otherwise. The rows on the next pages

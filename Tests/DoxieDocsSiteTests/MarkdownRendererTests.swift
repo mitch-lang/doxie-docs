@@ -209,7 +209,7 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
 
         """)
         // Otherwise, they would become one list.
-        #expect(try markdown(list("orderedList", [paragraph("a")]) + ", " + list("orderedList", [paragraph("b")])) == "1.  a\n\n<!-- -->\n\n1.  b\n")
+        #expect(try markdown(list("orderedList", [paragraph("a")]) + ", " + list("orderedList", [paragraph("b")])) == "1.  a\n\n```{=typst}\n#v(0pt)\n```\n\n1.  b\n")
         #expect(try markdown(list("orderedList", [paragraph("a")]) + ", " + list("unorderedList", [paragraph("b")])) == "1.  a\n\n-   b\n")
 
         let term = #"{"term": {"inlineContent": [{"type": "text", "text": "- a"}]}, "definition": {"content": [\#(paragraph("b")), \#(paragraph("c"))]}}"#
@@ -225,7 +225,9 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
 
             1.  b
 
-            <!-- -->
+            ```{=typst}
+            #v(0pt)
+            ```
 
             1.  []{start="7"}c
 
@@ -446,6 +448,10 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(MarkdownRenderer.code("<\"\\> ") == #"[`<"\>`]{code="%3C%22%5C%3E%20"}"#)
         #expect(MarkdownRenderer.code("  ") == #"[]{code="%20%20"}"#)
         #expect(MarkdownRenderer.code("a b") == "`a b`")
+        // Other spaces, and lines, which code in a paragraph cannot have.
+        #expect(MarkdownRenderer.code("a\r") == #"[`a`]{code="a%20"}"#)
+        #expect(MarkdownRenderer.code("\u{2029}b\r\nc") == #"[`b c`]{code="%20b%20c"}"#)
+        #expect(MarkdownRenderer.code("\u{A0}d") == #"[`d`]{code="%C2%A0d"}"#)
     }
 
     @Test func anchors() throws {
