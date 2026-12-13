@@ -201,16 +201,19 @@ package struct SiteBuilder {
         // Such as the file of a snippet that a build reads and then would delete, or code of a target or module in an earlier book.
         let shown = filesShown(with: package).filter { FileManager.default.fileExists(atPath: $0.path) }
         let (modules, files) = modules(in: package)
-        let code = (package?.targets ?? []).flatMap { target in target.sources.map { root.appending(target.path).appendingPathComponent($0) } }
-            + modules.flatMap { module, directory in
+        let code = (package?.targets ?? []).flatMap { target in
+            target.sources.map { root.appending(target.path).appendingPathComponent($0) } + (target.resources ?? []).map { root.appending($0.path) }
+        } + modules.flatMap { module, directory in
                 files[module]?.map(root.appending) ?? contents(of: root.appending(directory)).files.filter { $0.pathExtension == "swift" }
             }
         // Also a symbolic link on the way to the input, which would lead nowhere then. Inputs share directories, and a large
         // package has many files, so each path is resolved once.
         let deleted = output.standardizedFileURL.resolvedComponents
         var checked: Set<String> = []
+        // DocC and the templates follow symbolic links in a catalog or the theme, which can lead into an earlier book.
+        let authored = (catalogs(with: package) + [configuration.theme.customDirectory.map(root.appending)].compactMap { $0 }).flatMap(Self.entries)
         let named: [URL] = [root] + inputs + [configurationFile].compactMap { $0 }
-        let all: [URL] = named + sources(of: package) + catalogs(with: package) + shown + code
+        let all: [URL] = named + sources(of: package) + catalogs(with: package) + shown + code + authored
         for input in all where input.standardizedFileURL.withDirectories.contains(where: { url in
             checked.insert(url.path).inserted && url.resolvedComponents.starts(with: deleted)
         }) {
@@ -230,6 +233,11 @@ package struct SiteBuilder {
         guard Self.canReplace(output) else {
             throw DoxieDocsError("\(output.path) already exists, and dxd did not create it; choose another directory, or delete it")
         }
+    }
+
+    /// Everything in `directory`, also symbolic links, which it does not follow.
+    private static func entries(of directory: URL) -> [URL] {
+        FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
     }
 
     /// Whether `directory` is missing, empty, or one that dxd made.

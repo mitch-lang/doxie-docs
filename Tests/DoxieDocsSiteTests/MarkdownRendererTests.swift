@@ -20,11 +20,12 @@ private func chapter(
     """
     let node = try JSONDecoder().decode(RenderNode.self, from: Data(json.utf8))
     let book = try book ?? DoxieDocsSiteTests.book()
-    // All files are in the archive, except those named `missing`, and those of another archive, which are on the website. In
-    // `documentation` are pages, and a file of the theme.
-    let siteFile = { (path: String) in
-        path.contains("missing") || path.hasPrefix("documentation") && path != "documentation/reference.pdf"
-            ? nil : URL(fileURLWithPath: "/archive").appendingPathComponent(path)
+    // The archive has all files in its folders, except those named `missing`, and those of another archive, which are on the
+    // website. The theme has two files.
+    let siteFile = { (path: String) -> URL? in
+        let isInFolder = ["images", "videos", "downloads"].contains(path.prefix { $0 != "/" })
+        let isOfTheme = ["documentation/reference.pdf", "guide.pdf"].contains(path)
+        return !path.contains("missing") && (isInFolder || isOfTheme) ? URL(fileURLWithPath: "/archive").appendingPathComponent(path) : nil
     }
     let archiveFile = { (path: String) in path.contains("/Other/") ? nil : siteFile(path) }
     let renderer = MarkdownRenderer(path: "/documentation/kit/page", node: node, book: book, archiveFile: archiveFile, siteFile: siteFile) {
@@ -443,6 +444,10 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         // Pandoc would read two pieces of code that follow each other as one, with two backticks in it.
         let code = #"{"type": "paragraph", "inlineContent": [{"type": "codeVoice", "code": "Type"}, {"type": "codeVoice", "code": ".member"}]}"#
         #expect(try markdown(code) == "`Type`[]{}`.member`\n")
+        // Emphasis too, which would be text, or one.
+        func styled(_ type: String, _ text: String) -> String { #"{"type": "\#(type)", "inlineContent": [{"type": "text", "text": "\#(text)"}]}"# }
+        let emphasis = #"{"type": "paragraph", "inlineContent": [\#(styled("emphasis", "a")), \#(styled("emphasis", "b")), \#(styled("strong", "c")), \#(styled("strong", "d")), \#(styled("strikethrough", "e")), \#(styled("strikethrough", "f"))]}"#
+        #expect(try markdown(emphasis) == "*a*[]{}*b*[]{}**c**[]{}**d**~~e~~[]{}~~f~~\n")
         // Such as a link to a symbol that is neither in the book nor on the website.
         let linked = #"{"type": "paragraph", "inlineContent": [{"type": "reference", "identifier": "s", "isActive": true, "overridingTitleInlineContent": [{"type": "codeVoice", "code": "Type"}]}, {"type": "codeVoice", "code": ".member"}]}"#
         #expect(try markdown(linked, references: symbol) == "`Type`[]{}`.member`\n")
@@ -454,8 +459,14 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(try markdown(link("w"), references: web("../other/"), book: site()) == "[x](#kit-other)\n")
         #expect(try markdown(link("w"), references: web("/documentation/kit#Top"), book: site()) == "[x](#kit)\n")
         #expect(try markdown(link("w"), references: web("/documentation/kit/symbol"), book: site()) == "[x](https://example.org/kit/documentation/kit/symbol/)\n")
-        // The theme of the website can have files there.
+        // The theme of the website can have files there, and elsewhere.
         #expect(try markdown(link("w"), references: web("/documentation/reference.pdf"), book: site()) == "[x](https://example.org/kit/documentation/reference.pdf)\n")
+        #expect(try markdown(link("w"), references: web("/guide.pdf"), book: site()) == "[x](https://example.org/kit/guide.pdf)\n")
+        // The website writes some files itself.
+        #expect(try markdown(link("w"), references: web("/sitemap.xml"), book: site()) == "[x](https://example.org/kit/sitemap.xml)\n")
+        let unknown = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(link("w"))]}]"#, references: web("/missing.pdf"), book: site())
+        #expect(unknown.markdown.hasSuffix("\nx\n"))
+        #expect(unknown.renderer.warnings == ["the website has no file missing.pdf for the link to '/missing.pdf'"])
         #expect(try markdown(link("w"), references: web("/documentation/kit/symbol?view=source#a%20b"), book: site())
             == "[x](https://example.org/kit/documentation/kit/symbol/?view=source#a-b)\n")
         #expect(try markdown(link("w"), references: web("/downloads/a.zip?b#c"), book: site()) == "[x](https://example.org/kit/downloads/a.zip?b#c)\n")

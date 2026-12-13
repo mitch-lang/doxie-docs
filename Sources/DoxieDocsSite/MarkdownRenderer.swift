@@ -480,7 +480,8 @@ extension MarkdownRenderer {
     static func joinInline(_ parts: [String]) -> String {
         var text = ""
         for part in parts {
-            if text.hasSuffix("`"), part.hasPrefix("`") { text += "[]{}" }
+            // Otherwise, Pandoc would read `*a**b*` as text, and `**a****b**` as one.
+            if let last = text.last, "`*_~^".contains(last), part.first == last { text += "[]{}" }
             text += part
         }
         return text
@@ -598,7 +599,13 @@ extension MarkdownRenderer {
             return nil
         }
         // The website copies these from the archive.
-        if ["images", "videos", "downloads"].contains(link.file.prefix { $0 != "/" }), !isAvailable(link.file, inBook: false) { return nil }
+        if ["images", "videos", "downloads"].contains(link.file.prefix { $0 != "/" }) {
+            if !isAvailable(link.file, inBook: false) { return nil }
+        } else if siteFile(link.file) == nil, !book.isWrittenBySite(link.file) {
+            // Nor from the theme, nor of the website itself.
+            warn("the website has no file \(link.file) for the link to '\(url)'")
+            return nil
+        }
         let suffix = url.drop { $0 != "?" && $0 != "#" }
         return book.address(ofFile: link.file).map { $0 + suffix }
     }

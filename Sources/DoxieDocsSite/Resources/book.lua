@@ -15,12 +15,14 @@ function OrderedList(list)
   end
 end
 
--- Pandoc's Markdown reader drops the spaces at the ends of code. The span has the code with percent encoding.
+-- Pandoc's Markdown reader drops the spaces at the ends of code. The span has the code with percent encoding. An empty span
+-- keeps two pieces of code or emphasis apart, which Pandoc would read as one.
 function Span(span)
   local code = span.attributes.code
   if code then
     return pandoc.Code((code:gsub("%%(%x%x)", function(hex) return string.char(tonumber(hex, 16)) end)))
   end
+  if #span.content == 0 and span.identifier == "" and #span.classes == 0 and #span.attributes == 0 then return {} end
 end
 
 -- Typst takes the language of code only up to a character other than a letter, a digit, - or _, and the rest as code, as

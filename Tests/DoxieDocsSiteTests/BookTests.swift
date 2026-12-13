@@ -183,6 +183,34 @@ func booksOutsideTheDocumentation(output: String) throws {
     #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("book/art.png").path))
 }
 
+/// DocC follows a symbolic link in a catalog, which can lead into an earlier book.
+@Test func booksDoNotReplaceLinksInCatalogs() throws {
+    let root = try directory(guide([
+        "book/.doxiedocs": "dxd created this directory, and replaces it with each build.\n",
+        "book/Chapter.md": "# Chapter\n\nThe only copy.\n",
+    ]))
+    try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("Guide.docc/Chapter.md").path, withDestinationPath: "../book/Chapter.md")
+    let error = #expect(throws: (any Error).self) { try buildBook(root, path: tools([:]), strict: false) }
+    #expect("\(try #require(error))".contains(/would delete \S*\/Guide\.docc\/Chapter\.md;/))
+    #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("book/Chapter.md").path))
+}
+
+/// SwiftPM copies or processes the resources of a target, which can be in an earlier book in its directory.
+@Test func booksDoNotReplaceResources() throws {
+    let root = try directory(guide([
+        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [.target(name: \"Kit\", resources: [.copy(\"book/data.json\")])])\n",
+        "Sources/Kit/Kit.swift": "public struct Box {}\n",
+        "Sources/Kit/book/.doxiedocs": "dxd created this directory, and replaces it with each build.\n",
+        "Sources/Kit/book/data.json": "{}\n",
+    ]))
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n  - target: Kit\n  - catalog: Guide.docc\n"))
+    let error = #expect(throws: (any Error).self) {
+        try builder.buildBook(to: root.appendingPathComponent("Sources/Kit/book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
+    }
+    #expect("\(try #require(error))".contains(/would delete \S*\/Sources\/Kit\/book\/data\.json;/))
+    #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("Sources/Kit/book/data.json").path))
+}
+
 /// The configuration can be a symbolic link too.
 @Test func booksDoNotReplaceTheConfiguration() throws {
     let root = try directory(guide([
@@ -514,7 +542,7 @@ func epub() throws {
 /// code.
 @Test(.enabled(if: hasPandoc, "Pandoc is not installed"))
 func numbersAndSpaces() throws {
-    let deep = "# Deep\n\nFar down.\n\n- a\n\n  3. c\n  4. d\n\n- b\n\n  3. ```\n     x\n     ```\n\n- e\n\n  1. f\n\n- g\n\n  1. h\n\n  7) i\n\n1. j\n2. k\n\n1) l\n\nCode: ` foo`, `a  ` and ` \"\\`.\n"
+    let deep = "# Deep\n\nFar down.\n\n- a\n\n  3. c\n  4. d\n\n- b\n\n  3. ```\n     x\n     ```\n\n- e\n\n  1. f\n\n- g\n\n  1. h\n\n  7) i\n\n1. j\n2. k\n\n1) l\n\nStyles: _red_*blue* and __bold__**more**.\n\nCode: ` foo`, `a  ` and ` \"\\`.\n"
     let root = try guideWithoutDiagrams(["Guide.docc/Deep.md": deep])
     #expect(try buildBook(root, path: path, strict: false).errors == [])
     let book = root.appendingPathComponent("book")
@@ -527,6 +555,7 @@ func numbersAndSpaces() throws {
     var starts: [Int] = []
     var codes: [String] = []
     var spans: [Any] = []
+    var styles: [String] = []
     func visit(_ node: Any) {
         if let list = node as? [Any] { list.forEach(visit) }
         guard let object = node as? [String: Any] else { return }
@@ -535,6 +564,7 @@ func numbersAndSpaces() throws {
         case "OrderedList": starts.append((content![0] as! [Any])[0] as! Int)
         case "Code": codes.append(content![1] as! String)
         case "Span": spans.append(object)
+        case "Emph", "Strong": styles.append(object["t"] as! String)
         default: break
         }
         object.values.forEach(visit)
@@ -543,6 +573,8 @@ func numbersAndSpaces() throws {
     #expect(starts == [3, 3, 1, 1, 7, 1, 1])
     #expect(codes.filter { $0.first == " " || $0.last == " " } == [" foo", "a  ", #" "\"#])
     #expect(spans.isEmpty)
+    // Emphasis that follows emphasis stays apart, with nothing in between.
+    #expect(styles == ["Emph", "Emph", "Strong", "Strong"])
     // Typst would make one list of two, without anything between.
     #expect(try convert("typst").contains("+ k\n\n#v(0pt)\n+ l"))
     // Nothing is left of the span in the first item of a list that starts with code.

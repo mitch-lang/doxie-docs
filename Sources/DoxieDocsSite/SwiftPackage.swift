@@ -15,10 +15,15 @@ struct SwiftPackage {
         /// `SwiftTarget` if it contains Swift code.
         var moduleType: String
 
+        /// The files and directories that the target copies or processes, with their full paths.
+        var resources: [Resource]?
+
+        struct Resource: Decodable { var path: String }
+
         /// What does not belong to the target, relative to `path`.
         var excluded: [String] = []
 
-        private enum CodingKeys: String, CodingKey { case name, c99name, path, sources, type, moduleType = "module_type" }
+        private enum CodingKeys: String, CodingKey { case name, c99name, path, sources, type, resources, moduleType = "module_type" }
 
         /// Whether `@Snippet` finds code in it.
         var isSwiftModule: Bool { moduleType == "SwiftTarget" && !["test", "snippet"].contains(type) }
