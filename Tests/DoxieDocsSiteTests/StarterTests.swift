@@ -58,7 +58,7 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     try git("init", "--quiet", "--initial-branch=trunk", in: root)
     try git("remote", "add", "origin", "git@github.com:Acme/Kit.git", in: root)
     #expect(try Starter(root: root).create() == [".gitignore", Starter.workflowFile, "doxie.yml"])
-    #expect(try text(root.appendingPathComponent(Starter.workflowFile)) == Starter.workflow(branch: "trunk"))
+    #expect(try text(root.appendingPathComponent(Starter.workflowFile)) == Starter.workflow(branch: "trunk", buildsTargets: false))
     #expect(try text(root.appendingPathComponent(".gitignore")) == ".build/\n/site/\nDoxieDocs.symbols.json\n")
     #expect(try Configuration(contentsOf: root.appendingPathComponent("doxie.yml")).siteURL == "https://acme.github.io/Kit/")
 
@@ -109,6 +109,9 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
 @Test func workflowForGitHubPages() throws {
     let workflow = Starter.workflow(branch: "main")
     #expect(workflow.contains("    branches: [\"main\"]\n") && workflow.contains("      - uses: mitch-lang/doxie-docs@\(doxieDocsVersion)\n"))
+    // Only a target has to compile, which can need macOS.
+    #expect(workflow.contains("    runs-on: macos-latest\n"))
+    #expect(Starter.workflow(branch: "main", buildsTargets: false).contains("    runs-on: ubuntu-latest\n"))
     #expect(Starter.workflow(branch: "a: b").contains("    branches: [\"a: b\"]\n"))
     // Git allows characters that GitHub reads as a pattern. In YAML, each backslash is written twice.
     #expect(Starter.workflow(branch: "!docs").contains("    branches: [\"\\\\!docs\"]\n"))
@@ -187,7 +190,7 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     try git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master", in: root)
     #expect(Starter(root: root).branch == "master")
     _ = try Starter(root: root).create()
-    #expect(try text(root.appendingPathComponent(Starter.workflowFile)) == Starter.workflow(branch: "master"))
+    #expect(try text(root.appendingPathComponent(Starter.workflowFile)) == Starter.workflow(branch: "master", buildsTargets: false))
 }
 
 /// A symbolic link could lead to another project.
