@@ -827,7 +827,7 @@ func numbersAndSpaces() throws {
     // Emphasis that follows emphasis stays apart, with nothing in between.
     #expect(styles == ["Emph", "Emph", "Strong", "Strong"])
     // Typst would make one list of two, without anything between.
-    #expect(try convert("typst").contains("+ k\n\n#v(0pt)\n+ l"))
+    #expect(try convert("typst").contains("+ k\n\n#v(0pt)\n#set enum(start: 1)\n+ l"))
     // Not the caption of the table.
     let html = try convert("html")
     #expect(html.contains("<dt>Alone</dt>\n<dd>\n<p>The definition.</p>"))
@@ -854,6 +854,18 @@ func languagesOfCode() throws {
     // Other formats keep the language, which Pandoc colors.
     try run([executable("pandoc", path: path)!.path, "book.md", "--from=markdown", "--lua-filter=book.lua", "--to=html", "--output=book.html"], in: book, log: .standardError)
     #expect(try text(book.appendingPathComponent("book.html")).contains(#"class="sourceCode objective-c++"><code class="sourceCode objectivecpp">"#))
+}
+
+/// A list inside a list that does not start at 1 starts at 1 in Typst too, and one after it where it should.
+@Test(.enabled(if: hasPandoc && hasTypst, "Pandoc or Typst is not installed"))
+func numbersOfListsInLists() throws {
+    let deep = "# Deep\n\nLists.\n\n3. a\n\n   1. b\n   2. c\n\n4. d\n\n   - e\n\n     1. f\n\n   7. g\n\n      1. h\n\nAfter.\n\n1. i\n"
+    let root = try guideWithoutDiagrams(["Guide.docc/Deep.md": deep])
+    #expect(try buildBook(root, path: path, strict: false).errors == [])
+    let book = root.appendingPathComponent("book")
+    try run([executable("pandoc", path: path)!.path, "book.md", "--from=markdown", "--lua-filter=book.lua", "--to=typst", "--output=book.typ"], in: book, log: .standardError)
+    let json = try output(of: [executable("typst", path: path)!.path, "eval", "query(enum).map(e => e.start)", "--in", "book.typ", "--format", "json"], in: book, log: .standardError)
+    #expect(try JSONDecoder().decode([Int].self, from: Data(json.utf8)) == [3, 1, 1, 7, 1, 1])
 }
 
 /// Typst breaks lines of code only at spaces, so that a long word would leave the page.

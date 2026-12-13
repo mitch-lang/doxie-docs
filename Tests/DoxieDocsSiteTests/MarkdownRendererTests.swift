@@ -22,12 +22,15 @@ private func chapter(
     let book = try book ?? DoxieDocsSiteTests.book()
     // The archive has all files in its folders, except those named `missing`, and those of another archive, which are on the
     // website. The theme has two files.
-    let siteFile = { (path: String) -> URL? in
+    let siteFile = { (path: String) -> SourceFile? in
         let isInFolder = ["images", "videos", "downloads"].contains(path.prefix { $0 != "/" }) && path.split(separator: "/").last?.contains(".") == true
             && !path.hasSuffix("/index.html")
         let isOfTheme = ["documentation/reference.pdf", "documentation/examples/index.html", "guide.pdf", "examples/index.html", "downloads/examples/index.html"]
             .contains(path)
-        return !path.contains("missing") && (isInFolder || isOfTheme) ? URL(fileURLWithPath: "/archive").appendingPathComponent(path) : nil
+        // On Linux, the archive can spell a name in another Unicode form.
+        if path == "images/caf\u{E9}.png" { return SourceFile(path: "images/cafe\u{301}.png", file: URL(fileURLWithPath: "/archive/images/cafe\u{301}.png")) }
+        guard !path.contains("missing"), isInFolder || isOfTheme else { return nil }
+        return SourceFile(path: path, file: URL(fileURLWithPath: "/archive").appendingPathComponent(path))
     }
     let archiveFile = { (path: String) in path.contains("/Other/") ? nil : siteFile(path) }
     let renderer = MarkdownRenderer(path: "/documentation/kit/page", node: node, book: book, archiveFile: archiveFile, siteFile: siteFile) {
@@ -358,6 +361,12 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
             == "a ![](images/a.png)\n")
         // Pandoc would download it.
         #expect(try markdown(alone, references: media("image", ("https://example.com/a.png", "1x"))) == "[https://example.com/a.png](https://example.com/a.png)\n")
+        // The book copies a file with the name that it has in the archive, which a link can spell in another Unicode form.
+        let spelled = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(alone)]}]"#, references: media("image", ("/images/caf\u{E9}.png", "1x")))
+        #expect(spelled.markdown.hasSuffix("![](images/cafe%CC%81.png)\\ \n"))
+        #expect(spelled.renderer.files.map { Array($0.utf8) } == [Array("images/cafe\u{301}.png".utf8)])
+        let found = SourceFile("images/caf\u{E9}.png", in: ["images/cafe\u{301}.png": URL(fileURLWithPath: "/archive/images/cafe\u{301}.png")])
+        #expect(found.map { Array($0.path.utf8) } == Array("images/cafe\u{301}.png".utf8))
         // Without the image, its description is a paragraph, which should not start another block.
         for (alt, text) in [("# Architecture", "\\# Architecture"), ("1. Diagram", "1\\. Diagram")] {
             let missing = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(alone)]}]"#,

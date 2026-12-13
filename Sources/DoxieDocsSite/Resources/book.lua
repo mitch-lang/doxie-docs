@@ -2,17 +2,24 @@
 -- cannot read.
 
 -- Pandoc's Markdown reader starts a list inside a list item at 1.
-function OrderedList(list)
+local function start(list)
   local first = list.content[1] and list.content[1][1]
-  if not (first and first.content) then return nil end
+  if not (first and first.content) then return end
   for index, inline in ipairs(first.content) do
     if inline.t == "Span" and inline.attributes.start and #inline.content == 0 then
       list.start = tonumber(inline.attributes.start)
       first.content:remove(index)
       if #first.content == 0 then list.content[1]:remove(1) end
-      return list
+      return
     end
   end
+end
+
+-- Pandoc tells Typst where a list starts only if not at 1, and a list inside it would start there too.
+function OrderedList(list)
+  start(list)
+  if FORMAT == "typst" and list.start == 1 then return { pandoc.RawBlock("typst", "#set enum(start: 1)"), list } end
+  return list
 end
 
 -- Pandoc's Markdown reader drops the spaces at the ends of code. The span has the code with percent encoding. An empty span

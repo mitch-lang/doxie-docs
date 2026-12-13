@@ -8,8 +8,8 @@ final class MarkdownRenderer {
     private let path: String
     private let node: RenderNode
     private let book: BookIndex
-    private let archiveFile: (String) -> URL?
-    private let siteFile: (String) -> URL?
+    private let archiveFile: (String) -> SourceFile?
+    private let siteFile: (String) -> SourceFile?
     private let findLink: (String) -> Reference?
 
     /// The images that this page shows, relative to its archive. The book has them at the same place.
@@ -28,10 +28,13 @@ final class MarkdownRenderer {
     /// - Parameters:
     ///   - archiveFile: The file in the archive at a path such as `images/a.png`, if it is there.
     ///   - siteFile: The file at such a path on the website, which contains those of all archives.
+    ///
+    ///   Linux tells apart names that differ only in how their letters are encoded, which are the same to `String`. Each file
+    ///   has the path that the book and the website copy it to.
     ///   - findLink: Looks for a link to another website on the other pages. DocC leaves out the URL and the text of a link in
     ///     the first paragraph of an article, but includes them in the pages that show this paragraph as a summary.
     init(
-        path: String, node: RenderNode, book: BookIndex, archiveFile: @escaping (String) -> URL?, siteFile: @escaping (String) -> URL?,
+        path: String, node: RenderNode, book: BookIndex, archiveFile: @escaping (String) -> SourceFile?, siteFile: @escaping (String) -> SourceFile?,
         findLink: @escaping (String) -> Reference?
     ) {
         self.path = path
@@ -489,9 +492,10 @@ extension MarkdownRenderer {
             warn("the file '\(file)' is left out, because its path could lead outside the documentation")
             return nil
         }
-        guard isAvailable(file, inBook: copy) else { return nil }
-        if copy { files.insert(file) }
-        return file
+        // With the name that the book and the website copy it to, which a link can spell in another Unicode form.
+        guard isAvailable(file, inBook: copy), let name = (copy ? archiveFile(file) : siteFile(file))?.path else { return nil }
+        if copy { files.insert(name) }
+        return name
     }
 
     /// Whether the archive has a file for the book, or any archive has one for the website, with a warning if not.
@@ -500,7 +504,7 @@ extension MarkdownRenderer {
             warn("the file \(file) is missing")
             return false
         }
-        if original.isSymbolicLink {
+        if original.file.isSymbolicLink {
             warn("\(file) is a symbolic link, which is left out; replace it with the file itself")
             return false
         }
@@ -682,7 +686,7 @@ extension MarkdownRenderer {
         var suffix = url.drop { $0 != "?" && $0 != "#" }
         // As on the website, a page of the theme or an archive should have the heading, unless the link is to its top.
         if let anchor = link.anchor, !anchor.isEmpty, anchor.lowercased() != "top", [".html", ".htm"].contains(where: target.lowercased().hasSuffix),
-           let file = siteFile(target), let html = try? Data(contentsOf: file), !HTMLScanner(html).ids.contains(anchor) {
+           let file = siteFile(target)?.file, let html = try? Data(contentsOf: file), !HTMLScanner(html).ids.contains(anchor) {
             warn("there is no heading '\(anchor)' on /\(target)")
             suffix = suffix.prefix { $0 != "#" }
         }

@@ -87,7 +87,7 @@ struct Book {
             let available = archiveFiles[archive.url]!
             let node = try decode(RenderNode.self, from: archive.pages[path]!)
             let renderer = MarkdownRenderer(
-                path: path, node: node, book: index, archiveFile: { available[$0] }, siteFile: { siteFiles[$0] }
+                path: path, node: node, book: index, archiveFile: { SourceFile($0, in: available) }, siteFile: { SourceFile($0, in: siteFiles) }
             ) { externalLinks[$0] }
             text += "\n" + renderer.render()
             result.warnings += renderer.warnings.map { "\(path): \($0)" }
@@ -458,5 +458,19 @@ struct DiagramTool {
                 try FileManager.default.moveItem(at: picture, to: directory.appendingPathComponent("diagram-\(number)\(suffix).png"))
             }
         }
+    }
+}
+
+/// A file that the book shows or links to, and where the book and the website copy it.
+struct SourceFile {
+    var path: String
+    var file: URL
+}
+
+extension SourceFile {
+    /// The file at `path`, with the path as `files` has it, which can be in another Unicode form.
+    init?(_ path: String, in files: [String: URL]) {
+        guard let index = files.index(forKey: path) else { return nil }
+        (self.path, file) = (files[index].key, files[index].value)
     }
 }
