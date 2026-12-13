@@ -22,7 +22,7 @@ Runs on macOS 13 or later, and on Linux. Showing code needs DocC from Swift 6.2.
 
 | `path` | Shows |
 |---|---|
-| `SessionManager.restoreSession()` | A whole declaration, without its documentation comment |
+| `SessionManager.restoreSession()` | A whole declaration. With its documentation comment only if [`doxie.yml` says so](Docs/DoxieDocs.docc/ShowingCode.md#show-documentation-comments-without-access-levels) |
 | `SessionManager.restoreSession()#body` | Only the body |
 | `SessionManager.restoreSession()#signature` | Only the signature |
 | `Sources/Auth/SessionManager.swift#sign-in` | A region between `// snippet.sign-in` and `// snippet.end` |

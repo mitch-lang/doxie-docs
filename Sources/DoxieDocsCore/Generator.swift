@@ -13,6 +13,8 @@ package final class Generator {
     private let links: SourceLinks?
     private let style: SnippetStyle
     private lazy var index = Result { () throws(DoxieDocsError) in try SymbolIndex(modules: modules, sources: sources, root: root) }
+    /// Like the index, the files that articles show are read once.
+    private var files: [URL: FileLines] = [:]
 
     /// - Parameters:
     ///   - root: The directory that file paths in articles are relative to.
@@ -135,7 +137,10 @@ package final class Generator {
         case .file(let path, let selection):
             // It would contain itself, and grow each time.
             if root.appendingPathComponent(path).lastPathComponent == Self.outputName { throw DoxieDocsError("dxd generates '\(path)', so an article cannot show it") }
-            return try Excerpt(of: selection, in: root.appendingPathComponent(path), path: path, style: style)
+            let url = root.appendingPathComponent(path)
+            let key = url.standardizedFileURL
+            if files[key] == nil { files[key] = try Excerpt.lines(of: url, path: path, style: style) }
+            return try Excerpt(of: selection, in: files[key]!, file: url, path: path)
         }
     }
 

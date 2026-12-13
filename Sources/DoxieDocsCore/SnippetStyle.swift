@@ -23,15 +23,15 @@ package struct SnippetStyle: Equatable, Sendable {
         return text
     }
 
-    /// The byte ranges to leave out of `node`, which is part of the file behind `utf8`: each token of a hidden modifier,
-    /// with the spaces after it. Line breaks and comments, even inside `private(set)`, stay, so every line keeps its
-    /// number.
+    /// The byte ranges to leave out of `node`, which is part of the file behind `utf8`: the keywords and parentheses of
+    /// each hidden modifier, with the spaces after each. Line breaks and comments, even inside `private(set)`, stay, so
+    /// every line keeps its number. A modifier that does not parse is shown as it is.
     func omissions(in node: some SyntaxProtocol, utf8: [UInt8]) -> [Range<Int>] {
         if hiddenAccessLevels.isEmpty { return [] }
         let collector = ModifierCollector(names: hiddenAccessLevels)
         collector.walk(node)
-        return collector.modifiers.flatMap { modifier in
-            modifier.tokens(viewMode: .sourceAccurate).map { token in
+        return collector.modifiers.filter { !$0.hasError }.flatMap { modifier in
+            [modifier.name, modifier.detail?.leftParen, modifier.detail?.detail, modifier.detail?.rightParen].compactMap { $0 }.map { token in
                 var end = token.endPositionBeforeTrailingTrivia.utf8Offset
                 while end < utf8.count, [UInt8(ascii: " "), UInt8(ascii: "\t")].contains(utf8[end]) { end += 1 }
                 return token.positionAfterSkippingLeadingTrivia.utf8Offset..<end
@@ -40,15 +40,21 @@ package struct SnippetStyle: Equatable, Sendable {
     }
 
     /// The lines of `utf8[range]` as they are in the file, and as they are shown. Both have the same number of lines.
-    func lines(of utf8: [UInt8], _ range: Range<Int>, omitting omissions: [Range<Int>]) -> (raw: [String], shown: [String]) {
+    func lines(of utf8: [UInt8], _ range: Range<Int>, omitting omissions: [Range<Int>]) throws(DoxieDocsError) -> FileLines {
         let raw = splitLines(String(decoding: utf8[range], as: UTF8.self))
         let inside = omissions.filter { range.lowerBound <= $0.lowerBound && $0.upperBound <= range.upperBound }
-        if inside.isEmpty { return (raw, raw) }
+        if inside.isEmpty { return FileLines(raw: raw, shown: raw) }
         let shown = splitLines(String(decoding: removing(inside, from: utf8[range]), as: UTF8.self))
-        // No omission contains a line break, and removing one cannot join a line break to another.
-        precondition(shown.count == raw.count, "leaving out modifiers changed the number of lines")
-        return (raw, shown)
+        // Keywords and parentheses contain no line break, so this would be a mistake in DoxieDocs.
+        guard shown.count == raw.count else { throw DoxieDocsError("leaving out access levels would change the lines of the code") }
+        return FileLines(raw: raw, shown: shown)
     }
+}
+
+/// Lines of code as they are in a file, and as they are shown. Both have the same number of lines.
+struct FileLines {
+    var raw: [String]
+    var shown: [String]
 }
 
 private final class ModifierCollector: SyntaxVisitor {
@@ -66,13 +72,13 @@ private final class ModifierCollector: SyntaxVisitor {
     }
 }
 
-/// The bytes of `slice` without the ranges, which are offsets in the collection behind it and do not overlap.
+/// The bytes of `slice` without the ranges, which are offsets in the collection behind it.
 private func removing(_ omissions: [Range<Int>], from slice: ArraySlice<UInt8>) -> [UInt8] {
     var result: [UInt8] = []
     var next = slice.startIndex
     for omission in omissions.sorted(by: { $0.lowerBound < $1.lowerBound }) {
-        result += slice[next..<omission.lowerBound]
-        next = omission.upperBound
+        result += slice[next..<max(next, omission.lowerBound)]
+        next = max(next, omission.upperBound)
     }
     return result + slice[next...]
 }

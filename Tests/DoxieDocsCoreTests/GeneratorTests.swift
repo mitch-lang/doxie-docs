@@ -295,3 +295,24 @@ struct Odd {
     #expect(result.code?["Sources/M/Odd.swift#outer"] == ["// snippet.end", "func c() {}"])
     #expect(result.code?["Sources/M/Odd.swift#L4-L4"] == ["var a = 0"])
 }
+
+private let malformed = """
+struct Broken {
+    public private(set \"\"\"
+        text
+        \"\"\") var a = 0
+    public var b = 0
+}
+
+"""
+
+@Test func aModifierThatDoesNotParseIsShownAsItIs() throws {
+    let paths = ["Broken.b", "Sources/M/Broken.swift"]
+    let root = try makePackage(snippets(paths), ["Sources/M/Broken.swift": malformed])
+    let result = try generate(root, style: SnippetStyle(hiddenAccessLevels: ["public", "private"]))
+    #expect(result.outcome.errors == [])
+    #expect(result.code?["Broken.b"] == ["var b = 0"])
+    #expect(result.code?["Sources/M/Broken.swift"] == [
+        "struct Broken {", "    private(set \"\"\"", "        text", "        \"\"\") var a = 0", "    var b = 0", "}",
+    ])
+}

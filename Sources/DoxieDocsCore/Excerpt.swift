@@ -41,14 +41,23 @@ extension Excerpt {
     /// Reads a whole file, a named region, or a line range.
     /// - Parameter path: The file as the author wrote it, for messages.
     init(of selection: Reference.Selection, in file: URL, path: String, style: SnippetStyle = SnippetStyle()) throws(DoxieDocsError) {
+        try self.init(of: selection, in: Self.lines(of: file, path: path, style: style), file: file, path: path)
+    }
+
+    /// Reads a file's lines once for several excerpts.
+    static func lines(of file: URL, path: String, style: SnippetStyle) throws(DoxieDocsError) -> FileLines {
         guard let text = try? String(contentsOf: file, encoding: .utf8) else {
             throw DoxieDocsError("cannot read '\(path)' (looked in \(file.standardizedFileURL.path))")
         }
-        // Markers and line numbers come from the file as it is. Only the code that is shown leaves modifiers out.
         let utf8 = Array(text.utf8)
         let isSwift = file.pathExtension.lowercased() == "swift"
         let hidden = isSwift && !style.hiddenAccessLevels.isEmpty ? style.omissions(in: Parser.parse(source: text), utf8: utf8) : []
-        let lines = style.lines(of: utf8, 0..<utf8.count, omitting: hidden)
+        return try style.lines(of: utf8, 0..<utf8.count, omitting: hidden)
+    }
+
+    /// A whole file, a named region, or a line range of the lines of `file`.
+    init(of selection: Reference.Selection, in lines: FileLines, file: URL, path: String) throws(DoxieDocsError) {
+        // Markers and line numbers come from the file as it is. Only the code that is shown leaves modifiers out.
         let selected = switch selection {
         case .all: lines.raw[...]
         case .region(let name): try region(name, in: lines.raw, path: path)
