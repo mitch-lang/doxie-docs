@@ -54,13 +54,16 @@ struct Book {
         var text = try frontMatter(in: directory)
         var files: [(page: String, file: URL)] = []
         // Only the files in the archive's folders, which are all inside it.
-        var archiveFiles: [URL: [String: URL]] = [:]
+        let archiveFiles = Dictionary(uniqueKeysWithValues: archives.map { ($0.url, $0.files()) })
+        // What the website contains, from all archives.
+        let siteFiles = archives.reduce(into: [String: URL]()) { files, archive in files.merge(archiveFiles[archive.url]!) { first, _ in first } }
         for path in chapters {
             let archive = owners[path]!
-            if archiveFiles[archive.url] == nil { archiveFiles[archive.url] = archive.files() }
             let available = archiveFiles[archive.url]!
             let node = try decode(RenderNode.self, from: archive.pages[path]!)
-            let renderer = MarkdownRenderer(path: path, node: node, book: index, archiveFile: { available[$0] }) { externalLinks[$0] }
+            let renderer = MarkdownRenderer(
+                path: path, node: node, book: index, archiveFile: { available[$0] }, siteFile: { siteFiles[$0] }
+            ) { externalLinks[$0] }
             text += "\n" + renderer.render()
             result.warnings += renderer.warnings.map { "\(path): \($0)" }
             files += renderer.files.sorted().map { (path, available[$0]!) }
@@ -112,7 +115,10 @@ struct Book {
         lines.append("css: \(Self.styleSheet)")
         // For the PDF: links look like links, and table cells are not justified, which leaves gaps between words.
         lines.append("linkcolor: \"#1a5fb4\"")
-        lines += ["header-includes: |", "  ```{=typst}", "  #show table.cell: set par(justify: false)", "  ```"]
+        // Pandoc puts a table into a figure, which stays on one page, so that the rows on the next pages would be drawn on
+        // top of each other.
+        lines += ["header-includes: |", "  ```{=typst}", "  #show table.cell: set par(justify: false)",
+                  "  #show figure.where(kind: table): set block(breakable: true)", "  ```"]
         if let cover = configuration.book.cover {
             // Moved into the book, a relative symbolic link would lead nowhere.
             let file = root.appending(cover).resolvingSymlinksInPath()

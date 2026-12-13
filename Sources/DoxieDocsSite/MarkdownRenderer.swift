@@ -9,6 +9,7 @@ final class MarkdownRenderer {
     private let node: RenderNode
     private let book: BookIndex
     private let archiveFile: (String) -> URL?
+    private let siteFile: (String) -> URL?
     private let findLink: (String) -> Reference?
 
     /// The images that this page shows, relative to its archive. The book has them at the same place.
@@ -19,13 +20,18 @@ final class MarkdownRenderer {
 
     /// - Parameters:
     ///   - archiveFile: The file in the archive at a path such as `images/a.png`, if it is there.
+    ///   - siteFile: The file at such a path on the website, which contains those of all archives.
     ///   - findLink: Looks for a link to another website on the other pages. DocC leaves out the URL and the text of a link in
     ///     the first paragraph of an article, but includes them in the pages that show this paragraph as a summary.
-    init(path: String, node: RenderNode, book: BookIndex, archiveFile: @escaping (String) -> URL?, findLink: @escaping (String) -> Reference?) {
+    init(
+        path: String, node: RenderNode, book: BookIndex, archiveFile: @escaping (String) -> URL?, siteFile: @escaping (String) -> URL?,
+        findLink: @escaping (String) -> Reference?
+    ) {
         self.path = path
         self.node = node
         self.book = book
         self.archiveFile = archiveFile
+        self.siteFile = siteFile
         self.findLink = findLink
     }
 
@@ -404,14 +410,14 @@ extension MarkdownRenderer {
             warn("the file '\(file)' is left out, because its path could lead outside the documentation")
             return nil
         }
-        guard isInArchive(file) else { return nil }
+        guard isAvailable(file, inBook: copy) else { return nil }
         if copy { files.insert(file) }
         return file
     }
 
-    /// Whether the archive has a file that the book or the website can contain, with a warning if not.
-    private func isInArchive(_ file: String) -> Bool {
-        guard let original = archiveFile(file) else {
+    /// Whether the archive has a file for the book, or any archive has one for the website, with a warning if not.
+    private func isAvailable(_ file: String, inBook: Bool) -> Bool {
+        guard let original = inBook ? archiveFile(file) : siteFile(file) else {
             warn("the file \(file) is missing")
             return false
         }
@@ -426,7 +432,17 @@ extension MarkdownRenderer {
 // MARK: - Inline content
 
 extension MarkdownRenderer {
-    private func inline(_ content: [Inline]) -> String { content.map(inline).joined() }
+    private func inline(_ content: [Inline]) -> String { Self.joinInline(content.map(inline)) }
+
+    /// Puts an empty span between two pieces of code, which Pandoc would otherwise read as one with two backticks in it.
+    static func joinInline(_ parts: [String]) -> String {
+        var text = ""
+        for part in parts {
+            if text.hasSuffix("`"), part.hasPrefix("`") { text += "[]{}" }
+            text += part
+        }
+        return text
+    }
 
     private func inline(_ content: Inline) -> String {
         switch content {
@@ -529,7 +545,7 @@ extension MarkdownRenderer {
             return nil
         }
         // The website copies these from the archive.
-        if ["images", "videos", "downloads"].contains(link.file.prefix { $0 != "/" }), !isInArchive(link.file) { return nil }
+        if ["images", "videos", "downloads"].contains(link.file.prefix { $0 != "/" }), !isAvailable(link.file, inBook: false) { return nil }
         let suffix = url.drop { $0 != "?" && $0 != "#" }
         return book.address(ofFile: link.file).map { $0 + suffix }
     }

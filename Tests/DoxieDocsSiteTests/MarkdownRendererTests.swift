@@ -20,9 +20,10 @@ private func chapter(
     """
     let node = try JSONDecoder().decode(RenderNode.self, from: Data(json.utf8))
     let book = try book ?? DoxieDocsSiteTests.book()
-    // All files are in the archive, except those named `missing`.
-    let archiveFile = { (path: String) in path.contains("missing") ? nil : URL(fileURLWithPath: "/archive").appendingPathComponent(path) }
-    let renderer = MarkdownRenderer(path: "/documentation/kit/page", node: node, book: book, archiveFile: archiveFile) {
+    // All files are in the archive, except those named `missing`, and those of another archive, which are on the website.
+    let siteFile = { (path: String) in path.contains("missing") ? nil : URL(fileURLWithPath: "/archive").appendingPathComponent(path) }
+    let archiveFile = { (path: String) in path.contains("/Other/") ? nil : siteFile(path) }
+    let renderer = MarkdownRenderer(path: "/documentation/kit/page", node: node, book: book, archiveFile: archiveFile, siteFile: siteFile) {
         $0 == "https://example.com/elsewhere" ? .link(url: $0, title: "Found", content: nil) : nil
     }
     return (book.resolvingLinks(in: renderer.render()), renderer)
@@ -361,6 +362,18 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
                                references: download("/downloads/missing.zip"), book: book(siteURL: "https://example.org/kit"))
         #expect(lost.markdown.hasSuffix("\n/downloads/missing.zip\n"))
         #expect(lost.renderer.warnings == ["the file downloads/missing.zip is missing"])
+        // The website contains the files of all archives.
+        let other = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(link("d"))]}]"#,
+                                references: download("/downloads/Other/a.zip"), book: book(siteURL: "https://example.org/kit"))
+        #expect(other.markdown.hasSuffix("\n[/downloads/Other/a.zip](https://example.org/kit/downloads/Other/a.zip)\n"))
+        #expect(other.renderer.warnings == [])
+
+        // Pandoc would read two pieces of code that follow each other as one, with two backticks in it.
+        let code = #"{"type": "paragraph", "inlineContent": [{"type": "codeVoice", "code": "Type"}, {"type": "codeVoice", "code": ".member"}]}"#
+        #expect(try markdown(code) == "`Type`[]{}`.member`\n")
+        // Such as a link to a symbol that is neither in the book nor on the website.
+        let linked = #"{"type": "paragraph", "inlineContent": [{"type": "reference", "identifier": "s", "isActive": true, "overridingTitleInlineContent": [{"type": "codeVoice", "code": "Type"}]}, {"type": "codeVoice", "code": ".member"}]}"#
+        #expect(try markdown(linked, references: symbol) == "`Type`[]{}`.member`\n")
     }
 
     @Test func linksWithoutDoc() throws {

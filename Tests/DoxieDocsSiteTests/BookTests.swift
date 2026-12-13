@@ -81,7 +81,7 @@ private func brokenLinks(in markdown: String) -> [String] {
     #expect(try text(book.appendingPathComponent("book.css")).contains("@media (prefers-color-scheme: dark)"))
 
     let markdown = try text(book.appendingPathComponent("book.md"))
-    #expect(markdown.hasPrefix("---\ntitle: \"The \\\\<Book>\"\nlang: en\ncss: book.css\nlinkcolor: \"#1a5fb4\"\nheader-includes: |\n  ```{=typst}\n  #show table.cell: set par(justify: false)\n  ```\n---\n\n# The Guide {#guide}\n"))
+    #expect(markdown.hasPrefix("---\ntitle: \"The \\\\<Book>\"\nlang: en\ncss: book.css\nlinkcolor: \"#1a5fb4\"\nheader-includes: |\n  ```{=typst}\n  #show table.cell: set par(justify: false)\n  #show figure.where(kind: table): set block(breakable: true)\n  ```\n---\n\n# The Guide {#guide}\n"))
     // The order of the topic groups.
     #expect(markdown.matches(of: /\n# (.+) \{#/).map(\.1) == ["The Guide", "Middle \\& more", "Deep"])
     #expect(brokenLinks(in: markdown) == [])
@@ -218,7 +218,7 @@ func booksOutsideTheDocumentation(output: String) throws {
     let yaml = "book:\n  title: \"1. Book\"\n  author: A \"B\" C\n  cover: cover.PNG\ndocs:\n  - catalog: Guide.docc\n"
     #expect(try buildBook(root, yaml).pages == 3)
     let markdown = try text(root.appendingPathComponent("book/book.md"))
-    #expect(markdown.hasPrefix("---\ntitle: \"1\\\\. Book\"\nauthor: \"A \\\"B\\\" C\"\nlang: en\ncss: book.css\nlinkcolor: \"#1a5fb4\"\nheader-includes: |\n  ```{=typst}\n  #show table.cell: set par(justify: false)\n  ```\ncover-image: \"cover.png\"\n---\n"))
+    #expect(markdown.hasPrefix("---\ntitle: \"1\\\\. Book\"\nauthor: \"A \\\"B\\\" C\"\nlang: en\ncss: book.css\nlinkcolor: \"#1a5fb4\"\nheader-includes: |\n  ```{=typst}\n  #show table.cell: set par(justify: false)\n  #show figure.where(kind: table): set block(breakable: true)\n  ```\ncover-image: \"cover.png\"\n---\n"))
     #expect(try text(root.appendingPathComponent("book/cover.png")) == "picture")
 
     // Moved into the book, a relative symbolic link would lead nowhere.
@@ -377,6 +377,21 @@ func epub() throws {
     if let epubcheck = ProcessInfo.processInfo.environment["EPUBCHECK"] {
         try run(["java", "-jar", epubcheck, epub], in: book, log: .standardError)
     }
+}
+
+/// Pandoc puts a table into a figure, which Typst keeps on one page, unless the book says otherwise. The rows on the next pages
+/// would be drawn on top of each other.
+@Test(.enabled(if: hasPandoc && hasTypst, "Pandoc or Typst is not installed"))
+func longTables() throws {
+    func pages(rows: Int) throws -> Int {
+        let table = "| a | b |\n|---|---|\n" + (1...rows).map { "| row \($0) | value \($0) |\n" }.joined()
+        let root = try directory(guide(["Guide.docc/Deep.md": "# Deep\n\nA table.\n\n" + table]))
+        #expect(try buildBook(root, options: .init(pdf: true), path: path, strict: false).errors == [])
+        let pdf = String(decoding: try Data(contentsOf: root.appendingPathComponent("book/book.pdf")), as: UTF8.self)
+        return pdf.matches(of: /\/Type\s*\/Page\b/).count
+    }
+    // About 30 rows fit on a page.
+    #expect(try pages(rows: 100) - pages(rows: 3) >= 3)
 }
 
 /// Typst makes a PDF with the light variant of the picture.
