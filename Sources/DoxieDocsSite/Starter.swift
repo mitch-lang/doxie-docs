@@ -197,7 +197,7 @@ package struct Starter {
 
     /// The lines for the generated files that `.gitignore` does not have yet, if the directory is in a repository.
     private func missingIgnoredFiles() -> [String] {
-        [("/site/", "site/index.html"), (Generator.outputName, Generator.outputName)].filter { isIgnored($0.1, in: root) == false }.map(\.0)
+        [("/site/", "site/index.html"), ("/book/", "book/book.md"), (Generator.outputName, Generator.outputName)].filter { isIgnored($0.1, in: root) == false }.map(\.0)
     }
 
     /// Adds lines to `.gitignore`. What is in there stays, whatever it is.

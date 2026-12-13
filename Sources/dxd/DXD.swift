@@ -8,7 +8,7 @@ struct DXD: ParsableCommand {
         commandName: "dxd",
         abstract: "Shows production Swift code in DocC articles, and builds websites from DocC documentation.",
         version: doxieDocsVersion,
-        subcommands: [Snippets.self, Init.self, Serve.self, Build.self],
+        subcommands: [Snippets.self, Init.self, Serve.self, Build.self, Book.self],
         defaultSubcommand: Snippets.self
     )
 }

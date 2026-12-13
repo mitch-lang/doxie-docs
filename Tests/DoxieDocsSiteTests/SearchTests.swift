@@ -2,12 +2,6 @@
 import Foundation
 import Testing
 
-private func tools(_ scripts: [String: String]) throws -> String {
-    let directory = try directory(scripts.mapValues { "#!/bin/sh\n" + $0 })
-    for name in scripts.keys { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.appendingPathComponent(name).path) }
-    return directory.path
-}
-
 @Test func toolsForTheSearchIndex() throws {
     let site = try directory(["index.html": ""])
     let write = #"echo "$(basename "$0") $*" > called"#

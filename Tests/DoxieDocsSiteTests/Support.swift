@@ -16,6 +16,13 @@ func directory(_ files: [String: String]) throws -> URL {
     return root
 }
 
+/// A directory of shell scripts, as a value for `PATH`.
+func tools(_ scripts: [String: String]) throws -> String {
+    let directory = try directory(scripts.mapValues { "#!/bin/sh\n" + $0 })
+    for name in scripts.keys { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.appendingPathComponent(name).path) }
+    return directory.path
+}
+
 func write(_ text: String, to url: URL) throws {
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data(text.utf8).write(to: url)

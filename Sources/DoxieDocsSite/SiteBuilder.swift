@@ -32,6 +32,58 @@ package struct SiteBuilder {
     ///
     /// - Parameter strict: Whether to treat warnings like errors.
     package func build(to output: URL, strict: Bool) throws -> Outcome {
+        try replace(output) { new, package, work in try write(to: new, package: package, strict: strict, work: work) }
+    }
+
+    package struct BookOptions {
+        /// Whether the pages of symbols are chapters too, and not only articles.
+        package var symbols = false
+        package var epub = false
+        package var pdf = false
+
+        package init(symbols: Bool = false, epub: Bool = false, pdf: Bool = false) {
+            self.symbols = symbols
+            self.epub = epub
+            self.pdf = pdf
+        }
+    }
+
+    /// Replaces the book in `output`: `book.md` with its pictures, and `book.epub` and `book.pdf` if the options say so. If
+    /// anything fails, the previous book stays as it is.
+    ///
+    /// - Parameters:
+    ///   - strict: Whether to treat warnings like errors.
+    ///   - path: The directories to look for Pandoc and Mermaid's tool in, as in the environment variable `PATH`.
+    /// - Returns: The number of chapters as `pages`.
+    package func buildBook(
+        to output: URL, strict: Bool, options: BookOptions, path: String? = ProcessInfo.processInfo.environment["PATH"]
+    ) throws -> Outcome {
+        // Building takes a while, so a missing program should stop it before.
+        let pandoc = options.epub || options.pdf ? try Pandoc(pdf: options.pdf, path: path) : nil
+        return try replace(output) { new, package, work in
+            var outcome = Outcome()
+            let archives = try build(in: work, package: package, strict: strict, outcome: &outcome)
+            if !outcome.errors.isEmpty { return outcome }
+
+            try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
+            let diagrams = DiagramTool(path: path)
+            let book = try Book(configuration, root: root, archives: archives, symbols: options.symbols)
+            let result = try book.write(to: new, drawsDiagrams: diagrams != nil)
+            outcome.warnings += result.warnings
+            if diagrams == nil, !result.diagrams.isEmpty {
+                outcome.warnings.append("the diagrams stay Mermaid code, because drawing them needs 'mmdc' from Mermaid's command-line tool, or 'npx' from Node.js")
+            }
+            if strict, !outcome.warnings.isEmpty { return outcome }
+            try diagrams?.draw(result.diagrams, in: new.appendingPathComponent("diagrams"), log: log)
+            if options.epub { try pandoc?.epub(new, log: log) }
+            if options.pdf { try pandoc?.pdf(new, log: log) }
+            outcome.pages = result.chapters
+            return outcome
+        }
+    }
+
+    /// Writes something new with `write`, and puts it in place of `output` if it has pages.
+    private func replace(_ output: URL, with write: (_ new: URL, SwiftPackage?, _ work: URL) throws -> Outcome) throws -> Outcome {
         let package = try needsPackage ? loadPackage() : nil
         try checkCanReplace(output, package: package)
         let work = try TemporaryDirectory()
@@ -39,7 +91,7 @@ package struct SiteBuilder {
         let new = Self.temporarySibling(of: output)
         defer { try? FileManager.default.removeItem(at: new) }
 
-        var outcome = try write(to: new, package: package, strict: strict, work: work.url)
+        var outcome = try write(new, package, work.url)
         if outcome.pages == 0 { return outcome }
         try Data(Self.marker.content.utf8).write(to: new.appendingPathComponent(Self.marker.name))
         // Building takes a while.
@@ -111,7 +163,8 @@ package struct SiteBuilder {
             case .target: nil
             }
         }
-        return (documentation + configuration.extraCSS + (configuration.theme.customDirectory.map { [$0] } ?? [])).map(root.appending)
+        let others = configuration.extraCSS + [configuration.theme.customDirectory, configuration.book.cover].compactMap { $0 }
+        return (documentation + others).map(root.appending)
     }
 
     /// Where the code is that the documentation describes or shows.
@@ -136,7 +189,7 @@ package struct SiteBuilder {
     /// A wrong path must not delete somebody's files.
     private func checkCanReplace(_ output: URL, package: SwiftPackage?) throws {
         for input in [root] + inputs + sources(of: package) where output.contains(input) {
-            throw DoxieDocsError("building the site in \(output.path) would delete \(input.path); choose another directory")
+            throw DoxieDocsError("writing to \(output.path) would delete \(input.path); choose another directory")
         }
         if let theme = configuration.theme.customDirectory.map(root.appending), theme.contains(output) {
             throw DoxieDocsError("the files in \(theme.path) are copied to the site, so the site cannot be in there; choose another directory than \(output.path)")

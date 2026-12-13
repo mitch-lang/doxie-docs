@@ -20,6 +20,10 @@ import Testing
       custom_dir: theme
       accent: "#7c3aed"
     extra_css: [theme/extra.css]
+    book:
+      title: The Book
+      author: Jane Doe
+      cover: Docs/cover.png
     """)
     #expect(configuration.siteName == "Acme: Docs")
     #expect(configuration.siteURL == "https://acme.github.io/kit/")
@@ -30,9 +34,10 @@ import Testing
     #expect(!configuration.search)
     #expect(configuration.theme == .init(customDirectory: "theme", accent: "#7c3aed"))
     #expect(configuration.extraCSS == ["theme/extra.css"])
+    #expect(configuration.book == .init(title: "The Book", author: "Jane Doe", cover: "Docs/cover.png"))
 
     let defaults = try Configuration(yaml: "site_name: A\ndocs: [target: B]")
-    #expect(defaults.directoryURLs && defaults.search && defaults.theme == .init() && defaults.extraCSS == [])
+    #expect(defaults.directoryURLs && defaults.search && defaults.theme == .init() && defaults.extraCSS == [] && defaults.book == .init())
     for color in ["teal", "oklch(0.6 0.2 300 / 90%)", "rgb(10, 20, 30)", "color(display-p3 1 .5 0)"] {
         #expect(try Configuration(yaml: "site_name: A\ndocs: [target: B]\ntheme: {accent: '\(color)'}").theme.accent == color)
     }
@@ -74,6 +79,9 @@ import Testing
     ("site_name: A\ntheme:\n  accent: </style>", 3, "'accent' has to be a color such as \"#7c3aed\""),
     ("site_name: A\nextra_css: a.css", 2, "'extra_css' has to be a list of files"),
     ("site_name: A\nmodules: Sources", 2, "'modules' has to contain lines such as 'Shop: Sources/Shop'"),
+    ("site_name: A\nbook: Mine", 2, "'book' has to contain settings such as 'author: Jane Doe'"),
+    ("site_name: A\nbook:\n  isbn: 1", 3, "unknown setting 'isbn' in 'book'; use 'title', 'author', or 'cover'"),
+    ("site_name: A\nbook:\n  author: [A, B]", 3, "'author' has to be a text"),
 ])
 func mistakesInTheConfiguration(yaml: String, line: Int, message: String) {
     #expect(throws: Configuration.Problem(line: line, message: message)) { try Configuration(yaml: yaml) }

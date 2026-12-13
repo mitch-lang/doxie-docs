@@ -1,0 +1,596 @@
+import Foundation
+
+/// Turns one page into a chapter of a book, in [Pandoc's Markdown](https://pandoc.org/MANUAL.html#pandocs-markdown).
+///
+/// The title of the page is a heading of level 1, and the headings in it keep their levels. A link to a page that is not in
+/// the book leads to the website if `site_url` says where that is, and is plain text otherwise.
+final class MarkdownRenderer {
+    private let path: String
+    private let node: RenderNode
+    private let book: BookIndex
+    private let findLink: (String) -> Reference?
+
+    /// The images that this page shows, relative to its archive. The book has them at the same place.
+    private(set) var files: Set<String> = []
+    private(set) var warnings: [String] = []
+    /// Whether the content is the abstract of another page. DocC does not say where the images of that page are.
+    private var isQuoting = false
+
+    /// - Parameter findLink: Looks for a link to another website on the other pages. DocC leaves out the URL and the text of
+    ///   a link in the first paragraph of an article, but includes them in the pages that show this paragraph as a summary.
+    init(path: String, node: RenderNode, book: BookIndex, findLink: @escaping (String) -> Reference?) {
+        self.path = path
+        self.node = node
+        self.book = book
+        self.findLink = findLink
+    }
+
+    func render() -> String {
+        var chunks = header()
+        for section in node.primaryContentSections ?? [] { chunks += self.section(section) }
+        if node.topicSectionsStyle != "hidden" { chunks += linkSections(node.topicSections, title: "Topics", anchor: "topics") }
+        chunks += linkSections(node.defaultImplementationsSections, title: "Default Implementations", anchor: "default-implementations")
+        chunks += linkSections(node.relationshipsSections, title: "Relationships", anchor: "relationships", condition: \.conformancePrefix)
+        chunks += linkSections(node.seeAlsoSections, title: "See Also", anchor: "see-also")
+        return Self.join(chunks) + "\n"
+    }
+
+    private func warn(_ message: String) {
+        if !warnings.contains(message) { warnings.append(message) }
+    }
+
+    /// - Parameter anchor: As DocC writes it, with percent encoding. A link has it without.
+    private func heading(_ level: Int, _ text: String, anchor: String) -> String {
+        let id = book.heading(on: path, anchor: anchor.removingPercentEncoding ?? anchor)
+        // Otherwise, `#` at the end would close the heading.
+        return String(repeating: "#", count: level) + " \(Self.escape(text).replacing("#", with: "\\#")) {#\(id)}"
+    }
+
+    /// Blocks, with a blank line between them.
+    private static func join(_ chunks: [String]) -> String { chunks.filter { !$0.isEmpty }.joined(separator: "\n\n") }
+}
+
+// MARK: - Sections
+
+extension MarkdownRenderer {
+    private func header() -> [String] {
+        let title = node.metadata.title ?? ""
+        let isSymbol = node.kind == "symbol" && node.metadata.symbolKind != "module"
+        var chunks = ["# \(isSymbol ? Self.code(title) : Self.escape(title)) {#\(book.heading(on: path, anchor: nil))}"]
+        if isSymbol, let role = node.metadata.roleHeading { chunks.append("*\(Self.escape(role))*") }
+        if let abstract = node.abstract { chunks.append(paragraph(abstract)) }
+        let platforms = (node.metadata.platforms ?? []).compactMap(availability)
+        if !platforms.isEmpty { chunks.append(Self.guarded("Availability: " + Self.escape(platforms.joined(separator: ", ")))) }
+        if let summary = node.deprecationSummary { chunks.append(aside("Deprecated", blocks(summary))) }
+        if case .reference(let download)? = node.sampleCodeDownload?.action { chunks.append(Self.guarded(reference(download))) }
+        if node.metadata.required == true { chunks.append("*Required*") }
+        if let conformance = node.metadata.conformance { chunks.append(condition(conformance, \.availabilityPrefix)) }
+        return chunks
+    }
+
+    private func condition(_ conformance: RenderNode.Conformance, _ prefix: KeyPath<RenderNode.Conformance, [Inline]>) -> String {
+        Self.guarded("\(inline(conformance[keyPath: prefix])) \(inline(conformance.constraints))")
+    }
+
+    private func availability(_ platform: RenderNode.Platform) -> String? {
+        guard let name = platform.name, platform.unavailable != true else { return nil }
+        var text = name
+        if let introduced = platform.introducedAt {
+            text += " " + introduced + (platform.deprecatedAt.map { "–" + $0 } ?? "+")
+        }
+        if platform.beta == true { text += " Beta" }
+        if platform.deprecated == true || platform.deprecatedAt != nil { text += " Deprecated" }
+        return text
+    }
+
+    private func section(_ section: Section) -> [String] {
+        switch section {
+        case .declarations(let declarations):
+            return declarations.flatMap { declaration in
+                // There are several if the signature depends on the platform.
+                let platforms = declarations.count > 1 ? declaration.platforms?.compactMap { $0 } ?? [] : []
+                let label = platforms.isEmpty ? [] : [Self.guarded(Self.escape(platforms.joined(separator: ", ")))]
+                return label + [Self.fenced(declaration.tokens.map(\.text).joined(), language: "swift")]
+            }
+        case .parameters(let parameters):
+            let items = parameters.map { Self.definition(Self.code($0.name), item($0.content)) }
+            return [heading(2, "Parameters", anchor: "parameters"), Self.join(items)]
+        case .content(let content):
+            return [blocks(content)]
+        case .mentions(let identifiers):
+            guard let list = links(identifiers, style: "list") else { return [] }
+            return [heading(2, "Mentioned In", anchor: "mentions"), list]
+        case .unsupported(let kind):
+            warn("the section '\(kind)' is not supported")
+            return []
+        }
+    }
+
+    /// Only lists the pages that are in the book or on the website, and leaves out a group with none of them.
+    ///
+    /// - Parameter condition: What to write in front of the constraints of a symbol.
+    private func linkSections(
+        _ sections: [RenderNode.LinkSection]?, title: String, anchor: String,
+        condition: KeyPath<RenderNode.Conformance, [Inline]> = \.availabilityPrefix
+    ) -> [String] {
+        var chunks: [String] = []
+        for section in sections ?? [] {
+            guard let list = links(section.identifiers, style: "list", condition: condition) else { continue }
+            if let title = section.title { chunks.append(heading(3, title, anchor: section.anchor ?? title)) }
+            if let abstract = section.abstract { chunks.append(paragraph(abstract)) }
+            chunks.append(blocks(section.discussion?.content ?? []))
+            chunks.append(list)
+        }
+        return chunks.isEmpty ? [] : [heading(2, title, anchor: anchor)] + chunks
+    }
+
+    /// - Returns: `nil` if none of the pages is in the book or on the website.
+    private func links(
+        _ identifiers: [String], style: String, condition prefix: KeyPath<RenderNode.Conformance, [Inline]> = \.availabilityPrefix
+    ) -> String? {
+        let items = identifiers.compactMap { identifier -> String? in
+            guard case .topic(let topic)? = node.references?[identifier] else { return Self.guarded(link(identifier)) }
+            let page = String(topic.url.prefix { $0 != "#" })
+            if book.hasPage(page), book.link(to: page, anchor: nil, from: path) == nil, book.address(of: page, anchor: nil) == nil {
+                return nil
+            }
+            // The list shows what distinguishes overloads: the parameter types, which are not part of the title.
+            var text = link(identifier, text: topic.fragments.map { Self.code($0.map(\.text).joined()) })
+            if topic.required == true { text += " *Required*" }
+            if let count = topic.defaultImplementations, count > 0 { text += " *Default implementation*" }
+            if topic.deprecated == true { text += " *Deprecated*" }
+            if topic.beta == true { text += " *Beta*" }
+            if let conformance = topic.conformance { text += "\\\n" + condition(conformance, prefix) }
+            if style != "compactGrid", let abstract = topic.abstract, !abstract.isEmpty {
+                isQuoting = true
+                text += "\\\n" + inline(abstract)
+                isQuoting = false
+            }
+            return Self.guarded(text)
+        }
+        return items.isEmpty ? nil : items.map { Self.prefixed($0, first: "-   ", rest: "    ") }.joined(separator: "\n")
+    }
+}
+
+// MARK: - Blocks
+
+extension MarkdownRenderer {
+    private func blocks(_ blocks: [Block]) -> String {
+        var chunks: [String] = []
+        var previous: Block?
+        for block in blocks {
+            // Otherwise, Markdown would make one list of two that follow each other.
+            if let previous, previous.listKind != nil, previous.listKind == block.listKind { chunks.append("<!-- -->") }
+            chunks.append(self.block(block))
+            previous = block
+        }
+        return Self.join(chunks)
+    }
+
+    private func block(_ block: Block) -> String {
+        switch block {
+        case .paragraph(let content):
+            if content.count == 1, case .image(let identifier, let caption) = content[0] {
+                return Self.join([image(identifier, alone: true), self.caption(caption)].compactMap { $0 })
+            }
+            return paragraph(content)
+        case .heading(let heading):
+            // Level 1 is the title of the page.
+            return self.heading(min(max(heading.level, 2), 6), heading.text, anchor: heading.anchor ?? heading.text)
+        case .code(let code):
+            return Self.join([self.code(code), caption(code.metadata)].compactMap { $0 })
+        case .aside(let aside):
+            return self.aside(aside.name ?? aside.style.capitalized, blocks(aside.content))
+        case .orderedList(let list):
+            return items(list, marker: { "\((list.start ?? 1) + $0)." })
+        case .unorderedList(let list):
+            return items(list, marker: { _ in "-" })
+        case .termList(let terms):
+            return Self.join(terms.map { Self.definition(paragraph($0.term.inlineContent), item($0.definition.content)) })
+        case .table(let table):
+            return self.table(table)
+        case .row(let row):
+            return Self.join(row.columns.map { blocks($0.content) })
+        case .tabs(let tabs):
+            // A book cannot hide the content of the other tabs.
+            return Self.join(tabs.flatMap { ["**\(Self.escape($0.title))**", blocks($0.content)] })
+        case .links(let links):
+            return self.links(links.items, style: links.style) ?? ""
+        case .video(let video):
+            return self.video(video)
+        case .small(let content):
+            return "[\(inline(content))]{.small}"
+        case .thematicBreak:
+            return "* * *"
+        case .unsupported(let type):
+            warn("the element '\(type)' is not supported")
+            return ""
+        }
+    }
+
+    private func paragraph(_ content: [Inline]) -> String {
+        var text = inline(content)
+        // A line break at the end would be a backslash.
+        while text.hasSuffix("\\\n") { text.removeLast(2) }
+        return Self.guarded(text)
+    }
+
+    private func aside(_ label: String, _ content: String) -> String {
+        Self.prefixed(Self.join(["**\(Self.escape(label))**", content]), first: "> ", rest: "> ")
+    }
+
+    private func code(_ listing: Block.Code) -> String {
+        let code = listing.code.joined(separator: "\n")
+        // DocC leaves options behind the language, as in "swift, showLineNumbers".
+        let language = String((listing.syntax ?? "").prefix { $0 != "," && !$0.isWhitespace })
+        if language.lowercased() == "mermaid", let number = book.diagram(code) {
+            return picture("diagrams/diagram-\(number).png", dark: "diagrams/diagram-\(number)-dark.png", alt: "Diagram", alone: true)
+        }
+        return Self.fenced(code, language: language)
+    }
+
+    /// - Parameter marker: The marker of the item at an index, such as `-` or `3.`.
+    private func items(_ list: Block.List, marker: (Int) -> String) -> String {
+        // DocC does not tell whether there were blank lines between the items, so only items with more than a line of text
+        // are apart.
+        let isTight = list.items.allSatisfy { $0.content.isTight }
+        let items = list.items.enumerated().map { index, item -> String in
+            let marker = marker(index)
+            let first = marker + String(repeating: " ", count: max(1, 4 - marker.count))
+            let checkbox = item.checked.map { $0 ? "[x] " : "[ ] " } ?? ""
+            let content = isTight ? self.item(item.content) : blocks(item.content)
+            let text = content.isEmpty ? String(checkbox.dropLast()) : checkbox + content
+            return Self.prefixed(text, first: first, rest: String(repeating: " ", count: first.count))
+        }
+        return items.joined(separator: isTight ? "\n" : "\n\n")
+    }
+
+    /// The content of a tight list item, or of a definition.
+    private func item(_ content: [Block]) -> String {
+        guard content.isTight, case .paragraph(let first)? = content.first else { return blocks(content) }
+        return ([paragraph(first)] + content.dropFirst().map(block)).joined(separator: "\n")
+    }
+
+    private func table(_ table: Block.Table) -> String {
+        let columns = table.rows.map(\.count).max() ?? 0
+        guard columns > 0 else { return "" }
+        let hasHeaderRow = ["row", "both"].contains(table.header)
+        func cell(_ row: Int, _ column: Int) -> String {
+            guard column < table.rows[row].count else { return "" }
+            // Markdown has no cells that span others, so the cells below stay empty.
+            if let span = table.extendedData?["\(row)_\(column)"], span.colspan == 0 || span.rowspan == 0 { return "" }
+            let text = self.cell(table.rows[row][column])
+            let isHeader = column == 0 && ["column", "both"].contains(table.header) && !(row == 0 && hasHeaderRow)
+            return isHeader && !text.isEmpty ? "**\(text)**" : text
+        }
+        func line(_ cells: [String]) -> String { "| " + cells.joined(separator: " | ") + " |" }
+        // Without an alignment, Typst centers the cells.
+        let alignments = (0..<columns).map { column -> String in
+            switch table.alignments.flatMap({ column < $0.count ? $0[column] : nil }) {
+            case "right": "--:"
+            case "center": ":-:"
+            default: ":--"
+            }
+        }
+        // A pipe table needs a header, but one without text does not show.
+        let header = hasHeaderRow ? (0..<columns).map { cell(0, $0) } : Array(repeating: "", count: columns)
+        let rows = (hasHeaderRow ? 1 : 0)..<table.rows.count
+        return ([line(header), line(alignments)] + rows.map { row in line((0..<columns).map { cell(row, $0) }) }).joined(separator: "\n")
+    }
+
+    /// A cell of a pipe table can only contain text on one line.
+    private func cell(_ content: [Block]) -> String {
+        let paragraphs = content.compactMap { block -> String? in
+            if case .paragraph(let content) = block { return paragraph(content) }
+            warn("a table cell in the book can only contain text")
+            return nil
+        }
+        return paragraphs.joined(separator: " ").replacing("\\\n", with: " ").replacing("\n", with: " ")
+    }
+}
+
+extension [Block] {
+    /// Whether the blocks fit on one line, apart from lists.
+    fileprivate var isTight: Bool {
+        guard case .paragraph(let first)? = first else { return isEmpty }
+        if first.count == 1, case .image = first[0] { return false }
+        return dropFirst().allSatisfy { $0.listKind != nil }
+    }
+}
+
+extension Block {
+    fileprivate var listKind: String? {
+        switch self {
+        case .orderedList: "ordered"
+        case .unorderedList: "unordered"
+        default: nil
+        }
+    }
+}
+
+// MARK: - Media
+
+extension MarkdownRenderer {
+    private func caption(_ caption: Caption?) -> String? {
+        let title = caption?.title.map { "**\(Self.escape($0))**" }
+        let abstract = caption?.abstract.map(inline)
+        let text = [title, abstract].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+        return text.isEmpty ? nil : "[\(text)]{.caption}"
+    }
+
+    /// - Parameter alone: Whether the image is the only content of a paragraph.
+    private func image(_ identifier: String, alone: Bool) -> String {
+        guard case .image(let media)? = node.references?[identifier] else {
+            warn("the image '\(identifier)' is missing")
+            return ""
+        }
+        return image(media, alone: alone)
+    }
+
+    private func image(_ media: Reference.Media, alone: Bool) -> String {
+        guard let light = media.variants.first(where: { !$0.traits.contains("dark") }) ?? media.variants.first else { return "" }
+        let alt = media.alt ?? ""
+        guard light.url.hasPrefix("/") else {
+            // Pandoc would download it.
+            let text = Self.escape(alt.isEmpty ? light.url : alt)
+            return runsCode(light.url) ? text : "[\(text)](\(Self.destination(light.url)))"
+        }
+        let scale = light.traits.first { $0.hasSuffix("x") }
+        let darkVariants = media.variants.filter { $0.traits.contains("dark") && $0.url.hasPrefix("/") }
+        let dark = darkVariants.first { $0.traits.first { $0.hasSuffix("x") } == scale } ?? darkVariants.first
+        return picture(file(light.url), dark: dark.map { file($0.url) }, alt: alt, alone: alone)
+    }
+
+    /// An image that a reader in dark mode sees in its dark variant.
+    ///
+    /// The dark variant is HTML, which Pandoc only puts in an EPUB. The style sheet of the book shows one of the two.
+    ///
+    /// - Parameters:
+    ///   - light: The path of the file in the book.
+    ///   - alone: Whether the image is the only content of a paragraph.
+    private func picture(_ light: String, dark: String?, alt: String, alone: Bool) -> String {
+        let image = "![\(Self.escape(alt))](\(Self.destination(light)))"
+        guard let dark, dark != light else {
+            // Otherwise, Pandoc would show the alternative text as a caption.
+            return alone ? image + "\\ " : image
+        }
+        let html: HTML = "<img src=\"\(Self.destination(dark))\" alt=\"\(alt)\" class=\"dark-only\" />"
+        return image + "{.light-only}" + Self.code(html.source) + "{=html}"
+    }
+
+    private func video(_ video: Block.Video) -> String {
+        guard case .video(let media)? = node.references?[video.identifier], let url = media.url else {
+            warn("the video '\(video.identifier)' is missing")
+            return ""
+        }
+        // A book cannot play it, but can show its first picture, and lead to the website.
+        var chunks: [String] = []
+        if let poster = media.poster, case .image(let image)? = node.references?[poster] { chunks.append(self.image(image, alone: true)) }
+        let address = url.hasPrefix("/") ? book.address(ofFile: file(url, copy: false)) : url
+        if let address, !runsCode(address) { chunks.append("[\(Self.escape(media.alt ?? "Video"))](\(Self.destination(address)))") }
+        chunks.append(caption(video.metadata) ?? "")
+        return Self.join(chunks)
+    }
+
+    /// - Parameters:
+    ///   - url: The path of a file in the archive.
+    ///   - copy: Whether the book needs the file.
+    /// - Returns: The path in the book and in the archive.
+    private func file(_ url: String, copy: Bool = true) -> String {
+        let file = String((url.removingPercentEncoding ?? url).drop { $0 == "/" })
+        if copy { files.insert(file) }
+        return file
+    }
+}
+
+// MARK: - Inline content
+
+extension MarkdownRenderer {
+    private func inline(_ content: [Inline]) -> String { content.map(inline).joined() }
+
+    private func inline(_ content: Inline) -> String {
+        switch content {
+        case .text("\n"): return "\\\n"
+        case .text(let text): return Self.escape(text)
+        case .code(let code): return Self.code(code)
+        case .emphasis(let content), .newTerm(let content): return Self.wrap(inline(content), in: "*")
+        case .strong(let content): return Self.wrap(inline(content), in: "**")
+        case .strikethrough(let content): return Self.wrap(inline(content), in: "~~")
+        case .subscript(let content): return Self.wrap(Self.spaceless(plainText(content)), in: "~")
+        case .superscript(let content): return Self.wrap(Self.spaceless(plainText(content)), in: "^")
+        case .image(let identifier, _): return isQuoting ? "" : image(identifier, alone: false)
+        case .reference(let link): return reference(link)
+        case .unsupported(let type):
+            warn("the element '\(type)' is not supported")
+            return ""
+        }
+    }
+
+    private func plainText(_ content: [Inline]) -> String {
+        content.map { item in
+            switch item {
+            case .text(let text), .code(let text): text
+            case .emphasis(let content), .strong(let content), .strikethrough(let content), .subscript(let content),
+                 .superscript(let content), .newTerm(let content): plainText(content)
+            case .reference(let link): link.overridingTitle ?? ""
+            case .image, .unsupported: ""
+            }
+        }.joined()
+    }
+
+    private func reference(_ reference: Inline.Link) -> String {
+        let text = reference.overridingTitleInlineContent.map(inline) ?? reference.overridingTitle.map(Self.escape)
+        return link(reference.identifier, text: text, isActive: reference.isActive)
+    }
+
+    /// - Parameter text: What to show instead of the title of the target.
+    private func link(_ identifier: String, text: String? = nil, isActive: Bool = true) -> String {
+        switch node.references?[identifier] ?? findLink(identifier) {
+        case .topic(let topic):
+            let text = text ?? (topic.fragments == nil ? Self.escape(topic.title) : Self.code(topic.title))
+            let parts = topic.url.split(separator: "#", maxSplits: 1).map(String.init)
+            guard isActive, let target = parts.first else { return text }
+            guard book.hasPage(target) else {
+                warn("there is no page for the link to '\(topic.url)'")
+                return text
+            }
+            let anchor = parts.count > 1 ? parts[1].removingPercentEncoding ?? parts[1] : nil
+            return link(text, to: target, anchor: anchor)
+        case .link(let url, let title, let content):
+            let text = text ?? content.map(inline) ?? Self.escape(title ?? url)
+            guard isActive, !isUnsafe(url), let address = address(url) else { return text }
+            return "[\(text)](\(Self.destination(address)))"
+        case .download(let url):
+            let text = text ?? Self.escape(url)
+            let address = url.hasPrefix("/") ? book.address(ofFile: file(url, copy: false)) : self.address(url)
+            guard !isUnsafe(url), let address else { return text }
+            return "[\(text)](\(Self.destination(address)))"
+        case .unresolvable(let title):
+            return text ?? Self.code(title)
+        case .image, .video, .unsupported, nil:
+            warn("the target of the link '\(identifier)' is missing")
+            return text ?? ""
+        }
+    }
+
+    /// A link to the chapter of a page, or else to the page on the website, or else only its text.
+    private func link(_ text: String, to page: String, anchor: String?) -> String {
+        if let id = book.link(to: page, anchor: anchor, from: path) { return "[\(text)](#\(id))" }
+        if let address = book.address(of: page, anchor: anchor) { return "[\(text)](\(Self.destination(address)))" }
+        return text
+    }
+
+    /// Where a link that an author wrote without `doc:` leads, or `nil` if there is no such place in the book or on the web.
+    private func address(_ url: String) -> String? {
+        let locations = book.locations
+        guard let link = locations.localLink(url, from: locations.file(of: path)) else { return url }
+        // Relative to the page that the summary belongs to.
+        if isQuoting, !url.hasPrefix("/") { return nil }
+        if let page = book.page(atFile: link.file) {
+            if let id = book.link(to: page, anchor: link.anchor, from: path) { return "#" + id }
+            return book.address(of: page, anchor: link.anchor)
+        }
+        let suffix = url.drop { $0 != "?" && $0 != "#" }
+        return book.address(ofFile: link.file).map { $0 + suffix }
+    }
+
+    private func isUnsafe(_ url: String) -> Bool {
+        guard runsCode(url) else { return false }
+        warn("the link to '\(url)' is left out, because it can run code")
+        return true
+    }
+}
+
+// MARK: - Syntax
+
+extension MarkdownRenderer {
+    /// Text that Markdown shows as it is, wherever it is in a line. `guarded` takes care of the start of a line.
+    ///
+    /// Quotes stay, so that Pandoc can make them typographic, but `--` and `...` do not become dashes or ellipses.
+    static func escape(_ text: String) -> String {
+        var escaped = ""
+        var previous: Character?
+        var characters = text.makeIterator()
+        var next = characters.next()
+        while let character = next {
+            next = characters.next()
+            let isRepeated = (character == "-" || character == ".") && (previous == character || next == character)
+            if isRepeated || "\\`*_{}[]<$@^~|&".contains(character) { escaped.append("\\") }
+            escaped.append(character)
+            previous = character
+        }
+        return escaped
+    }
+
+    /// Markdown in which no line starts a block that it does not mean, such as a list or a heading.
+    static func guarded(_ markdown: String) -> String {
+        markdown.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+            // Spaces at the start could make code.
+            let line = line.drop { $0 == " " || $0 == "\t" }
+            guard let first = line.first else { return "" }
+            if "#>+-=:(%".contains(first) { return "\\" + line }
+            // An ordered list, such as `1.`, `b)`, or `iv.`.
+            if let marker = line.prefixMatch(of: /[A-Za-z0-9]+[.)](?=\s|$)/) {
+                let end = line.index(before: marker.range.upperBound)
+                return String(line[..<end]) + "\\" + String(line[end...])
+            }
+            return String(line)
+        }.joined(separator: "\n")
+    }
+
+    /// Inline code, between more backticks than it contains in a row.
+    static func code(_ code: String) -> String {
+        let code = code.replacing("\n", with: " ")
+        if code.isEmpty { return "" }
+        let fence = String(repeating: "`", count: longestRun(of: "`", in: code) + 1)
+        let space = code.hasPrefix("`") || code.hasSuffix("`") ? " " : ""
+        return fence + space + code + space + fence
+    }
+
+    static func fenced(_ code: String, language: String) -> String {
+        let fence = String(repeating: "`", count: max(3, longestRun(of: "`", in: code) + 1))
+        let language = language.filter { $0.isLetter || $0.isNumber || "+-_#.".contains($0) }
+        return "\(fence)\(language)\n\(code)\n\(fence)"
+    }
+
+    private static func longestRun(of character: Character, in text: String) -> Int {
+        var longest = 0
+        var run = 0
+        for other in text {
+            run = other == character ? run + 1 : 0
+            longest = max(longest, run)
+        }
+        return longest
+    }
+
+    /// Emphasis and the like, which only work if there is no space inside the delimiters.
+    static func wrap(_ content: String, in delimiter: String) -> String {
+        var leading = ""
+        var core = Substring(content)
+        var trailing = ""
+        while let first = core.first, first == " " || first == "\t" || core.hasPrefix("\\\n") {
+            let length = first == "\\" ? 2 : 1
+            leading += core.prefix(length)
+            core = core.dropFirst(length)
+        }
+        while let last = core.last, last == " " || last == "\t" || core.hasSuffix("\\\n") {
+            // An escaped space belongs to the content.
+            if last == " ", core.dropLast().reversed().prefix(while: { $0 == "\\" }).count % 2 == 1 { break }
+            let length = last == "\n" ? 2 : 1
+            trailing = String(core.suffix(length)) + trailing
+            core = core.dropLast(length)
+        }
+        return core.isEmpty ? content : leading + delimiter + String(core) + delimiter + trailing
+    }
+
+    /// Text for subscript and superscript, which Pandoc ends at a space unless it is escaped.
+    private static func spaceless(_ text: String) -> String {
+        escape(text).replacing(/\s/, with: "\\ ")
+    }
+
+    /// The URL of a link or an image, which cannot contain spaces or unbalanced parentheses.
+    static func destination(_ url: String) -> String {
+        var result = ""
+        for character in url.unicodeScalars {
+            switch character {
+            case " ", "(", ")", "<", ">", "\\", "\"": result += String(format: "%%%02X", character.value)
+            case _ where character.value < 0x20: result += String(format: "%%%02X", character.value)
+            default: result.unicodeScalars.append(character)
+            }
+        }
+        return result
+    }
+
+    /// Puts `first` in front of the first line and `rest` in front of the others, as for the content of a list item.
+    static func prefixed(_ text: String, first: String, rest: String) -> String {
+        text.split(separator: "\n", omittingEmptySubsequences: false).enumerated().map { index, line in
+            let prefix = index == 0 ? first : rest
+            return line.isEmpty ? String(prefix.reversed().drop { $0 == " " }.reversed()) : prefix + line
+        }.joined(separator: "\n")
+    }
+
+    /// A term of a definition list.
+    static func definition(_ term: String, _ definition: String) -> String {
+        term + "\n\n" + prefixed(definition, first: ":   ", rest: "    ")
+    }
+}

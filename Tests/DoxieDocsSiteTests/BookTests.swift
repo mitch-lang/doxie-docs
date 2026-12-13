@@ -1,0 +1,292 @@
+import DoxieDocsCore
+@testable import DoxieDocsSite
+import Foundation
+import Testing
+
+// These tests build documentation with the installed DocC. Pandoc and Mermaid's tool are scripts that do what the real ones
+// do with the files, except in the tests at the end, which need the real ones.
+
+private func svg(_ color: String) -> String { "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10' fill='\(color)'/></svg>" }
+
+/// Three articles, one with a diagram and a picture in light and dark.
+private func guide(_ files: [String: String] = [:]) -> [String: String] {
+    [
+        "Guide.docc/Guide.md": """
+        # The Guide
+
+        @Metadata {
+           @TechnologyRoot
+        }
+
+        All about books.
+
+        ## Overview
+
+        ![A picture](picture)
+
+        ```mermaid
+        graph LR
+          a --> b
+        ```
+
+        ## Topics
+
+        - <doc:Middle>
+        """,
+        "Guide.docc/Middle.md": "# Middle & more\n\nThe middle.\n\n## A heading\n\nSee <doc:Deep#Größe-C++> and <doc:Guide>.\n\n## Topics\n\n- <doc:Deep>\n",
+        "Guide.docc/Deep.md": "# Deep\n\nFar down.\n\n## Größe C++\n\nBack to <doc:Middle#A-heading>.\n\n```swift\nlet a = 1 // one\n```\n",
+        "Guide.docc/picture.svg": svg("white"), "Guide.docc/picture~dark.svg": svg("black"),
+    ].merging(files) { $1 }
+}
+
+/// Writes `<name>-<number>.png` for each diagram, as Mermaid's tool does, with the theme inside.
+private let mmdc = #"""
+while [ $# -gt 0 ]; do
+  case "$1" in --output) output="$2"; shift;; --theme) theme="$2"; shift;; esac
+  shift
+done
+count=$(grep -c '^```mermaid' diagrams.md)
+number=1
+while [ $number -le $count ]; do echo "$theme" > "${output%.md}-$number.png"; number=$((number + 1)); done
+"""#
+
+private func buildBook(
+    _ root: URL, _ yaml: String = "docs:\n  - catalog: Guide.docc\n", options: SiteBuilder.BookOptions = .init(), path: String? = nil,
+    strict: Bool = true
+) throws -> SiteBuilder.Outcome {
+    try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: The <Book>\n" + yaml))
+        .buildBook(to: root.appendingPathComponent("book"), strict: strict, options: options, path: path ?? tools(["mmdc": mmdc]))
+}
+
+/// The links inside the book that lead nowhere.
+private func brokenLinks(in markdown: String) -> [String] {
+    let ids = Set(markdown.matches(of: /\{#([^}]+)\}/).map { String($0.1) })
+    return markdown.matches(of: /\]\(#([^)]+)\)/).map { String($0.1) }.filter { !ids.contains($0) }
+}
+
+@Test func bookOfArticles() throws {
+    let root = try directory(guide())
+    let outcome = try buildBook(root)
+    #expect(outcome.errors + outcome.warnings == [])
+    #expect(outcome.pages == 3)
+
+    let book = root.appendingPathComponent("book")
+    #expect(try files(in: book) == [
+        ".doxiedocs", "book.md", "book.css", "images/Guide/picture.svg", "images/Guide/picture~dark.svg",
+        "diagrams/diagram-1.png", "diagrams/diagram-1-dark.png",
+    ])
+    #expect(try text(book.appendingPathComponent("diagrams/diagram-1.png")) == "default\n")
+    #expect(try text(book.appendingPathComponent("diagrams/diagram-1-dark.png")) == "dark\n")
+    #expect(try text(book.appendingPathComponent("book.css")).contains("@media (prefers-color-scheme: dark)"))
+
+    let markdown = try text(book.appendingPathComponent("book.md"))
+    #expect(markdown.hasPrefix("---\ntitle: \"The \\\\<Book>\"\nlang: en\ncss: book.css\ntoc-depth: 2\nlinkcolor: \"#1a5fb4\"\nheader-includes: |\n  ```{=typst}\n  #show table.cell: set par(justify: false)\n  ```\n---\n\n# The Guide {#guide}\n"))
+    // The order of the topic groups.
+    #expect(markdown.matches(of: /\n# (.+) \{#/).map(\.1) == ["The Guide", "Middle \\& more", "Deep"])
+    #expect(brokenLinks(in: markdown) == [])
+    #expect(markdown.contains("See [Größe C++](#guide-deep--gr-e-c) and [The Guide](#guide)."))
+    #expect(markdown.contains("## Größe C++ {#guide-deep--gr-e-c}"))
+    #expect(markdown.contains(#"![A picture](images/Guide/picture.svg){.light-only}`<img src="images/Guide/picture~dark.svg" alt="A picture" class="dark-only" />`{=html}"#))
+    #expect(markdown.contains("![Diagram](diagrams/diagram-1.png){.light-only}"))
+}
+
+@Test func linksToTheWebsite() throws {
+    let root = try directory(guide(["Guide.docc/Deep.md": "# Deep\n\nFar down.\n\n## Größe C++\n\nBack to <doc:Middle#A-heading>.\n\n@Metadata {\n  @PageKind(sampleCode)\n}\n"]))
+    // An article that is not in a topic group still gets a chapter, at the end.
+    try write("# Loose\n\nNowhere.\n", to: root.appendingPathComponent("Guide.docc/Loose.md"))
+    let outcome = try buildBook(root, "site_url: https://example.org/guide\ndocs:\n  - catalog: Guide.docc\n")
+    #expect(outcome.errors + outcome.warnings == [])
+    let markdown = try text(root.appendingPathComponent("book/book.md"))
+    #expect(markdown.contains("identifier: \"https://example.org/guide/\"\n"))
+    #expect(markdown.matches(of: /\n# (.+) \{#/).map(\.1) == ["The Guide", "Middle \\& more", "Deep", "Loose"])
+}
+
+@Test func withoutMermaidsTool() throws {
+    let root = try directory(guide())
+    let empty = try directory([:]).path
+    let outcome = try buildBook(root, path: empty)
+    #expect(outcome.pages == 0)
+    #expect(outcome.warnings == ["the diagrams stay Mermaid code, because drawing them needs 'mmdc' from Mermaid's command-line tool, or 'npx' from Node.js"])
+    #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("book").path))
+
+    #expect(try buildBook(root, path: empty, strict: false).pages == 3)
+    let markdown = try text(root.appendingPathComponent("book/book.md"))
+    #expect(markdown.contains("```mermaid\ngraph LR\n  a --> b\n```"))
+    #expect(try !files(in: root.appendingPathComponent("book")).contains { $0.hasPrefix("diagrams/") })
+}
+
+@Test func toolsForEPUBAndPDF() throws {
+    let root = try directory(guide())
+    let log = root.appendingPathComponent("pandoc.log").path
+    let pandoc = #"""
+    echo "$(basename "$0") $*" >> '\#(log)'
+    for argument; do
+      case "$argument" in
+        --output=*) touch "${argument#--output=}";;
+        --pdf-engine=typst) echo "typst: $(command -v typst)" >> '\#(log)';;
+      esac
+    done
+    """#
+    let path = try tools(["mmdc": mmdc, "pandoc": pandoc, "typst": "exit 1"])
+    #expect(try buildBook(root, options: .init(epub: true, pdf: true), path: path).pages == 3)
+    #expect(try text(URL(fileURLWithPath: log)) == """
+    pandoc book.md --from=markdown --toc --columns=10000 --output=book.epub
+    pandoc book.md --from=markdown --toc --columns=10000 --pdf-engine=typst --output=book.pdf
+    typst: \(path)/typst
+
+    """)
+    #expect(try files(in: root.appendingPathComponent("book")).isSuperset(of: ["book.epub", "book.pdf"]))
+
+    // A missing program stops the build before it starts.
+    try FileManager.default.removeItem(at: root.appendingPathComponent("book"))
+    let withoutTypst = try tools(["pandoc": pandoc])
+    var error = #expect(throws: (any Error).self) { try buildBook(root, options: .init(pdf: true), path: withoutTypst) }
+    #expect("\(try #require(error))".contains("PDF files need Typst"))
+    #expect(try buildBook(root, options: .init(epub: true), path: withoutTypst + ":" + tools(["mmdc": mmdc])).pages == 3)
+    error = #expect(throws: (any Error).self) { try buildBook(root, options: .init(epub: true), path: try tools(["mmdc": mmdc])) }
+    #expect("\(try #require(error))".contains("EPUB and PDF files need Pandoc"))
+
+    // A failure leaves the previous book.
+    let failing = try tools(["mmdc": mmdc, "pandoc": "exit 1"])
+    error = #expect(throws: (any Error).self) { try buildBook(root, options: .init(epub: true), path: failing) }
+    #expect("\(try #require(error))" == "'pandoc book.md' failed; see its messages above")
+    #expect(try files(in: root.appendingPathComponent("book")).contains("book.epub"))
+}
+
+@Test func failedDiagrams() throws {
+    let root = try directory(guide())
+    let error = #expect(throws: (any Error).self) { try buildBook(root, path: tools(["mmdc": "true"])) }
+    #expect("\(try #require(error))" == "Mermaid's command-line tool did not draw diagram 1 in the theme 'default'")
+}
+
+@Test func bookSettings() throws {
+    let root = try directory(guide(["cover.PNG": "picture"]))
+    let yaml = "book:\n  title: \"1. Book\"\n  author: A \"B\" C\n  cover: cover.PNG\ndocs:\n  - catalog: Guide.docc\n"
+    #expect(try buildBook(root, yaml).pages == 3)
+    let markdown = try text(root.appendingPathComponent("book/book.md"))
+    #expect(markdown.hasPrefix("---\ntitle: \"1\\\\. Book\"\nauthor: \"A \\\"B\\\" C\"\nlang: en\ncss: book.css\ntoc-depth: 2\nlinkcolor: \"#1a5fb4\"\nheader-includes: |\n  ```{=typst}\n  #show table.cell: set par(justify: false)\n  ```\ncover-image: \"cover.png\"\n---\n"))
+    #expect(try text(root.appendingPathComponent("book/cover.png")) == "picture")
+
+    let error = #expect(throws: (any Error).self) { try buildBook(root, "book:\n  cover: nothing.png\ndocs:\n  - catalog: Guide.docc\n") }
+    #expect("\(try #require(error))".contains("'book': there is no file "))
+}
+
+/// Pages of symbols are only chapters if asked for. Otherwise, links to them lead to the website.
+@Test func symbols() throws {
+    let root = try directory([
+        "Package.swift": """
+        // swift-tools-version: 6.0
+        import PackageDescription
+        let package = Package(name: "Kit", targets: [.target(name: "Kit")])
+        """,
+        "Sources/Kit/Kit.swift": """
+        /// A box.
+        public struct Box {
+            /// Opens the box.
+            /// - Parameter force: How hard.
+            public func open(force: Int) {}
+        }
+        """,
+        "Sources/Kit/Kit.docc/Kit.md": "# ``Kit``\n\nThe module.\n\n## Topics\n\n- <doc:Article>\n- ``Box``\n",
+        "Sources/Kit/Kit.docc/Article.md": "# Article\n\nAbout ``Box/open(force:)``.\n",
+    ])
+    let yaml = "site_url: https://example.org/kit\ndocs:\n  - target: Kit\n"
+    var outcome = try buildBook(root, yaml)
+    #expect(outcome.errors + outcome.warnings == [])
+    var markdown = try text(root.appendingPathComponent("book/book.md"))
+    #expect(markdown.matches(of: /\n# (.+) \{#/).map(\.1) == ["Kit", "Article"])
+    #expect(markdown.contains("About [`open(force:)`](https://example.org/kit/documentation/kit/box/open%28force%3A%29/)."))
+    #expect(brokenLinks(in: markdown) == [])
+
+    outcome = try buildBook(root, yaml, options: .init(symbols: true))
+    #expect(outcome.errors + outcome.warnings == [])
+    markdown = try text(root.appendingPathComponent("book/book.md"))
+    #expect(markdown.matches(of: /\n# (.+) \{#/).map(\.1) == ["Kit", "Article", "`Box`", "`open(force:)`"])
+    #expect(markdown.contains("About [`open(force:)`](#kit-box-open-force)."))
+    #expect(markdown.contains("## Parameters {#kit-box-open-force--parameters}\n\n`force`\n\n:   How hard."))
+    #expect(brokenLinks(in: markdown) == [])
+}
+
+// MARK: - With the real programs
+
+private let path = ProcessInfo.processInfo.environment["PATH"]
+private let hasPandoc = executable("pandoc", path: path) != nil
+private let hasTypst = executable("typst", path: path) != nil
+
+/// What Pandoc makes of Markdown, as its JSON.
+private func pandoc(_ markdown: String, to format: String = "json") throws -> String {
+    let directory = try directory(["in.md": markdown])
+    try run([executable("pandoc", path: path)!.path, "in.md", "--from=markdown", "--to=\(format)", "--output=out"], in: directory, log: .standardError)
+    return try text(directory.appendingPathComponent("out"))
+}
+
+/// Text that Pandoc reads as nothing but the same text.
+@Test(.enabled(if: hasPandoc, "Pandoc is not installed"), arguments: [
+    #"a*b*c _d_ `e` [f](g) <h> {i} $j$ @k ^l^ ~m~ n|o &amp; p\q ![r](s) "t" 'u'"#,
+    "1. a", "1) a", "a. b", "iv. c", "# a", "> a", "- a", "+ a", "* a", ": a", "~ a", "(1) a", "(@) a", "=== a", "% a", "| a |", "#. a",
+    "a--b---c...d", "a\\", "<!-- a -->", "[^1]: a", "[a]: b", "^[a]", "a  ", "```", "~~~", ":::", "---", "***", "<div>", "&copy;", "\\(a\\)",
+])
+func textStaysText(text: String) throws {
+    let markdown = MarkdownRenderer.guarded(MarkdownRenderer.escape(text))
+    let json = try JSONSerialization.jsonObject(with: Data(pandoc(markdown).utf8)) as! [String: Any]
+    /// The text, or `nil` if there is anything else.
+    func plain(_ inlines: [Any]) -> String? {
+        var text = ""
+        for case let inline as [String: Any] in inlines {
+            switch inline["t"] as? String {
+            case "Str": text += inline["c"] as! String
+            case "Space", "SoftBreak": text += " "
+            case "Quoted":
+                let content = inline["c"] as! [Any]
+                let quote = (content[0] as! [String: Any])["t"] as! String == "DoubleQuote" ? "\"" : "'"
+                guard let quoted = plain(content[1] as! [Any]) else { return nil }
+                text += quote + quoted + quote
+            default: return nil
+            }
+        }
+        return text
+    }
+    let blocks = json["blocks"] as! [[String: Any]]
+    #expect(blocks.count == 1 && blocks[0]["t"] as? String == "Para", "\(markdown)")
+    #expect(plain(blocks.first?["c"] as? [Any] ?? []) == text.trimmingCharacters(in: .whitespaces), "\(markdown)")
+}
+
+/// A guide without diagrams, because the tool for them is not real here.
+private func guideWithoutDiagrams() throws -> URL {
+    try directory(guide(["Guide.docc/Guide.md": guide()["Guide.docc/Guide.md"]!.replacing(/```mermaid[^`]*```\n/, with: "")]))
+}
+
+/// Pandoc makes an EPUB with both variants of the picture.
+@Test(.enabled(if: hasPandoc, "Pandoc is not installed"))
+func epub() throws {
+    let root = try guideWithoutDiagrams()
+    let outcome = try buildBook(root, options: .init(epub: true), path: path)
+    #expect(outcome.errors + outcome.warnings == [])
+    let book = root.appendingPathComponent("book")
+    let epub = book.appendingPathComponent("book.epub").path
+    let files = try output(of: ["unzip", "-Z1", epub], in: book, log: .standardError).split(separator: "\n").map(String.init)
+    let xhtml = try files.filter { $0.hasSuffix(".xhtml") }.map { try output(of: ["unzip", "-p", epub, $0], in: book, log: .standardError) }.joined()
+    #expect(xhtml.contains(#"class="light-only""#) && xhtml.contains(#"class="dark-only""#))
+    // Pandoc renames the pictures, and has both.
+    #expect(files.filter { $0.contains("/media/") }.count == 2)
+    let css = try files.filter { $0.hasSuffix(".css") }.map { try output(of: ["unzip", "-p", epub, $0], in: book, log: .standardError) }.joined()
+    #expect(css.contains("prefers-color-scheme: dark"))
+    // Pandoc's colors for code are unreadable in dark mode, so the style sheet replaces all of them.
+    let colored = Set(xhtml.matches(of: /code span\.([a-z]+) \{ color:/).map { String($0.1) })
+    let dark = Set(css.matches(of: /code span\.([a-z]+)/).map { String($0.1) })
+    #expect(!colored.isEmpty && colored.isSubset(of: dark), "\(colored.subtracting(dark))")
+
+    // For example, EPUBCHECK=~/Downloads/epubcheck-5.4.0/epubcheck.jar
+    if let epubcheck = ProcessInfo.processInfo.environment["EPUBCHECK"] {
+        try run(["java", "-jar", epubcheck, epub], in: book, log: .standardError)
+    }
+}
+
+/// Typst makes a PDF with the light variant of the picture.
+@Test(.enabled(if: hasPandoc && hasTypst, "Pandoc or Typst is not installed"))
+func pdf() throws {
+    let root = try guideWithoutDiagrams()
+    let outcome = try buildBook(root, options: .init(pdf: true), path: path)
+    #expect(outcome.errors + outcome.warnings == [])
+    #expect(try Data(contentsOf: root.appendingPathComponent("book/book.pdf")).starts(with: Data("%PDF".utf8)))
+}

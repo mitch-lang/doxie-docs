@@ -49,6 +49,21 @@ struct NavigationNode: Decodable {
     var children: [NavigationNode]?
 }
 
+/// The links to other websites on all pages, by their identifier.
+///
+/// DocC leaves out the URL and the text of a link in the first paragraph of an article, but includes them in the pages that
+/// show this paragraph as a summary.
+func externalLinks(in pages: [URL]) -> [String: Reference] {
+    var links: [String: Reference] = [:]
+    for page in pages {
+        let references = (try? decode(RenderNode.self, from: page))?.references ?? [:]
+        for case (let identifier, .link(let url, let title, let content)) in references where links[identifier] == nil {
+            links[identifier] = .link(url: url, title: title, content: content)
+        }
+    }
+    return links
+}
+
 func decode<Value: Decodable>(_ type: Value.Type, from file: URL) throws -> Value {
     do {
         return try JSONDecoder().decode(type, from: Data(contentsOf: file))

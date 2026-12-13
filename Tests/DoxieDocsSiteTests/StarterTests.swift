@@ -59,7 +59,7 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     try git("remote", "add", "origin", "git@github.com:Acme/Kit.git", in: root)
     #expect(try Starter(root: root).create() == [".gitignore", Starter.workflowFile, "doxie.yml"])
     #expect(try text(root.appendingPathComponent(Starter.workflowFile)) == Starter.workflow(branch: "trunk"))
-    #expect(try text(root.appendingPathComponent(".gitignore")) == ".build/\n/site/\nDoxieDocs.symbols.json\n")
+    #expect(try text(root.appendingPathComponent(".gitignore")) == ".build/\n/site/\n/book/\nDoxieDocs.symbols.json\n")
     #expect(try Configuration(contentsOf: root.appendingPathComponent("doxie.yml")).siteURL == "https://acme.github.io/Kit/")
 
     // In a directory of a repository that ignores one of them already.
@@ -67,7 +67,8 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     try write("", to: part.appendingPathComponent("Docs.docc/Docs.md"))
     try write("*.symbols.json\n", to: root.appendingPathComponent(".gitignore"))
     #expect(try Starter(root: part).create() == [".gitignore", "doxie.yml"])
-    #expect(try text(part.appendingPathComponent(".gitignore")) == "/site/\n")
+    #expect(try text(part.appendingPathComponent(".gitignore")) == "/site/\n/book/\n")
+    #expect(isIgnored("book/book.md", in: part) == true)
     #expect(isIgnored("site/index.html", in: part) == true)
     #expect(isIgnored("Sources/site/S.swift", in: part) == false)
 }
@@ -89,7 +90,7 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
         try content.write(to: ignored)
         #expect(try Starter(root: root).create() == [".gitignore", "doxie.yml"])
         let end = content.isEmpty || content.last == 10 ? "" : "\n"
-        #expect(try Data(contentsOf: ignored) == content + Data("\(end)/site/\nDoxieDocs.symbols.json\n".utf8))
+        #expect(try Data(contentsOf: ignored) == content + Data("\(end)/site/\n/book/\nDoxieDocs.symbols.json\n".utf8))
     }
 
     // The administrator, as whom tests run in a container, can read everything.
@@ -293,7 +294,7 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     let article = try text(catalog.appendingPathComponent("BuildingAWebsite.md"))
     #expect(article.contains("@Snippet(path: \"./doxie.yml\")"))
     let text = try article + text(catalog.appendingPathComponent("../../doxie.yml").standardized)
-    for key in ["site_name", "site_url", "docs", "modules", "link_format", "directory_urls", "search", "theme", "extra_css"] {
+    for key in ["site_name", "site_url", "docs", "modules", "link_format", "directory_urls", "search", "theme", "extra_css", "book"] {
         #expect(text.contains("`\(key)") || text.contains("\n\(key):"), "\(key)")
     }
 }

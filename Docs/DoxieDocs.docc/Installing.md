@@ -15,7 +15,8 @@ On Linux, the file is `dxd-linux-x86_64.tar.gz` or `dxd-linux-aarch64.tar.gz`. T
 Ubuntu 24.04 and Debian 13.
 
 `dxd` runs DocC, which comes with Xcode, or with Swift for Linux. Showing code needs the one from Swift 6.2.1 or later. The
-search of a website also needs [Node.js](https://nodejs.org) or [Pagefind](https://pagefind.app).
+search of a website also needs [Node.js](https://nodejs.org) or [Pagefind](https://pagefind.app). An EPUB or a PDF needs
+other programs, which <doc:MakingABook> lists.
 
 ## Build it yourself
 

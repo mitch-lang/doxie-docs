@@ -23,3 +23,10 @@ What DoxieDocs cannot do, and what to do instead.
 - `swift package dxd` only generates snippets. A plugin cannot compile the package it belongs to.
 - DocC drops HTML in articles, so `Array<Int>` loses `<Int>` unless it is in backticks.
 - Only Swift code gets colors.
+
+## Books
+
+- Tutorials are left out, as on a website.
+- A table cell can only contain text. A cell that spans others is shown as a single cell, with empty cells next to it.
+- A book cannot play videos. It shows the first picture of a video, and leads to the video on the website if there is one.
+- Only some readers show the dark variants of pictures. Kindle, for example, always shows the light ones.

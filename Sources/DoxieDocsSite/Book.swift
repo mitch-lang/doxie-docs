@@ -1,0 +1,368 @@
+import DoxieDocsCore
+import Foundation
+
+/// Writes documentation as a book: one Markdown file in the order of the topic groups, with the images that it shows.
+///
+/// [Pandoc](https://pandoc.org) turns it into an EPUB or a PDF.
+struct Book {
+    static let fileName = "book.md"
+    static let styleSheet = "book.css"
+
+    private let configuration: Configuration
+    private let root: URL
+    private let archives: [Archive]
+    /// The archive that contains each page.
+    private let owners: [String: Archive]
+    private let symbols: Bool
+
+    /// - Parameters:
+    ///   - root: The directory that the paths in the configuration are relative to.
+    ///   - symbols: Whether the pages of symbols are chapters too, and not only articles.
+    init(_ configuration: Configuration, root: URL, archives: [Archive], symbols: Bool) throws {
+        var owners: [String: Archive] = [:]
+        for archive in archives {
+            for path in archive.pages.keys.sorted() {
+                if let other = owners[path] {
+                    throw DoxieDocsError("\(other.url.lastPathComponent) and \(archive.url.lastPathComponent) both contain the page \(path)")
+                }
+                owners[path] = archive
+            }
+        }
+        self.configuration = configuration
+        self.root = root
+        self.archives = archives
+        self.owners = owners
+        self.symbols = symbols
+    }
+
+    struct Result {
+        var chapters = 0
+        /// The code of each Mermaid diagram. The book shows them as `diagrams/diagram-<number>.png`, from 1, if they are drawn.
+        var diagrams: [String] = []
+        var warnings: [String] = []
+    }
+
+    /// - Parameter drawsDiagrams: Whether Mermaid diagrams become pictures. Otherwise, they stay code.
+    func write(to directory: URL, drawsDiagrams: Bool) throws -> Result {
+        var result = Result()
+        result.warnings = archives.flatMap(\.tutorials).map { "\($0): tutorials are not supported" }
+        let chapters = try chapters()
+        let index = BookIndex(chapters: chapters, pages: owners.keys, configuration: configuration, drawsDiagrams: drawsDiagrams)
+        // Reads all pages a second time, so only if necessary.
+        lazy var externalLinks = externalLinks(in: owners.sorted { $0.key < $1.key }.map { $1.pages[$0]! })
+
+        var text = try frontMatter(in: directory)
+        var files: [(page: String, archive: Archive, file: String)] = []
+        for path in chapters {
+            let archive = owners[path]!
+            let node = try decode(RenderNode.self, from: archive.pages[path]!)
+            let renderer = MarkdownRenderer(path: path, node: node, book: index) { externalLinks[$0] }
+            text += "\n" + renderer.render()
+            result.warnings += renderer.warnings.map { "\(path): \($0)" }
+            files += renderer.files.sorted().map { (path, archive, $0) }
+        }
+        try Data(text.utf8).write(to: directory.appendingPathComponent(Self.fileName))
+        try Data(PackageResources.book_css).write(to: directory.appendingPathComponent(Self.styleSheet))
+        for (page, archive, file) in files {
+            let original = archive.url.appendingPathComponent(file)
+            guard FileManager.default.fileExists(atPath: original.path) else {
+                result.warnings.append("\(page): the file \(file) is missing")
+                continue
+            }
+            result.warnings += try copy(original, to: file, in: directory)
+        }
+        result.warnings += index.brokenLinks()
+        result.chapters = chapters.count
+        result.diagrams = index.diagrams
+        return result
+    }
+
+    /// The pages in the order of the topic groups, and then those that no group lists.
+    private func chapters() throws -> [String] {
+        var order: [String] = []
+        var seen: Set<String> = []
+        func visit(_ node: NavigationNode) {
+            if let path = node.path {
+                // A page can be in several groups.
+                guard owners[path] != nil, seen.insert(path).inserted else { return }
+                order.append(path)
+            }
+            node.children?.forEach(visit)
+        }
+        for archive in archives {
+            archive.navigation.forEach(visit)
+            order += archive.pages.keys.sorted().filter { seen.insert($0).inserted }
+        }
+        // The first page of a documentation set describes all of it, even if it is about a module.
+        let roots = Set(archives.flatMap { $0.navigation.compactMap(\.path) })
+        return try order.filter { path in
+            if roots.contains(path) { return true }
+            let kind = try decode(Kind.self, from: owners[path]!.pages[path]!).kind
+            return kind == "article" || symbols && kind == "symbol"
+        }
+    }
+
+    private struct Kind: Decodable { var kind: String }
+
+    /// The settings that Pandoc reads from the start of the file.
+    private func frontMatter(in directory: URL) throws -> String {
+        // Pandoc reads these as Markdown.
+        func value(_ text: String) -> String { quoted(MarkdownRenderer.guarded(MarkdownRenderer.escape(text))) }
+        var lines = ["---", "title: \(value(configuration.book.title ?? configuration.siteName))"]
+        if let author = configuration.book.author { lines.append("author: \(value(author))") }
+        lines.append("lang: en")
+        if let siteURL = configuration.siteURL { lines.append("identifier: \(value(siteURL))") }
+        lines.append("css: \(Self.styleSheet)")
+        // The contents list the chapters and their sections, not every group of topics.
+        lines.append("toc-depth: 2")
+        // For the PDF: links look like links, and table cells are not justified, which leaves gaps between words.
+        lines.append("linkcolor: \"#1a5fb4\"")
+        lines += ["header-includes: |", "  ```{=typst}", "  #show table.cell: set par(justify: false)", "  ```"]
+        if let cover = configuration.book.cover {
+            let file = root.appending(cover)
+            guard FileManager.default.fileExists(atPath: file.path), !isDirectory(file) else { throw DoxieDocsError("'book': there is no file \(file.path)") }
+            let name = "cover." + file.pathExtension.lowercased()
+            try FileManager.default.copyItem(at: file, to: directory.appendingPathComponent(name))
+            lines.append("cover-image: \(quoted(name))")
+        }
+        return (lines + ["---", ""]).joined(separator: "\n")
+    }
+
+    /// - Returns: A warning if `file` is a symbolic link. It could lead to private files, if the archive is from somebody else.
+    private func copy(_ file: URL, to path: String, in directory: URL) throws -> [String] {
+        if file.isSymbolicLink { return ["\(path) is a symbolic link, which is left out; replace it with the file itself"] }
+        let copy = directory.appendingPathComponent(path)
+        if FileManager.default.fileExists(atPath: copy.path) {
+            if FileManager.default.contentsEqual(atPath: file.path, andPath: copy.path) { return [] }
+            throw DoxieDocsError("there are different files for \(path) in the book, such as \(file.path)")
+        }
+        try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: file, to: copy)
+        return []
+    }
+}
+
+/// A text in double quotes, which YAML reads like JSON.
+private func quoted(_ text: String) -> String {
+    var quoted = "\""
+    for character in text.unicodeScalars {
+        switch character {
+        case "\\": quoted += "\\\\"
+        case "\"": quoted += "\\\""
+        case _ where character.value < 0x20 || character.value == 0x7F: quoted += String(format: "\\u%04X", character.value)
+        default: quoted.unicodeScalars.append(character)
+        }
+    }
+    return quoted + "\""
+}
+
+// MARK: - Index
+
+/// Where the pages and their headings are in the book, and on the website.
+final class BookIndex {
+    /// Where the files are on the website.
+    let locations: Locations
+    private let chapters: Set<String>
+    private let pages: Set<String>
+    /// The page in each file of the website.
+    private let files: [String: String]
+    private let siteURL: String?
+    private let drawsDiagrams: Bool
+
+    /// The ID of each chapter and heading, by `page` or `page#anchor`.
+    private var ids: [String: String] = [:]
+    private var taken: Set<String> = []
+    private var written: Set<String> = []
+    private var links: [(id: String, page: String, target: String)] = []
+    private(set) var diagrams: [String] = []
+
+    /// - Parameters:
+    ///   - chapters: The pages that the book contains.
+    ///   - pages: All pages of the documentation.
+    init(chapters: [String], pages: some Collection<String>, configuration: Configuration, drawsDiagrams: Bool) {
+        let locations = Locations(directoryURLs: configuration.directoryURLs)
+        self.locations = locations
+        self.chapters = Set(chapters)
+        self.pages = Set(pages)
+        files = Dictionary(uniqueKeysWithValues: pages.map { (locations.file(of: $0), $0) })
+        siteURL = configuration.siteURL
+        self.drawsDiagrams = drawsDiagrams
+    }
+
+    func hasPage(_ page: String) -> Bool { pages.contains(page) }
+
+    /// The page that a link to a file of the website leads to.
+    func page(atFile file: String) -> String? { files[file] ?? files[file + "/index.html"] }
+
+    /// The ID of a chapter, or of a heading in it.
+    ///
+    /// - Returns: `nil` if the book leaves out the page.
+    func link(to page: String, anchor: String?, from source: String) -> String? {
+        guard chapters.contains(page) else { return nil }
+        // Without a name, or with this one, a browser goes to the top of the page.
+        guard let anchor, !anchor.isEmpty, anchor.lowercased() != "top" else { return id(page, anchor: nil) }
+        let id = id(page, anchor: anchor)
+        links.append((id, source, page))
+        return id
+    }
+
+    /// The ID of a chapter, or of a heading in it. DocC gives headings with the same text the same anchor, but an ID has to be
+    /// unique, so the second one gets another ID.
+    func heading(on page: String, anchor: String?) -> String {
+        var id = id(page, anchor: anchor)
+        if written.contains(id) { id = unique(id) }
+        written.insert(id)
+        return id
+    }
+
+    /// The address of a page on the website, if `site_url` says where that is.
+    func address(of page: String, anchor: String?) -> String? {
+        guard let siteURL, pages.contains(page) else { return nil }
+        return siteURL + locations.link(from: "/", toPage: page, fragment: anchor?.replacing(/\s+/, with: "-"))
+    }
+
+    /// - Parameter file: The path of a file on the website.
+    func address(ofFile file: String) -> String? {
+        siteURL.map { $0 + locations.link(from: "/", toFile: file) }
+    }
+
+    /// - Returns: The number of the diagram, or `nil` if it stays code.
+    func diagram(_ code: String) -> Int? {
+        diagrams.append(code)
+        return drawsDiagrams ? diagrams.count : nil
+    }
+
+    /// The links to headings that the book does not contain.
+    func brokenLinks() -> [String] {
+        let anchors = Dictionary(ids.map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        return Set(links.filter { !written.contains($0.id) }.map { link in
+            let anchor = anchors[link.id].map { String($0.drop { $0 != "#" }.dropFirst()) } ?? link.id
+            return "\(link.page): there is no heading '\(anchor)' on \(link.target == link.page ? "this page" : link.target)"
+        }).sorted()
+    }
+
+    private func id(_ page: String, anchor: String?) -> String {
+        let key = anchor.map { "\(page)#\($0)" } ?? page
+        if let id = ids[key] { return id }
+        var name = Self.name(page.hasPrefix("/documentation/") ? String(page.dropFirst("/documentation/".count)) : page)
+        if let anchor { name += "--" + Self.name(anchor) }
+        let id = unique(name.first?.isLetter == true ? name : "p" + name)
+        ids[key] = id
+        return id
+    }
+
+    private func unique(_ name: String) -> String {
+        var id = name
+        var count = 1
+        while !taken.insert(id).inserted {
+            count += 1
+            id = "\(name)-\(count)"
+        }
+        return id
+    }
+
+    /// Letters, digits, and hyphens, which Pandoc keeps in an ID for EPUB and Typst alike.
+    private static func name(_ text: String) -> String {
+        var name = ""
+        for character in text.lowercased().unicodeScalars {
+            if character.isASCII, CharacterSet.alphanumerics.contains(character) {
+                name.unicodeScalars.append(character)
+            } else if !name.isEmpty, !name.hasSuffix("-") {
+                name += "-"
+            }
+        }
+        while name.hasSuffix("-") { name.removeLast() }
+        return name
+    }
+}
+
+// MARK: - Tools
+
+/// Runs [Pandoc](https://pandoc.org), which makes an EPUB or a PDF from the Markdown of a book.
+struct Pandoc {
+    private let pandoc: URL
+    private let typst: URL?
+
+    /// - Parameters:
+    ///   - pdf: Whether to make a PDF, which needs [Typst](https://typst.app) too.
+    ///   - path: The directories to look in, as in the environment variable `PATH`.
+    init(pdf: Bool, path: String? = ProcessInfo.processInfo.environment["PATH"]) throws {
+        guard let pandoc = executable("pandoc", path: path) else {
+            throw DoxieDocsError("EPUB and PDF files need Pandoc; install it as https://pandoc.org/installing.html describes, or leave out --epub and --pdf")
+        }
+        self.pandoc = pandoc
+        typst = executable("typst", path: path)
+        if pdf, typst == nil {
+            throw DoxieDocsError("PDF files need Typst; install it as https://github.com/typst/typst#installation describes, or leave out --pdf")
+        }
+    }
+
+    /// The options for both formats. With a long line in a table, Pandoc would make all columns the same width, unless it
+    /// counts lines as shorter than they are.
+    private var options: [String] { [pandoc.path, Book.fileName, "--from=markdown", "--toc", "--columns=10000"] }
+
+    /// Writes `book.epub` next to the Markdown file.
+    func epub(_ book: URL, log: FileHandle) throws {
+        try run(options + ["--output=book.epub"], in: book, log: log)
+    }
+
+    /// Writes `book.pdf` next to the Markdown file.
+    func pdf(_ book: URL, log: FileHandle) throws {
+        guard let typst else { throw DoxieDocsError("PDF files need Typst") }
+        // Pandoc only treats Typst as Typst if it is called by its name. Given a path, it moves the pictures to a directory that
+        // Typst cannot read.
+        let directories = [typst.deletingLastPathComponent().path] + [ProcessInfo.processInfo.environment["PATH"]].compactMap { $0 }
+        try run(
+            options + ["--pdf-engine=typst", "--output=book.pdf"], in: book,
+            environment: ["PATH": directories.joined(separator: ":")], log: log
+        )
+    }
+}
+
+/// Draws Mermaid diagrams as pictures, with [Mermaid's command-line tool](https://github.com/mermaid-js/mermaid-cli).
+struct DiagramTool {
+    /// The version to get through `npx`.
+    private static let version = "12.2.0"
+
+    private let command: [String]
+
+    /// - Parameter path: The directories to look in, as in the environment variable `PATH`.
+    /// - Returns: `nil` if neither `mmdc` nor `npx` is installed.
+    init?(path: String? = ProcessInfo.processInfo.environment["PATH"]) {
+        if let mmdc = executable("mmdc", path: path) {
+            command = [mmdc.path]
+        } else if let npx = executable("npx", path: path) {
+            command = [npx.path, "--yes", "--loglevel=error", "--package=@mermaid-js/mermaid-cli@\(Self.version)", "--", "mmdc"]
+        } else {
+            return nil
+        }
+    }
+
+    /// Writes `diagram-<number>.png` in the light theme and `diagram-<number>-dark.png` in the dark one, from 1.
+    func draw(_ diagrams: [String], in directory: URL, log: FileHandle) throws {
+        if diagrams.isEmpty { return }
+        let work = try TemporaryDirectory()
+        defer { work.remove() }
+        // One file for all diagrams, because the tool starts a browser for each file.
+        let markdown = diagrams.map { "```mermaid\n\($0)\n```\n" }.joined(separator: "\n")
+        try Data(markdown.utf8).write(to: work.url.appendingPathComponent("diagrams.md"))
+        var options = ["--quiet", "--input", "diagrams.md", "--outputFormat", "png", "--backgroundColor", "transparent", "--scale", "2"]
+        // Chrome only runs as root without its sandbox.
+        if getuid() == 0 {
+            try Data(#"{"args": ["--no-sandbox"]}"#.utf8).write(to: work.url.appendingPathComponent("puppeteer.json"))
+            options += ["--puppeteerConfigFile", "puppeteer.json"]
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for (theme, suffix) in [("default", ""), ("dark", "-dark")] {
+            try run(command + options + ["--theme", theme, "--output", "\(theme).md"], in: work.url, log: log)
+            for number in 1...diagrams.count {
+                // The tool names the pictures after the Markdown file that it writes.
+                let picture = work.url.appendingPathComponent("\(theme)-\(number).png")
+                guard FileManager.default.fileExists(atPath: picture.path) else {
+                    throw DoxieDocsError("Mermaid's command-line tool did not draw diagram \(number) in the theme '\(theme)'")
+                }
+                try FileManager.default.moveItem(at: picture, to: directory.appendingPathComponent("diagram-\(number)\(suffix).png"))
+            }
+        }
+    }
+}

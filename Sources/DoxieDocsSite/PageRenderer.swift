@@ -503,9 +503,7 @@ extension PageRenderer {
 
     /// An archive can come from somebody else, whose links should not run code on this site.
     private func isSafe(_ url: String) -> Bool {
-        // A browser ignores these characters in front of the scheme, and some of them inside it.
-        let scheme = url.unicodeScalars.filter { $0.value > 0x20 }.prefix { $0 != ":" }
-        guard ["javascript", "data", "vbscript"].contains(String(String.UnicodeScalarView(scheme)).lowercased()) else { return true }
+        guard runsCode(url) else { return true }
         warn("the link to '\(url)' is left out, because it can run code")
         return false
     }

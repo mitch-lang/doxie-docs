@@ -31,12 +31,22 @@ package struct Configuration: Equatable {
     /// Style sheets that a page loads after the one of the theme.
     var extraCSS: [String] = []
     var search = true
+    var book = Book()
 
     struct Theme: Equatable {
         /// A directory with templates and other files. They replace the ones of the same name, or add to them.
         var customDirectory: String?
         /// The color of links, in any notation that CSS has.
         var accent: String?
+    }
+
+    /// What an EPUB and a PDF say about themselves.
+    struct Book: Equatable {
+        /// By default, the name of the site.
+        var title: String?
+        var author: String?
+        /// A picture for the cover of an EPUB.
+        var cover: String?
     }
 
     package init(contentsOf file: URL) throws {
@@ -99,6 +109,7 @@ package struct Configuration: Equatable {
             case "directory_urls": directoryURLs = try value.bool(for: "directory_urls")
             case "search": search = try value.bool(for: "search")
             case "theme": theme = try Theme(value)
+            case "book": book = try Book(value)
             case "extra_css":
                 guard let items = value.sequence else { throw Problem(value, "'extra_css' has to be a list of files") }
                 for item in items { extraCSS.append(try item.text(for: "extra_css")) }
@@ -138,6 +149,20 @@ extension Configuration.Theme {
                 guard color.wholeMatch(of: /[#\w(),.%\/ \-]+/) != nil else { throw .init(value, "'accent' has to be a color such as \"#7c3aed\"") }
                 accent = color
             default: throw .init(key, "unknown setting '\(key.string ?? "")' in 'theme'; use 'custom_dir' or 'accent'")
+            }
+        }
+    }
+}
+
+extension Configuration.Book {
+    fileprivate init(_ node: Node) throws(Configuration.Problem) {
+        guard let mapping = node.mapping else { throw .init(node, "'book' has to contain settings such as 'author: Jane Doe'") }
+        for (key, value) in mapping {
+            switch key.string {
+            case "title": title = try value.text(for: "title")
+            case "author": author = try value.text(for: "author")
+            case "cover": cover = try value.text(for: "cover")
+            default: throw .init(key, "unknown setting '\(key.string ?? "")' in 'book'; use 'title', 'author', or 'cover'")
             }
         }
     }

@@ -38,6 +38,7 @@ docs:
 | `theme`, `extra_css` | See <doc:ChangingTheLook> |
 | `modules` | Where each module is, such as `Shop: Sources/Shop`. Only needed if there is no `Package.swift` |
 | `link_format` | See <doc:LinkingToTheSource> |
+| `book` | See <doc:MakingABook> |
 
 A `target` has to compile with `swift build`, and `doxie.yml` has to be next to `Package.swift`. For code that needs iOS, build
 the documentation in Xcode or with `xcodebuild docbuild`, and use `archive`.

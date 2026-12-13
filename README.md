@@ -1,7 +1,7 @@
 # DoxieDocs
 
 Shows live production Swift code in DocC articles, without copying it, and turns them into a website with full-text search,
-diagrams, and your own look.
+diagrams, and your own look, or into an EPUB or a PDF.
 
 ```markdown
 @Snippet(path: "SessionManager.restoreSession()")
@@ -74,6 +74,7 @@ are in [Docs/DoxieDocs.docc](Docs/DoxieDocs.docc):
 - [Show code in articles](Docs/DoxieDocs.docc/ShowingCode.md), and [use DoxieDocs with Xcode](Docs/DoxieDocs.docc/UsingXcode.md)
 - [Build a website](Docs/DoxieDocs.docc/BuildingAWebsite.md), and [publish it on GitHub Pages](Docs/DoxieDocs.docc/PublishingOnGitHubPages.md)
 - [Change the look](Docs/DoxieDocs.docc/ChangingTheLook.md), and [write templates](Docs/DoxieDocs.docc/WritingTemplates.md)
+- [Make a book](Docs/DoxieDocs.docc/MakingABook.md) as an EPUB or a PDF
 - [Install dxd](Docs/DoxieDocs.docc/Installing.md), and its [limits](Docs/DoxieDocs.docc/Limits.md)
 
 ## Background

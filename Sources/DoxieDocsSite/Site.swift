@@ -176,14 +176,7 @@ struct Site {
     }
 
     private func externalLinks() -> [String: Reference] {
-        var links: [String: Reference] = [:]
-        for (path, archive) in owners.sorted(by: { $0.key < $1.key }) {
-            let references = (try? decode(RenderNode.self, from: archive.pages[path]!))?.references ?? [:]
-            for case (let identifier, .link(let url, let title, let content)) in references where links[identifier] == nil {
-                links[identifier] = .link(url: url, title: title, content: content)
-            }
-        }
-        return links
+        DoxieDocsSite.externalLinks(in: owners.sorted { $0.key < $1.key }.map { $1.pages[$0]! })
     }
 
     private func write(_ text: String, to file: URL) throws {
