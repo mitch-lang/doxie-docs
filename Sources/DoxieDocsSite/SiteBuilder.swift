@@ -247,7 +247,7 @@ package struct SiteBuilder {
             .filter { $0.hasPrefix("Package") && $0.hasSuffix(".swift") }.map(root.appendingPathComponent)
         let named: [URL] = [root] + inputs + [configurationFile].compactMap { $0 } + manifests
         // Also where the documentation does not need the package, whose description has the resources.
-        let declared = resources.flatMap { target in target.resources.map { root.appending(target.directory).appending($0.path) } }
+        let declared = resources.flatMap { target in target.resources.map(root.appending(target.directory).appending) }
         // A module of the package is also a target, with the same files.
         var checked: Set<String> = []
         let all = (named + sources(of: package) + catalogs + shown + code + declared + authored).filter { checked.insert($0.standardizedFileURL.path).inserted }
@@ -308,37 +308,16 @@ package struct SiteBuilder {
         return [directory] + entries.filter { (try? $0.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true }
     }
 
-    /// The directory of a target that dxd reads, which `output` would be in, unless it is the whole package, or the target
-    /// excludes that part of it.
+    /// The directory of a target that dxd reads, which `output` would be in, unless it is the whole package. Also a part that the
+    /// target excludes counts, as symbolic links can lead in and out of it.
     private func directoryOfTarget(reading output: URL, in package: SwiftPackage?) -> URL? {
-        for target in package?.targets ?? [] {
-            let directory = root.appending(target.path)
-            if !directory.contains(root), directory.contains(partOf: output), !Self.isExcluded(output, by: target.excluded, in: directory) {
-                return directory
-            }
-        }
-        return nil
+        package?.targets.map { root.appending($0.path) }.first { !$0.contains(root) && $0.contains(partOf: output) }
     }
 
-    /// A resource that `output` would be in, also a directory, all of whose files SwiftPM takes, unless it processes them and
-    /// the target excludes that part of it.
+    /// A resource that `output` would be in, also a directory, as SwiftPM takes all its files. Also a part that the target
+    /// excludes counts, as symbolic links can lead in and out of it.
     private func resource(containing output: URL, in resources: [SwiftPackage.DeclaredResources]) -> URL? {
-        for target in resources {
-            let directory = root.appending(target.directory)
-            let isExcluded = Self.isExcluded(output, by: target.excluded, in: directory)
-            for resource in target.resources where directory.appending(resource.path).contains(partOf: output) {
-                if !(resource.isProcessed && isExcluded) { return directory.appending(resource.path) }
-            }
-        }
-        return nil
-    }
-
-    /// Whether the directory that replaces `output` will be in a part of a target that it excludes. That is where the output is,
-    /// as a symbolic link in an excluded directory can lead elsewhere, but where a symbolic link to it is, which dxd replaces.
-    private static func isExcluded(_ output: URL, by excluded: [String], in directory: URL) -> Bool {
-        let output = output.standardizedFileURL
-        let place = output.deletingLastPathComponent().realComponents + [output.lastPathComponent]
-        return excluded.contains { place.starts(with: directory.appending($0).realComponents) }
+        resources.lazy.flatMap { target in target.resources.map(self.root.appending(target.directory).appending) }.first { $0.contains(partOf: output) }
     }
 
     /// Whether `directory` is missing, empty, or one that dxd made.

@@ -22,22 +22,14 @@ struct SwiftPackage {
         struct Resource: Decodable { var path: String }
 
         /// The resources as `Package.swift` declares them, also directories, relative to `path`.
-        var declaredResources: [DeclaredResource] = []
+        var declaredResources: [String] = []
 
         /// What does not belong to the target, relative to `path`.
         var excluded: [String] = []
 
         private enum CodingKeys: String, CodingKey { case name, c99name, path, sources, type, resources, moduleType = "module_type" }
 
-        struct DeclaredResource {
-            /// Relative to the directory of the target.
-            var path: String
-            /// SwiftPM leaves out what the target excludes from a directory that it processes, but copies all of one that it
-            /// copies.
-            var isProcessed: Bool
-        }
-
-        var declared: DeclaredResources { DeclaredResources(directory: path, resources: declaredResources, excluded: excluded) }
+        var declared: DeclaredResources { DeclaredResources(directory: path, resources: declaredResources) }
 
         /// Whether `@Snippet` finds code in it.
         var isSwiftModule: Bool { moduleType == "SwiftTarget" && !["test", "snippet"].contains(type) }
@@ -47,9 +39,8 @@ struct SwiftPackage {
     struct DeclaredResources {
         /// The directory of the target, relative to the package.
         var directory: String
-        var resources: [Target.DeclaredResource]
-        /// Relative to `directory`.
-        var excluded: [String]
+        /// Also directories, relative to `directory`.
+        var resources: [String]
     }
 
     /// The resources of the targets, which SwiftPM finds without the dependencies of the package, unlike the rest that `init`
@@ -72,7 +63,7 @@ struct SwiftPackage {
             }
             let parent = parents.first(where: isDirectory) ?? parents[0]
             let directory = target.path ?? (isDirectory("\(parent)/\(target.name)") ? "\(parent)/\(target.name)" : parent)
-            return DeclaredResources(directory: directory, resources: resources.map(\.declared), excluded: target.exclude ?? [])
+            return DeclaredResources(directory: directory, resources: resources.map(\.path))
         }
     }
 
@@ -90,15 +81,7 @@ struct SwiftPackage {
             var exclude: [String]?
             var resources: [Resource]?
 
-            struct Resource: Decodable {
-                var path: String
-                /// Such as `process`, with its options.
-                var rule: [String: Options]?
-
-                struct Options: Decodable { init(from decoder: any Decoder) {} }
-
-                var declared: SwiftPackage.Target.DeclaredResource { .init(path: path, isProcessed: rule?["process"] != nil) }
-            }
+            struct Resource: Decodable { var path: String }
         }
     }
 
@@ -122,7 +105,7 @@ struct SwiftPackage {
         targets = manifest.targets.compactMap { declared in
             guard var target = described.first(where: { $0.name == declared.name }) else { return nil }
             target.excluded = declared.exclude ?? []
-            target.declaredResources = declared.resources?.map(\.declared) ?? []
+            target.declaredResources = declared.resources?.map(\.path) ?? []
             return target
         }
         emptyTargets = manifest.targets.map(\.name).filter { name in !described.contains { $0.name == name } }

@@ -247,8 +247,8 @@ func booksOutsideTheDocumentation(output: String) throws {
     }
 }
 
-/// SwiftPM leaves out what a target excludes from a directory that it processes, but copies all of one that it copies. It builds
-/// them into the package, also where the documentation does not need it.
+/// dxd writes in no resource, also where the documentation does not need the package, nor in a part of one that the target
+/// excludes, as symbolic links can lead in and out of it.
 @Test(arguments: ["copy", "process"], [true, false]) func booksInExcludedResources(rule: String, documentsTarget: Bool) throws {
     let target = ".target(name: \"Kit\", exclude: [\"Assets/book\"], resources: [.\(rule)(\"Assets\")])"
     let root = try directory(guide([
@@ -260,65 +260,19 @@ func booksOutsideTheDocumentation(output: String) throws {
     let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n\(documented)  - catalog: Guide.docc\n"))
     #expect(builder.needsPackage == documentsTarget)
     let output = root.appendingPathComponent("Sources/Kit/Assets/book")
-    if rule == "process" {
-        #expect(try builder.buildBook(to: output, strict: false, options: .init(), path: tools([:]), isRoot: false).errors == [])
-        #expect(FileManager.default.fileExists(atPath: output.appendingPathComponent("book.md").path))
-    } else {
-        let error = #expect(throws: (any Error).self) {
-            try builder.buildBook(to: output, strict: false, options: .init(), path: tools([:]), isRoot: false)
-        }
-        #expect("\(try #require(error))".contains(/SwiftPM builds the files in \S*\/Sources\/Kit\/Assets into the package, so dxd cannot write/))
-    }
-}
-
-/// A symbolic link in a directory that a target excludes can lead to one that it does not.
-@Test(arguments: [true, false]) func booksThroughLinksInExcludedDirectories(documentsTarget: Bool) throws {
-    let target = ".target(name: \"Kit\", exclude: [\"Excluded\"], resources: [.process(\"Assets\")])"
-    let root = try directory(guide([
-        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [\(target)])\n",
-        "Sources/Kit/Kit.swift": "public struct Box {}\n",
-        "Sources/Kit/Assets/logo.txt": "Logo\n",
-        "Sources/Kit/Excluded/notes.txt": "Notes\n",
-    ]))
-    try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("Sources/Kit/Excluded/link").path, withDestinationPath: "../Assets")
-    let documented = documentsTarget ? "  - target: Kit\n" : ""
-    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n\(documented)  - catalog: Guide.docc\n"))
     let error = #expect(throws: (any Error).self) {
-        try builder.buildBook(to: root.appendingPathComponent("Sources/Kit/Excluded/link/book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
+        try builder.buildBook(to: output, strict: false, options: .init(), path: tools([:]), isRoot: false)
     }
     let message = "\(try #require(error))"
     if documentsTarget {
         #expect(message.contains(/dxd reads the files in \S*\/Sources\/Kit, so it cannot write/))
     } else {
-        #expect(message.contains(/SwiftPM builds the files in \S*\/Sources\/Kit\/Assets into the package/))
+        #expect(message.contains(/SwiftPM builds the files in \S*\/Sources\/Kit\/Assets into the package, so dxd cannot write/))
     }
-    #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Sources/Kit/Assets/book").path))
+    #expect(!FileManager.default.fileExists(atPath: output.path))
 }
 
-/// dxd replaces a symbolic link with a directory, where the link is, which can be in resources that the place it leads to is not.
-@Test(arguments: [true, false]) func booksInPlaceOfLinksToExcludedDirectories(documentsTarget: Bool) throws {
-    let target = ".target(name: \"Kit\", exclude: [\"Excluded\"], resources: [.process(\"Assets\")])"
-    let root = try directory(guide([
-        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [\(target)])\n",
-        "Sources/Kit/Kit.swift": "public struct Box {}\n",
-        "Sources/Kit/Assets/logo.txt": "Logo\n",
-        "Sources/Kit/Excluded/notes.txt": "Notes\n",
-    ]))
-    try FileManager.default.createDirectory(at: root.appendingPathComponent("Sources/Kit/Excluded/empty"), withIntermediateDirectories: false)
-    try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("Sources/Kit/Assets/book").path, withDestinationPath: "../Excluded/empty")
-    let documented = documentsTarget ? "  - target: Kit\n" : ""
-    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n\(documented)  - catalog: Guide.docc\n"))
-    let error = #expect(throws: (any Error).self) {
-        try builder.buildBook(to: root.appendingPathComponent("Sources/Kit/Assets/book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
-    }
-    let message = "\(try #require(error))"
-    if documentsTarget {
-        #expect(message.contains(/dxd reads the files in \S*\/Sources\/Kit, so it cannot write/))
-    } else {
-        #expect(message.contains(/SwiftPM builds the files in \S*\/Sources\/Kit\/Assets into the package/))
-    }
-    #expect(root.appendingPathComponent("Sources/Kit/Assets/book").isSymbolicLink)
-}
+
 
 /// Without the resources of the package, dxd cannot tell whether an output in it is one of them.
 @Test func booksInPackagesThatSwiftPMCannotRead() throws {
@@ -405,7 +359,8 @@ func booksOutsideTheDocumentation(output: String) throws {
     #expect("\(try #require(kept))".contains(/dxd did not write \S*\/book\/\.DS_Store\/kept\.txt/))
 }
 
-/// SwiftPM does not read a directory that the target excludes.
+/// dxd writes in no part of a target that it reads, also not in one that the target excludes, as symbolic links can lead in and
+/// out of it.
 @Test func booksInExcludedDirectories() throws {
     let manifest = "let package = Package(name: \"P\", targets: [.target(name: \"Kit\", exclude: [\"book\"])])"
     let root = try directory(guide([
@@ -413,9 +368,10 @@ func booksOutsideTheDocumentation(output: String) throws {
         "Sources/Kit/Kit.swift": "public struct Box {}\n",
     ]))
     let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n  - target: Kit\n  - catalog: Guide.docc\n"))
-    let outcome = try builder.buildBook(to: root.appendingPathComponent("Sources/Kit/book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
-    #expect(outcome.errors == [])
-    #expect(outcome.pages > 0)
+    let error = #expect(throws: (any Error).self) {
+        try builder.buildBook(to: root.appendingPathComponent("Sources/Kit/book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
+    }
+    #expect("\(try #require(error))".contains(/dxd reads the files in \S*\/Sources\/Kit, so it cannot write/))
 }
 
 /// Pandoc names code blocks and their lines in an EPUB, which a chapter must not take.
