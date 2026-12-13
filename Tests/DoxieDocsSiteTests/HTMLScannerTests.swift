@@ -20,11 +20,13 @@ private let examples: [(html: String, ids: Set<String>, links: [String])] = [
     // Elements that contain only text.
     ("<script>if (1 <a && b.id = 'x') { '</b><b id=c>' }</SCRIPT><b id=d><title><b id=e></title>", ["d"], []),
     ("<style>/* <b id=c> */</style><textarea><a href=#a></textarea ><b id=d>", ["d"], []),
+    ("<textarea></textarea-example><a href=#a></textareas><b id=c></textarea/><b id=d><title></title\n><b id=e>", ["d", "e"], []),
     // Not finished.
     ("<a id=\"b", ["b"], []),
     ("<a id=", [""], []),
     ("<a id", [], []),
     ("<script><b id=c>", [], []),
+    ("<script></script", [], []),
     ("<", [], []),
     ("", [], []),
 ]
@@ -34,4 +36,10 @@ func idsAndLinks(html: String, ids: Set<String>, links: [String]) {
     let scanner = HTMLScanner(Data(html.utf8))
     #expect(scanner.ids == ids)
     #expect(scanner.links == links)
+}
+
+@Test func baseOfTheLinks() {
+    func base(_ html: String) -> String? { HTMLScanner(Data(html.utf8)).base }
+    #expect(base("<a href='a'><link href='b'>") == nil)
+    #expect(base("<!-- <base href='a'> --><base target=_top><base href=' /b&amp;c/ '><base href='d'>") == "/b&c/")
 }

@@ -234,6 +234,27 @@ private func convert(_ catalog: String, in root: URL) throws {
 
     try write("<a href='../#top'>x</a><a href='#nothing'>x</a><a href='../about'>x</a>", to: root.appendingPathComponent("theme/about/index.html"))
     #expect(try warnings("#dxd-main") == ["about/index.html: there is no heading 'nothing' on this page"])
+    // Relative to another address than the one of the page.
+    for (base, problems) in [
+        ("/project/", []), ("https://example.org/project/", []), ("..", []), ("/blog/", []), ("https://example.com/", []),
+        ("/project/about/", ["a link leads to /about/about/index.html, which is not on this site", "there is no heading 'top-1' on this page"]),
+    ] {
+        try write("<base href='\(base)'><a href='about/'>x</a><a href='#top-1'>x</a>", to: root.appendingPathComponent("theme/about/index.html"))
+        try write("<p id='top-1'>", to: root.appendingPathComponent("theme/index.html"))
+        #expect(try warnings("#dxd-main") == problems.map { "about/index.html: \($0)" }, "\(base)")
+    }
+    try write("", to: root.appendingPathComponent("theme/about/index.html"))
+    // Other names for pages. The case of the name still counts.
+    try write("<a href='New.HTML#x'>x</a><a href='new.html'>x</a>", to: root.appendingPathComponent("theme/old.htm"))
+    try write("", to: root.appendingPathComponent("theme/New.HTML"))
+    #expect(try warnings("{{root}}old.htm#y") == (onAllPages("there is no heading 'y' on old.htm") + [
+        "old.htm: a link leads to /new.html, which is not on this site", "old.htm: there is no heading 'x' on New.HTML",
+    ]))
+    try FileManager.default.removeItem(at: root.appendingPathComponent("theme/old.htm"))
+    // A server shows this page at any address.
+    try write("{{<base}}{{$body}}<main id='dxd-main'><a href='index.html'>x</a><a href='{{root}}'>x</a></main>{{/body}}{{/base}}", to: root.appendingPathComponent("theme/not-found.mustache"))
+    #expect(try warnings("#dxd-main") == ["404.html: the link 'index.html' only works at the top of the site; write '{{root}}' in front of it"])
+    try FileManager.default.removeItem(at: root.appendingPathComponent("theme/not-found.mustache"))
     // One mistake in a template, and not a warning for each page.
     for number in 1...9 { try write("# Page \(number)\n\nText.\n", to: root.appendingPathComponent("Guide.docc/Page\(number).md")) }
     try write("", to: root.appendingPathComponent("theme/about/index.html"))

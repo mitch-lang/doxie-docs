@@ -33,7 +33,11 @@
   };
   addEventListener("hashchange", showTarget);
   // There is no such event for a link to the address that is already open.
-  document.addEventListener("click", (event) => { if (event.target.closest?.("a")?.href === location.href) showTarget(); });
+  document.addEventListener("click", (event) => {
+    const link = event.target.closest?.("a");
+    const isElsewhere = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || link?.target;
+    if (link?.href === location.href && !isElsewhere && !event.defaultPrevented) showTarget();
+  });
   showTarget();
 
   // Search

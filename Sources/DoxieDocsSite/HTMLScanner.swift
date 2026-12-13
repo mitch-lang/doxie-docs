@@ -7,6 +7,8 @@ struct HTMLScanner {
     private(set) var ids: Set<String> = []
     /// The addresses in `<a>` and `<area>`, in the order of the page.
     private(set) var links: [String] = []
+    /// The address in the first `<base>`, which the links are relative to.
+    private(set) var base: String?
 
     private var rest: ArraySlice<UInt8>
 
@@ -44,16 +46,18 @@ struct HTMLScanner {
             guard let value = value() else { continue }
             if attribute == "id" {
                 ids.insert(Self.decode(value))
-            } else if attribute == "href", tag == "a" || tag == "area" {
-                links.append(Self.decode(value).trimmingCharacters(in: .whitespacesAndNewlines))
+            } else if attribute == "href", tag == "a" || tag == "area" || tag == "base" {
+                let url = Self.decode(value).trimmingCharacters(in: .whitespacesAndNewlines)
+                if tag != "base" { links.append(url) } else if base == nil { base = url }
             }
         }
         // These contain only text, up to their own end.
         guard ["script", "style", "textarea", "title"].contains(tag) else { return }
         while let next = rest.firstIndex(of: UInt8(ascii: "<")) {
-            rest = rest[next...]
-            if rest.starts(with: "</".utf8), String(decoding: rest.dropFirst(2).prefix(tag.utf8.count), as: UTF8.self).lowercased() == tag { return }
+            rest = rest[next...].dropFirst()
+            guard rest.first == UInt8(ascii: "/") else { continue }
             rest = rest.dropFirst()
+            if rest.first.map(Self.isLetter) == true, name() == tag { return }
         }
     }
 

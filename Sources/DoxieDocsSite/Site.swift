@@ -126,7 +126,12 @@ struct Site {
     /// Follows the links on the finished pages, because a template or a file of the theme can add and leave out links and headings.
     private func brokenLinks(in directory: URL, files: Set<String>) throws -> [String] {
         let paths = Dictionary(uniqueKeysWithValues: owners.keys.map { (locations.file(of: $0), $0) })
-        func isPage(_ file: String) -> Bool { file.hasSuffix(".html") }
+        func isPage(_ file: String) -> Bool { [".html", ".htm"].contains(where: file.lowercased().hasSuffix) }
+        /// Without the way to the site, or `nil` for something else on the same domain.
+        func local(_ url: String) -> String? {
+            guard url.hasPrefix("/") else { return url }
+            return url.hasPrefix(basePath) ? "/" + url.dropFirst(basePath.count) : nil
+        }
         var problems: [String: Set<String>] = [:]
         func report(_ problem: String, on file: String) { problems[problem, default: []].insert(paths[file] ?? file) }
 
@@ -135,13 +140,19 @@ struct Site {
         for file in files where isPage(file) {
             let html = HTMLScanner(try Data(contentsOf: directory.appendingPathComponent(file)))
             ids[file] = html.ids
-            for var url in html.links {
-                if url.hasPrefix("/") {
-                    // Something else on the same domain.
-                    guard url.hasPrefix(basePath) else { continue }
-                    url = "/" + url.dropFirst(basePath.count)
+            var start = file
+            if var base = html.base {
+                if let site = configuration.siteURL, base.hasPrefix(site) { base = basePath + base.dropFirst(site.count) }
+                guard let link = local(base).flatMap({ locations.localLink($0, from: file) }) else { continue }
+                start = link.file
+            }
+            for url in html.links {
+                guard let link = local(url).flatMap({ locations.localLink($0, from: start) }) else { continue }
+                // A server shows this page at any address.
+                if start == "404.html", let first = url.first, !"/#?".contains(first) {
+                    report("the link '\(url)' only works at the top of the site; write '{{root}}' in front of it", on: file)
+                    continue
                 }
-                guard let link = locations.localLink(url, from: file) else { continue }
                 guard let target = [link.file, link.file + "/index.html"].first(where: files.contains) else {
                     report("a link leads to /\(link.file), which is not on this site", on: file)
                     continue
