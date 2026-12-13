@@ -220,15 +220,22 @@ func booksOutsideTheDocumentation(output: String) throws {
         "\(target)/Kit.swift": "public struct Box {}\n",
         "\(target)/Assets/Images/Logos/logo.txt": "Logo\n",
     ]))
-    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n  - target: Kit\n  - catalog: Guide.docc\n"))
+    // A target that is the whole package has the catalog itself.
+    let catalog = target == "." ? "" : "  - catalog: Guide.docc\n"
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n  - target: Kit\n" + catalog))
     let output = root.appendingPathComponent(target).appendingPathComponent("Assets/Images/book")
     let error = #expect(throws: (any Error).self) {
         try builder.buildBook(to: output, strict: false, options: .init(), path: tools([:]), isRoot: false)
     }
     let message = "\(try #require(error))"
-    // SwiftPM names the file, not the directory that the manifest does.
-    #expect(message.contains(/dxd reads the files in \S*\/(Sources\/Kit|Assets), so it cannot write/))
+    #expect(message.contains(/dxd reads the files in \S*\/(Sources\/Kit|Assets\/Images), so it cannot write/))
     #expect(!FileManager.default.fileExists(atPath: output.path))
+    // Next to the resources is fine, where they are not in the directory of a target.
+    if target == "." {
+        let outcome = try builder.buildBook(to: root.appendingPathComponent("Assets/book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
+        #expect(outcome.errors == [])
+        #expect(outcome.pages > 0)
+    }
 }
 
 /// dxd would replace a symbolic link that leads to the output with a directory, where the link is.
@@ -534,18 +541,21 @@ func booksDoNotReplaceCodeOfModules(modules: String) throws {
         }
         """,
         "Sources/Kit/Kit.docc/Kit.md": "# ``Kit``\n\nThe module.\n\n## Topics\n\n- <doc:Article>\n- ``Box``\n",
-        "Sources/Kit/Kit.docc/Article.md": "# Article\n\nAbout ``Box/open(force:)``.\n",
+        "Sources/Kit/Kit.docc/Article.md": "# Article\n\nAbout ``Box/open(force:)``.\n\nSee [its methods](/documentation/kit/box#topics) and [nothing](/documentation/kit/box#Missing).\n",
     ])
     let yaml = "site_url: https://example.org/kit\ndocs:\n  - target: Kit\n"
-    var outcome = try buildBook(root, yaml)
-    #expect(outcome.errors + outcome.warnings == [])
+    let missing = "/documentation/kit/article: there is no heading 'Missing' on /documentation/kit/box"
+    var outcome = try buildBook(root, yaml, strict: false)
+    #expect(outcome.errors + outcome.warnings == [missing])
     var markdown = try text(root.appendingPathComponent("book/book.md"))
     #expect(markdown.matches(of: /\n# (.+) \{#/).map(\.1) == ["Kit", "Article"])
     #expect(markdown.contains("About [`open(force:)`](https://example.org/kit/documentation/kit/box/open%28force%3A%29/)."))
+    // The website has the heading, or else a link to the page.
+    #expect(markdown.contains("See [its methods](https://example.org/kit/documentation/kit/box/#topics) and [nothing](https://example.org/kit/documentation/kit/box/)."))
     #expect(brokenLinks(in: markdown) == [])
 
-    outcome = try buildBook(root, yaml, options: .init(symbols: true))
-    #expect(outcome.errors + outcome.warnings == [])
+    outcome = try buildBook(root, yaml, options: .init(symbols: true), strict: false)
+    #expect(outcome.errors + outcome.warnings == [missing])
     markdown = try text(root.appendingPathComponent("book/book.md"))
     #expect(markdown.matches(of: /\n# (.+) \{#/).map(\.1) == ["Kit", "Article", "`Box`", "`open(force:)`"])
     #expect(markdown.contains("About [`open(force:)`](#kit-box-open-force)."))

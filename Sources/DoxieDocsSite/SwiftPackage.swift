@@ -15,10 +15,14 @@ struct SwiftPackage {
         /// `SwiftTarget` if it contains Swift code.
         var moduleType: String
 
-        /// The files and directories that the target copies or processes, with their full paths.
+        /// The files and directories that the target copies or processes, with their full paths. SwiftPM names each file of a
+        /// directory that it processes.
         var resources: [Resource]?
 
         struct Resource: Decodable { var path: String }
+
+        /// The resources as `Package.swift` declares them, also directories, relative to `path`.
+        var declaredResources: [String] = []
 
         /// What does not belong to the target, relative to `path`.
         var excluded: [String] = []
@@ -38,6 +42,9 @@ struct SwiftPackage {
         struct Target: Decodable {
             var name: String
             var exclude: [String]?
+            var resources: [Resource]?
+
+            struct Resource: Decodable { var path: String }
         }
     }
 
@@ -61,6 +68,7 @@ struct SwiftPackage {
         targets = manifest.targets.compactMap { declared in
             guard var target = described.first(where: { $0.name == declared.name }) else { return nil }
             target.excluded = declared.exclude ?? []
+            target.declaredResources = declared.resources?.map(\.path) ?? []
             return target
         }
         emptyTargets = manifest.targets.map(\.name).filter { name in !described.contains { $0.name == name } }

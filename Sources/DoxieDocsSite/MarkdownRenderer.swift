@@ -305,9 +305,12 @@ extension MarkdownRenderer {
             guard column < table.rows[row].count else { return "" }
             // Markdown has no cells that span others, so the cells below stay empty.
             if let span = table.extendedData?["\(row)_\(column)"], span.colspan == 0 || span.rowspan == 0 { return "" }
-            let text = self.cell(table.rows[row][column])
             let isHeader = column == 0 && ["column", "both"].contains(table.header) && !(row == 0 && hasHeaderRow)
-            return isHeader && !text.isEmpty ? "**\(text)**" : text
+            // Markdown cannot say strong text inside strong text, which looks the same as only the outer one.
+            guard isHeader, styles.insert("**").inserted else { return self.cell(table.rows[row][column]) }
+            defer { styles.remove("**") }
+            let text = self.cell(table.rows[row][column])
+            return text.isEmpty ? "" : Self.wrap(text, in: "**")
         }
         func line(_ cells: [String]) -> String { "| " + cells.joined(separator: " | ") + " |" }
         // Without an alignment, Typst centers the cells.
@@ -622,7 +625,14 @@ extension MarkdownRenderer {
         if isQuoting, !url.hasPrefix("/") { return nil }
         if let page = book.page(atFile: link.file) {
             if let id = book.link(to: page, anchor: link.anchor, from: path) { return "#" + id }
-            return book.address(of: page, anchor: link.anchor, query: String(url.prefix { $0 != "#" }.drop { $0 != "?" }))
+            // Without a name, or with `top`, a browser goes to the top of the page. Otherwise it should have the heading.
+            var anchor = link.anchor
+            if let name = anchor?.replacing(/\s+/, with: "-"), !name.isEmpty, name.lowercased() != "top",
+               let anchors = book.anchorsOnWebsite(page), !anchors.contains(name) {
+                warn("there is no heading '\(name)' on \(page)")
+                anchor = nil
+            }
+            return book.address(of: page, anchor: anchor, query: String(url.prefix { $0 != "#" }.drop { $0 != "?" }))
         }
         // DocC does not check these. The theme of the website can have files there, though.
         if link.file == "documentation" || link.file.hasPrefix("documentation/"), !isSiteFile(link.file) {

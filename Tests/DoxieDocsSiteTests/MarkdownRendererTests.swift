@@ -258,6 +258,11 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
 
         let both = #"{"type": "table", "header": "both", "rows": [[\#(cell("")), \#(cell("x"))], [\#(cell("y")), \#(cell("z"))]], "extendedData": {"1_0": {"colspan": 2, "rowspan": 1}, "1_1": {"colspan": 0, "rowspan": 1}}}"#
         #expect(try markdown(both) == "|  | x |\n| :-- | :-- |\n| **y** |  |\n")
+        // Strong text in a header stays strong text, without its own asterisks.
+        let strong = #"{"type": "paragraph", "inlineContent": [{"type": "strong", "inlineContent": [{"type": "text", "text": "y"}]}, {"type": "text", "text": " z"}]}"#
+        let column = #"{"type": "table", "header": "column", "rows": [[[\#(strong)], \#(cell("w"))]]}"#
+        let header = try markdown(column)
+        #expect(header == "|  |  |\n| :-- | :-- |\n| **y z** | w |\n")
         let none = #"{"type": "table", "header": "none", "rows": [[\#(cell("a"))]]}"#
         #expect(try markdown(none) == "|  |\n| :-- |\n| a |\n")
     }
@@ -488,6 +493,15 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         let unknown = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(link("w"))]}]"#, references: web("/missing.pdf"), book: site())
         #expect(unknown.markdown.hasSuffix("\nx\n"))
         #expect(unknown.renderer.warnings == ["the website has no file missing.pdf for the link to '/missing.pdf'"])
+        // A page that the book leaves out has the headings that the website gives it.
+        let anchored = try site()
+        anchored.anchorsOnWebsite = { $0 == "/documentation/kit/symbol" ? ["Some-Heading"] : nil }
+        #expect(try markdown(link("w"), references: web("/documentation/kit/symbol#Some%20Heading"), book: anchored)
+            == "[x](https://example.org/kit/documentation/kit/symbol/#Some-Heading)\n")
+        #expect(try markdown(link("w"), references: web("/documentation/kit/symbol#top"), book: anchored) == "[x](https://example.org/kit/documentation/kit/symbol/#top)\n")
+        let gone = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(link("w"))]}]"#, references: web("/documentation/kit/symbol#Gone"), book: anchored)
+        #expect(gone.markdown.hasSuffix("[x](https://example.org/kit/documentation/kit/symbol/)\n"))
+        #expect(gone.renderer.warnings == ["there is no heading 'Gone' on /documentation/kit/symbol"])
         #expect(try markdown(link("w"), references: web("/documentation/kit/symbol?view=source#a%20b"), book: site())
             == "[x](https://example.org/kit/documentation/kit/symbol/?view=source#a-b)\n")
         #expect(try markdown(link("w"), references: web("/downloads/a.zip?b#c"), book: site()) == "[x](https://example.org/kit/downloads/a.zip?b#c)\n")

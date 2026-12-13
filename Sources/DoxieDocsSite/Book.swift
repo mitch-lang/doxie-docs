@@ -51,6 +51,16 @@ struct Book {
         let index = BookIndex(chapters: chapters, pages: owners.keys, configuration: configuration, root: root, drawsDiagrams: drawsDiagrams)
         // Reads all pages a second time, so only if necessary.
         lazy var externalLinks = externalLinks(in: owners.sorted { $0.key < $1.key }.map { $1.pages[$0]! })
+        // The website writes a page that the book leaves out, as it does.
+        var anchors: [String: Set<String>] = [:]
+        index.anchorsOnWebsite = { [owners] page in
+            if let known = anchors[page] { return known }
+            guard let data = owners[page]?.pages[page], let node = try? decode(RenderNode.self, from: data) else { return nil }
+            let renderer = PageRenderer(path: page, node: node, locations: index.locations) { owners[$0] != nil } findLink: { externalLinks[$0] }
+            _ = renderer.render()
+            anchors[page] = renderer.anchors
+            return renderer.anchors
+        }
 
         var text = try frontMatter(in: directory)
         var files: [(page: String, file: URL)] = []
@@ -189,6 +199,8 @@ final class BookIndex {
     private var written: Set<String> = []
     /// The anchors of the headings on each page, as the website gives them.
     private var anchors: [String: Set<String>] = [:]
+    /// The IDs of the headings on a page of the website, if it has the page.
+    var anchorsOnWebsite: (String) -> Set<String>? = { _ in nil }
     /// A link to `Top` leads to the top of the page if there is no such heading.
     private var links: [(id: String, page: String, target: String, isTop: Bool)] = []
     /// Stands for the ID of a heading in a link until all chapters are written. Typst fails on a link to a heading that the

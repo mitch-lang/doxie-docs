@@ -244,18 +244,12 @@ package struct SiteBuilder {
         return [directory] + entries.filter { (try? $0.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true }
     }
 
-    /// The directories whose files SwiftPM reads for the targets: that of each target, unless it is the whole package, and
-    /// those on the way to each of its resources, which SwiftPM names one by one if it processes a directory of them.
+    /// The directories whose files SwiftPM reads for the targets: that of each target, unless it is the whole package, and the
+    /// resources that `Package.swift` declares, also directories, all of whose files SwiftPM takes.
     private func directoriesOfTargets(in package: SwiftPackage?) -> [URL] {
         (package?.targets ?? []).flatMap { target -> [URL] in
             let directory = root.appending(target.path)
-            let base = directory.realComponents
-            let resources = (target.resources ?? []).flatMap { resource -> [URL] in
-                let path = URL(fileURLWithPath: resource.path).realComponents
-                guard path.count > base.count, path.starts(with: base) else { return [URL(fileURLWithPath: resource.path)] }
-                return (base.count + 1 ... path.count).map { URL(fileURLWithPath: NSString.path(withComponents: Array(path[..<$0]))) }
-            }
-            return (directory.contains(root) ? [] : [directory]) + resources
+            return (directory.contains(root) ? [] : [directory]) + target.declaredResources.map(directory.appending)
         }
     }
 
