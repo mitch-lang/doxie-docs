@@ -261,6 +261,15 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(try markdown(row) == "1.  a\n\n```{=typst}\n#v(0pt)\n```\n\n1.  a\n")
     }
 
+    /// A broken archive can have a link whose title has the link itself.
+    @Test func linkInItsOwnTitle() throws {
+        let references = #""e": {"type": "link", "identifier": "e", "title": "E", "titleInlineContent": [{"type": "text", "text": "See "}, {"type": "reference", "identifier": "e", "isActive": true}], "url": "https://example.com/"}"#
+        let small = #"{"type": "paragraph", "inlineContent": [{"type": "superscript", "inlineContent": [{"type": "reference", "identifier": "e", "isActive": true}]}]}"#
+        let (markdown, renderer) = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(link("e")), \#(small)]}]"#, references: references)
+        #expect(markdown.hasSuffix("[See [E](https://example.com/)](https://example.com/)\n\n^See\\ E^\n"))
+        #expect(renderer.warnings == ["the title of the link 'e' contains the link itself"])
+    }
+
     @Test func columnsTabsAndSmallPrint() throws {
         let row = #"{"type": "row", "numberOfColumns": 2, "columns": [{"size": 1, "content": [\#(paragraph("a"))]}, {"size": 1, "content": [\#(paragraph("b"))]}]}"#
         let tabs = #"{"type": "tabNavigator", "tabs": [{"title": "One", "content": [\#(paragraph("c"))]}, {"title": "*Two*", "content": [\#(paragraph("d"))]}]}"#

@@ -195,9 +195,10 @@ package struct SiteBuilder {
 
     /// A wrong path must not delete somebody's files.
     private func checkCanReplace(_ output: URL, package: SwiftPackage?) throws {
-        // Such as the file of a snippet that a build reads and then would delete.
+        // Such as the file of a snippet that a build reads and then would delete, or code of a target in an earlier book.
         let shown = filesShown(with: package).filter { FileManager.default.fileExists(atPath: $0.path) }
-        for input in [root] + inputs + sources(of: package) + catalogs(with: package) + shown where output.contains(input) {
+        let code = (package?.targets ?? []).flatMap { target in target.sources.map { root.appending(target.path).appendingPathComponent($0) } }
+        for input in [root] + inputs + sources(of: package) + catalogs(with: package) + shown + code where output.contains(input) {
             throw DoxieDocsError("writing to \(output.path) would delete \(input.path); choose another directory")
         }
         // The next build would read what is written there, such as the Markdown of a book. The code of a target can be anywhere.

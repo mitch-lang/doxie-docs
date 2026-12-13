@@ -86,11 +86,8 @@ struct Book {
         var order: [String] = []
         var seen: Set<String> = []
         func visit(_ node: NavigationNode) {
-            if let path = node.path {
-                // A page can be in several groups.
-                guard owners[path] != nil, seen.insert(path).inserted else { return }
-                order.append(path)
-            }
+            // A page can be in several groups, with other pages below it in each.
+            if let path = node.path, owners[path] != nil, seen.insert(path).inserted { order.append(path) }
             node.children?.forEach(visit)
         }
         for archive in archives { archive.navigation.forEach(visit) }

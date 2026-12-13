@@ -152,6 +152,38 @@ func booksOutsideTheDocumentation(output: String) throws {
     #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("book/example.swift").path))
 }
 
+/// The code of a target can be in an earlier book, if that is in the directory of the target.
+@Test func booksDoNotReplaceCode() throws {
+    let root = try directory(guide([
+        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [.target(name: \"Kit\")])\n",
+        "Sources/Kit/Kit.swift": "public struct Box {}\n",
+        "Sources/Kit/book/.doxiedocs": "dxd created this directory, and replaces it with each build.\n",
+        "Sources/Kit/book/files/Example.swift": "public let example = 1\n",
+    ]))
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n  - target: Kit\n  - catalog: Guide.docc\n"))
+    let error = #expect(throws: (any Error).self) {
+        try builder.buildBook(to: root.appendingPathComponent("Sources/Kit/book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
+    }
+    #expect("\(try #require(error))".contains("would delete \(root.appendingPathComponent("Sources/Kit/book/files/Example.swift").path)"))
+    #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("Sources/Kit/book/files/Example.swift").path))
+}
+
+/// A page can be in several topic groups, with other pages below it in each.
+@Test func chaptersBelowARepeatedPage() throws {
+    let root = try directory(guide(["Guide.docc/Loose.md": "# Loose\n\nNobody lists this.\n"]))
+    try run(doccCommand() + ["convert", "Guide.docc", "--output-dir", "Guide.doccarchive"], in: root, log: .standardError)
+    let index = root.appendingPathComponent("Guide.doccarchive/index/index.json")
+    func node(_ name: String, _ children: [[String: Any]]? = nil) -> [String: Any] {
+        ["path": "/documentation/guide" + (name.isEmpty ? "" : "/" + name), "title": name, "type": "article"].merging(children.map { ["children": $0] } ?? [:]) { $1 }
+    }
+    var json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: index)) as? [String: Any])
+    json["interfaceLanguages"] = ["swift": [node("", [node("middle"), node("middle", [node("loose"), node("deep")])])]]
+    try JSONSerialization.data(withJSONObject: json).write(to: index)
+    #expect(try buildBook(root, "docs:\n  - archive: Guide.doccarchive\n", path: tools([:]), strict: false).pages == 4)
+    let markdown = try text(root.appendingPathComponent("book/book.md"))
+    #expect(markdown.matches(of: /\n# (.+) \{#/).map(\.1) == ["The Guide", "Middle \\& more", "Loose", "Deep"])
+}
+
 /// DocC lists articles that no group lists in a group of its own. Pages that its index leaves out come at the end of the book,
 /// after those of all documentation sets.
 @Test func chaptersOfSeveralCatalogs() throws {

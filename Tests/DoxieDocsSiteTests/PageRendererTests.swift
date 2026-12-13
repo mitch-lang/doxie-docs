@@ -236,6 +236,16 @@ private func topic(_ identifier: String, _ url: String, _ fields: String = "") -
     #""\#(identifier)": {"type": "topic", "identifier": "\#(identifier)", "kind": "article", "title": "Title <\#(identifier)>", "url": "\#(url)"\#(fields)}"#
 }
 
+/// A broken archive can have a link whose title has the link itself.
+@Test func linkInItsOwnTitle() throws {
+    let references = #""e": {"type": "link", "identifier": "e", "title": "E", "titleInlineContent": [{"type": "text", "text": "See "}, {"type": "reference", "identifier": "e", "isActive": true}], "url": "https://example.com/"}"#
+    let abstract = #""abstract": [{"type": "reference", "identifier": "e", "isActive": true}]"#
+    let (html, renderer) = try page(abstract + #", "primaryContentSections": [{"kind": "content", "content": [\#(link("e"))]}]"#, references: references)
+    #expect(html.contains(#"<p><a href="https://example.com/">See <a href="https://example.com/">E</a></a></p>"#))
+    #expect(renderer.summary() == "See E")
+    #expect(renderer.warnings == ["the title of the link 'e' contains the link itself"])
+}
+
 private func link(_ identifier: String, _ fields: String = "") -> String {
     #"{"type": "paragraph", "inlineContent": [{"type": "reference", "identifier": "\#(identifier)", "isActive": true\#(fields)}]}"#
 }

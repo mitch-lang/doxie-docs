@@ -20,6 +20,8 @@ final class PageRenderer {
     private var isInTabs = false
     /// Whether the content is the abstract of another page. DocC does not say where the images of that page are.
     private var isQuoting = false
+    /// The links whose titles are being written.
+    private var expanded: Set<String> = []
 
     /// - Parameter findLink: Looks for a link to another website on the other pages. DocC leaves out the URL and the text of
     ///   a link in the first paragraph of an article, but includes them in the pages that show this paragraph as a summary.
@@ -445,10 +447,20 @@ extension PageRenderer {
         }.joined()
     }
 
+    /// The title of a link can have links, and in a broken archive the same link.
+    private func expanding<Result>(_ identifier: String, _ render: () -> Result) -> Result? {
+        guard expanded.insert(identifier).inserted else {
+            warn("the title of the link '\(identifier)' contains the link itself")
+            return nil
+        }
+        defer { expanded.remove(identifier) }
+        return render()
+    }
+
     private func plainTitle(_ identifier: String) -> String {
         switch node.references?[identifier] ?? findLink(identifier) {
         case .topic(let topic): topic.title
-        case .link(let url, let title, let content): content.map(plainText) ?? title ?? url
+        case .link(let url, let title, let content): content.flatMap { content in expanding(identifier) { plainText(content) } } ?? title ?? url
         case .download(let url): url
         case .unresolvable(let title): title
         case .image, .video, .unsupported, nil: ""
@@ -474,7 +486,7 @@ extension PageRenderer {
             let anchor = parts.count > 1 ? parts[1].removingPercentEncoding ?? parts[1] : nil
             return "<a href=\"\(locations.link(from: path, toPage: target, fragment: anchor))\">\(text)</a>"
         case .link(let url, let title, let content):
-            let text = text ?? content.map(inline) ?? "\(title ?? url)"
+            let text = text ?? content.flatMap { content in expanding(identifier) { inline(content) } } ?? "\(title ?? url)"
             guard isActive, isSafe(url), let address = address(url) else { return text }
             return "<a href=\"\(address)\">\(text)</a>"
         case .download(let url):

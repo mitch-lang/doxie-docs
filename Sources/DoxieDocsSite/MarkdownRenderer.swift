@@ -17,6 +17,8 @@ final class MarkdownRenderer {
     private(set) var warnings: [String] = []
     /// Whether the content is the abstract of another page. DocC does not say where the images of that page are.
     private var isQuoting = false
+    /// The links whose titles are being written.
+    private var expanded: Set<String> = []
     private var listDepth = 0
 
     /// - Parameters:
@@ -498,10 +500,20 @@ extension MarkdownRenderer {
         }.joined()
     }
 
+    /// The title of a link can have links, and in a broken archive the same link.
+    private func expanding<Result>(_ identifier: String, _ render: () -> Result) -> Result? {
+        guard expanded.insert(identifier).inserted else {
+            warn("the title of the link '\(identifier)' contains the link itself")
+            return nil
+        }
+        defer { expanded.remove(identifier) }
+        return render()
+    }
+
     private func plainTitle(_ identifier: String) -> String {
         switch node.references?[identifier] ?? findLink(identifier) {
         case .topic(let topic): topic.title
-        case .link(let url, let title, let content): content.map(plainText) ?? title ?? url
+        case .link(let url, let title, let content): content.flatMap { content in expanding(identifier) { plainText(content) } } ?? title ?? url
         case .download(let url): url
         case .unresolvable(let title): title
         case .image, .video, .unsupported, nil: ""
@@ -527,7 +539,7 @@ extension MarkdownRenderer {
             let anchor = parts.count > 1 ? parts[1].removingPercentEncoding ?? parts[1] : nil
             return link(text, to: target, anchor: anchor)
         case .link(let url, let title, let content):
-            let text = text ?? content.map(inline) ?? Self.escape(title ?? url)
+            let text = text ?? content.flatMap { content in expanding(identifier) { inline(content) } } ?? Self.escape(title ?? url)
             guard isActive, !isUnsafe(url), let address = address(url) else { return text }
             return "[\(text)](\(Self.destination(address)))"
         case .download(let url):
