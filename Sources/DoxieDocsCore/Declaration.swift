@@ -66,11 +66,18 @@ struct Declaration {
     private var documentationStart: Int? {
         var offset = node.positionAfterSkippingLeadingTrivia.utf8Offset
         var start: Int?
+        var lineBreaks = 0
         for piece in node.leadingTrivia.reversed() {
             offset -= piece.sourceLength.utf8Length
             switch piece {
-            case .docLineComment, .docBlockComment: start = offset
-            case .spaces, .tabs, .newlines(1), .carriageReturns(1), .carriageReturnLineFeeds(1): continue
+            case .docLineComment, .docBlockComment:
+                start = offset
+                lineBreaks = 0
+            case .spaces, .tabs: continue
+            case .newlines(let count), .carriageReturns(let count), .carriageReturnLineFeeds(let count):
+                // Two line breaks, even with indentation between them, make a blank line.
+                lineBreaks += count
+                if lineBreaks > 1 { return start }
             default: return start
             }
         }
@@ -83,10 +90,9 @@ struct Declaration {
         while start > 0, [UInt8(ascii: " "), UInt8(ascii: "\t")].contains(file.utf8[start - 1]) { start -= 1 }
         if start > 0, file.utf8[start - 1] != UInt8(ascii: "\n") { start = range.lowerBound }
 
-        let omissions = style.omissions(in: file.syntax, utf8: file.utf8, within: start..<range.upperBound)
-        let text = String(decoding: removing(omissions, from: file.utf8[start..<range.upperBound]), as: UTF8.self)
-        let lines = splitLines(text).map { line in String(line.reversed().drop(while: \.isWhitespace).reversed()) }
-        return try Excerpt(file: file.url, rawLines: lines[...], firstLine: file.line(at: start))
+        let lines = style.lines(of: file.utf8, start..<range.upperBound, omitting: style.omissions(in: node, utf8: file.utf8))
+        let trimmed = { (lines: [String]) in lines.map { String($0.reversed().drop(while: \.isWhitespace).reversed()) }[...] }
+        return try Excerpt(file: file.url, rawLines: trimmed(lines.raw), shownLines: trimmed(lines.shown), firstLine: file.line(at: start))
     }
 }
 

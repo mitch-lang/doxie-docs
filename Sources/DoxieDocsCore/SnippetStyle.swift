@@ -1,4 +1,3 @@
-import SwiftParser
 import SwiftSyntax
 
 /// How snippets show code, for every article of a site.
@@ -24,19 +23,31 @@ package struct SnippetStyle: Equatable, Sendable {
         return text
     }
 
-    /// The byte ranges of `range` to leave out: each hidden modifier, with the spaces after it. None of them contains a
-    /// line break, so every line keeps its number.
-    func omissions(in file: SourceFileSyntax, utf8: [UInt8], within range: Range<Int>) -> [Range<Int>] {
+    /// The byte ranges to leave out of `node`, which is part of the file behind `utf8`: each token of a hidden modifier,
+    /// with the spaces after it. Line breaks and comments, even inside `private(set)`, stay, so every line keeps its
+    /// number.
+    func omissions(in node: some SyntaxProtocol, utf8: [UInt8]) -> [Range<Int>] {
         if hiddenAccessLevels.isEmpty { return [] }
         let collector = ModifierCollector(names: hiddenAccessLevels)
-        collector.walk(file)
-        return collector.modifiers.compactMap { modifier in
-            let start = modifier.positionAfterSkippingLeadingTrivia.utf8Offset
-            var end = modifier.endPositionBeforeTrailingTrivia.utf8Offset
-            guard range.contains(start), end <= range.upperBound else { return nil }
-            while end < range.upperBound, [UInt8(ascii: " "), UInt8(ascii: "\t")].contains(utf8[end]) { end += 1 }
-            return start..<end
+        collector.walk(node)
+        return collector.modifiers.flatMap { modifier in
+            modifier.tokens(viewMode: .sourceAccurate).map { token in
+                var end = token.endPositionBeforeTrailingTrivia.utf8Offset
+                while end < utf8.count, [UInt8(ascii: " "), UInt8(ascii: "\t")].contains(utf8[end]) { end += 1 }
+                return token.positionAfterSkippingLeadingTrivia.utf8Offset..<end
+            }
         }
+    }
+
+    /// The lines of `utf8[range]` as they are in the file, and as they are shown. Both have the same number of lines.
+    func lines(of utf8: [UInt8], _ range: Range<Int>, omitting omissions: [Range<Int>]) -> (raw: [String], shown: [String]) {
+        let raw = splitLines(String(decoding: utf8[range], as: UTF8.self))
+        let inside = omissions.filter { range.lowerBound <= $0.lowerBound && $0.upperBound <= range.upperBound }
+        if inside.isEmpty { return (raw, raw) }
+        let shown = splitLines(String(decoding: removing(inside, from: utf8[range]), as: UTF8.self))
+        // No omission contains a line break, and removing one cannot join a line break to another.
+        precondition(shown.count == raw.count, "leaving out modifiers changed the number of lines")
+        return (raw, shown)
     }
 }
 
@@ -56,7 +67,7 @@ private final class ModifierCollector: SyntaxVisitor {
 }
 
 /// The bytes of `slice` without the ranges, which are offsets in the collection behind it and do not overlap.
-func removing(_ omissions: [Range<Int>], from slice: ArraySlice<UInt8>) -> [UInt8] {
+private func removing(_ omissions: [Range<Int>], from slice: ArraySlice<UInt8>) -> [UInt8] {
     var result: [UInt8] = []
     var next = slice.startIndex
     for omission in omissions.sorted(by: { $0.lowerBound < $1.lowerBound }) {
@@ -64,14 +75,4 @@ func removing(_ omissions: [Range<Int>], from slice: ArraySlice<UInt8>) -> [UInt
         next = omission.upperBound
     }
     return result + slice[next...]
-}
-
-extension String {
-    /// The text without the modifiers that `style` hides, if it is Swift. Lines keep their numbers.
-    func styled(_ style: SnippetStyle, swift: Bool) -> String {
-        guard swift, !style.hiddenAccessLevels.isEmpty else { return self }
-        let utf8 = Array(utf8)
-        let omissions = style.omissions(in: Parser.parse(source: self), utf8: utf8, within: 0..<utf8.count)
-        return String(decoding: removing(omissions, from: utf8[...]), as: UTF8.self)
-    }
 }

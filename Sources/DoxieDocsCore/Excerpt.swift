@@ -1,4 +1,5 @@
 import Foundation
+import SwiftParser
 
 /// A piece of a source file, ready to be shown.
 struct Excerpt: Equatable {
@@ -8,15 +9,19 @@ struct Excerpt: Equatable {
     var lines: ClosedRange<Int>
 
     /// Trims blank edges, drops `// snippet.` markers, and removes common indentation.
-    /// - Parameter firstLine: One-based line in `file` at which index 0 of the collection behind `rawLines` lies.
-    init(file: URL, rawLines: ArraySlice<String>, firstLine: Int = 1) throws(DoxieDocsError) {
-        let isNoise = { (line: String) in line.allSatisfy(\.isWhitespace) || marker(in: line) != nil }
-        guard let first = rawLines.firstIndex(where: { !isNoise($0) }), let last = rawLines.lastIndex(where: { !isNoise($0) }) else {
+    /// - Parameters:
+    ///   - rawLines: The lines as they are in the file, which decide where the markers are.
+    ///   - shownLines: The same lines, with the same indices, as they are shown. By default `rawLines`.
+    ///   - firstLine: One-based line in `file` at which index 0 of the collection behind `rawLines` lies.
+    init(file: URL, rawLines: ArraySlice<String>, shownLines: ArraySlice<String>? = nil, firstLine: Int = 1) throws(DoxieDocsError) {
+        let shown = shownLines ?? rawLines
+        let isNoise = { (index: Int) in shown[index].allSatisfy(\.isWhitespace) || marker(in: rawLines[index]) != nil }
+        guard let first = rawLines.indices.first(where: { !isNoise($0) }), let last = rawLines.indices.last(where: { !isNoise($0) }) else {
             throw DoxieDocsError("nothing to show: the selected lines are empty")
         }
         self.file = file
         self.lines = (first + firstLine)...(last + firstLine)
-        self.code = removingCommonIndentation(rawLines[first...last].filter { marker(in: $0) == nil })
+        self.code = removingCommonIndentation((first...last).filter { marker(in: rawLines[$0]) == nil }.map { shown[$0] })
     }
 }
 
@@ -39,13 +44,16 @@ extension Excerpt {
         guard let text = try? String(contentsOf: file, encoding: .utf8) else {
             throw DoxieDocsError("cannot read '\(path)' (looked in \(file.standardizedFileURL.path))")
         }
-        let lines = splitLines(text.styled(style, swift: file.pathExtension == "swift"))
+        // Markers and line numbers come from the file as it is. Only the code that is shown leaves modifiers out.
+        let utf8 = Array(text.utf8)
+        let hidden = file.pathExtension == "swift" ? style.omissions(in: Parser.parse(source: text), utf8: utf8) : []
+        let lines = style.lines(of: utf8, 0..<utf8.count, omitting: hidden)
         let selected = switch selection {
-        case .all: lines[...]
-        case .region(let name): try region(name, in: lines, path: path)
-        case .lines(let first, let last): try range(first, last, in: lines, path: path)
+        case .all: lines.raw[...]
+        case .region(let name): try region(name, in: lines.raw, path: path)
+        case .lines(let first, let last): try range(first, last, in: lines.raw, path: path)
         }
-        try self.init(file: file, rawLines: selected)
+        try self.init(file: file, rawLines: selected, shownLines: lines.shown[selected.indices])
     }
 }
 

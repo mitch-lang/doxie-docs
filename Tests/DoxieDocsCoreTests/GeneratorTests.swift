@@ -261,3 +261,34 @@ package struct Store {
         try SnippetStyle.accessLevel("static")
     }
 }
+
+private let unusual = """
+struct Odd {
+    public private(
+        set
+    ) var a = 0
+
+    /// Not shown: an indented blank line separates it from the declaration.
+    \("    ")
+    var b = 0
+
+    // snippet.outer
+    public // snippet.end
+    func c() {}
+    // snippet.end
+}
+
+"""
+
+@Test func hidingModifiersKeepsLinesAndMarkers() throws {
+    let paths = ["Odd.a", "Odd.b", "Odd.c()", "Sources/M/Odd.swift#outer", "Sources/M/Odd.swift#L4-L4"]
+    let root = try makePackage(snippets(paths), ["Sources/M/Odd.swift": unusual])
+    let result = try generate(root, style: SnippetStyle(documentationComments: true, hiddenAccessLevels: ["public", "private"]))
+    #expect(result.outcome.errors == [])
+    #expect(result.code?["Odd.a"] == ["var a = 0"])
+    #expect(result.code?["Odd.b"] == ["var b = 0"])
+    // The marker is part of the code, so it is shown, and does not end the region.
+    #expect(result.code?["Odd.c()"] == ["// snippet.end", "func c() {}"])
+    #expect(result.code?["Sources/M/Odd.swift#outer"] == ["// snippet.end", "func c() {}"])
+    #expect(result.code?["Sources/M/Odd.swift#L4-L4"] == ["var a = 0"])
+}
