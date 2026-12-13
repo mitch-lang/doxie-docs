@@ -203,6 +203,9 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         """)
         #expect(try markdown(#"{"type": "unorderedList", "items": [{"checked": true, "content": [\#(paragraph("a"))]}, {"checked": false, "content": []}]}"#)
             == "-   [x] a\n-   [ ]\n")
+        // Text that looks like a checkbox stays text.
+        #expect(try markdown(list("unorderedList", [paragraph("[x] is an array"), paragraph("[ ] too")])) == "-   []{}\\[x\\] is an array\n-   []{}\\[ \\] too\n")
+        #expect(try markdown(#"{"type": "unorderedList", "items": [{"checked": true, "content": [\#(paragraph("[x] twice"))]}]}"#) == "-   [x] \\[x\\] twice\n")
         // Otherwise, Pandoc would read the code after the checkbox as text.
         let listing = #"{"type": "codeListing", "syntax": "swift", "code": ["a", "b"]}"#
         let task = try markdown(#"{"type": "unorderedList", "items": [{"checked": true, "content": [\#(listing)]}]}"#)
@@ -309,6 +312,15 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(try markdown([termsInTabs, tableInRow].joined(separator: ",")) == "**One**\n\na\n\n:   b" + separator + "| c |\n| :-- |\n| d |\n")
     }
 
+    /// Names can come out the same, such as those without Latin letters. The next number is after the last one for the name.
+    @Test func idsOfTheSameName() throws {
+        let book = try book()
+        let pages = ["page", "page-3", "Page", "PAGE", "pAge"].map { book.heading(on: "/documentation/kit/\($0)", anchor: nil) }
+        #expect(pages == ["kit-page", "kit-page-3", "kit-page-2", "kit-page-4", "kit-page-5"])
+        let anchors = ["見出し", "概要", "使い方"].map { book.heading(on: "/documentation/kit/page", anchor: $0) }
+        #expect(anchors == ["kit-page--", "kit-page---2", "kit-page---3"])
+    }
+
     /// A broken archive can have a link whose title has the link itself.
     @Test func linkInItsOwnTitle() throws {
         let references = #""e": {"type": "link", "identifier": "e", "title": "E", "titleInlineContent": [{"type": "text", "text": "See "}, {"type": "reference", "identifier": "e", "isActive": true}], "url": "https://example.com/"}"#
@@ -369,6 +381,9 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(spelled.renderer.files.map { Array($0.utf8) } == [Array("images/cafe\u{301}.png".utf8)])
         let found = SourceFile("images/caf\u{E9}.png", in: ["images/cafe\u{301}.png": URL(fileURLWithPath: "/archive/images/cafe\u{301}.png")])
         #expect(found.map { Array($0.path.utf8) } == Array("images/cafe\u{301}.png".utf8))
+        // Also in the summary of a page.
+        let summary = try chapter(#""abstract": [\#(image)], "primaryContentSections": []"#, references: media("image", ("/images/a.png", "1x"), extra: #""alt": "A diagram", "#))
+        #expect(summary.markdown.hasSuffix("{#kit-page}\n\n![A diagram](images/a.png)\\ \n"))
         // Without the image, its description is a paragraph, which should not start another block.
         for (alt, text) in [("# Architecture", "\\# Architecture"), ("1. Diagram", "1\\. Diagram")] {
             let missing = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(alone)]}]"#,

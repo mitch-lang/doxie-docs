@@ -78,7 +78,8 @@ extension MarkdownRenderer {
         let isSymbol = node.kind == "symbol" && node.metadata.symbolKind != "module"
         var chunks = ["# \(isSymbol ? Self.code(title) : Self.headingText(title)) {#\(book.heading(on: path, anchor: nil))}"]
         if isSymbol, let role = node.metadata.roleHeading { chunks.append("*\(Self.escape(role))*") }
-        if let abstract = node.abstract { chunks.append(paragraph(abstract)) }
+        // As any paragraph, so that an image alone has no caption.
+        if let abstract = node.abstract { chunks.append(block(.paragraph(abstract))) }
         let platforms = (node.metadata.platforms ?? []).compactMap(availability)
         if !platforms.isEmpty { chunks.append(Self.guarded("Availability: " + Self.escape(platforms.joined(separator: ", ")))) }
         if let summary = node.deprecationSummary { chunks.append(aside("Deprecated", blocks(summary))) }
@@ -287,8 +288,10 @@ extension MarkdownRenderer {
                 startsWithText = true
             }
             // The same for a checkbox, which Pandoc would otherwise read with the block after it as text.
-            let text = content.isEmpty || checkbox.isEmpty ? (content.isEmpty ? String(checkbox.dropLast()) : content)
+            var text = content.isEmpty || checkbox.isEmpty ? (content.isEmpty ? String(checkbox.dropLast()) : content)
                 : startsWithText ? checkbox + content : String(checkbox.dropLast()) + "\n\n" + content
+            // Pandoc reads `[x]` at the start as a checkbox, even with backslashes, unless something is in front of it.
+            if checkbox.isEmpty, text.prefixMatch(of: /\\\[[ xX]\\\]/) != nil { text = "[]{}" + text }
             return Self.prefixed(text, first: first, rest: String(repeating: " ", count: first.count))
         }
         return items.joined(separator: isTight ? "\n" : "\n\n")

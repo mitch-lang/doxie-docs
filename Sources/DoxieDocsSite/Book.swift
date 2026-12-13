@@ -214,6 +214,8 @@ final class BookIndex {
     /// The ID of each chapter and heading, by `page` or `page#anchor`.
     private var ids: [String: String] = [:]
     private var taken: Set<String> = []
+    /// The number of the last ID made from each name, such as 3 for `a-3`. Names without Latin letters can all be the same.
+    private var counts: [String: Int] = [:]
     private var written: Set<String> = []
     /// The anchors of the headings on each page, as the website gives them.
     private var anchors: [String: Set<String>] = [:]
@@ -348,13 +350,16 @@ final class BookIndex {
         return id
     }
 
+    /// `name`, or else it with the first number that no other ID has. IDs stay taken, so that is after the last one.
     private func unique(_ name: String) -> String {
-        var id = name
-        var count = 1
-        while !taken.insert(id).inserted {
+        guard !taken.insert(name).inserted else { return name }
+        var count = counts[name, default: 1]
+        var id: String
+        repeat {
             count += 1
             id = "\(name)-\(count)"
-        }
+        } while !taken.insert(id).inserted
+        counts[name] = count
         return id
     }
 

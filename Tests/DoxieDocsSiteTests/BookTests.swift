@@ -721,6 +721,13 @@ private let hasTypst = executable("typst", path: path) != nil
     #expect(json.contains("☒"))
 }
 
+/// Pandoc reads `[x]` at the start of an item as a checkbox, even with backslashes, unless something is in front of it.
+@Test(.enabled(if: hasPandoc)) func literalCheckboxes() throws {
+    #expect(try pandoc("-   \\[x\\] is an array\n").contains("☒"))
+    let json = try pandoc("-   []{}\\[x\\] is an array\n")
+    #expect(!json.contains("☒") && json.contains(#"{"t":"Str","c":"[x]"}"#))
+}
+
 /// What Pandoc makes of Markdown, as its JSON.
 private func pandoc(_ markdown: String, to format: String = "json") throws -> String {
     let directory = try directory(["in.md": markdown])
