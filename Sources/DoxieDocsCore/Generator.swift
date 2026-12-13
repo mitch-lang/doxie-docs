@@ -137,10 +137,10 @@ package final class Generator {
         case .file(let path, let selection):
             // It would contain itself, and grow each time.
             if root.appendingPathComponent(path).lastPathComponent == Self.outputName { throw DoxieDocsError("dxd generates '\(path)', so an article cannot show it") }
+            // Keyed by the path as written, so that each spelling of a path is read, and fails if it is wrong.
             let url = root.appendingPathComponent(path)
-            let key = url.standardizedFileURL
-            if files[key] == nil { files[key] = try Excerpt.lines(of: url, path: path, style: style) }
-            return try Excerpt(of: selection, in: files[key]!, file: url, path: path)
+            if files[url] == nil { files[url] = try Excerpt.lines(of: url, path: path, style: style) }
+            return try Excerpt(of: selection, in: files[url]!, file: url, path: path)
         }
     }
 

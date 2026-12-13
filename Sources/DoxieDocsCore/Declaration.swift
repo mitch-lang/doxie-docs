@@ -92,7 +92,9 @@ struct Declaration {
 
         let lines = try style.lines(of: file.utf8, start..<range.upperBound, omitting: style.omissions(in: node, utf8: file.utf8))
         let trimmed = { (lines: [String]) in lines.map { String($0.reversed().drop(while: \.isWhitespace).reversed()) }[...] }
-        return try Excerpt(file: file.url, rawLines: trimmed(lines.raw), shownLines: trimmed(lines.shown), firstLine: file.line(at: start))
+        let raw = trimmed(lines.raw)
+        let shown = lines.shown == lines.raw ? raw : trimmed(lines.shown)
+        return try Excerpt(file: file.url, rawLines: raw, shownLines: shown, firstLine: file.line(at: start))
     }
 }
 

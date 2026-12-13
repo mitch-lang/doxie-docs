@@ -316,3 +316,10 @@ struct Broken {
         "struct Broken {", "    private(set \"\"\"", "        text", "        \"\"\") var a = 0", "    var b = 0", "}",
     ])
 }
+
+@Test func eachSpellingOfAPathIsRead() throws {
+    let root = try makePackage(snippets(["./Sources/M/S.swift#L1-L1", "Sources/Missing/../M/S.swift#L1-L1"]))
+    let result = try generate(root)
+    #expect(result.outcome.errors.count == 1)
+    #expect(result.outcome.errors.first?.contains("cannot read 'Sources/Missing/../M/S.swift'") == true)
+}
