@@ -1,0 +1,4 @@
+/* The logo in front of the site name. Dark pages get the one with a light outline, so that its dark edges show. */
+.top .site { padding-left: 2.5rem; background: url(logo-light.png) left center / 2rem no-repeat; line-height: 2rem; }
+:root[data-theme="dark"] .top .site { background-image: url(logo-dark.png); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) .top .site { background-image: url(logo-dark.png); } }
