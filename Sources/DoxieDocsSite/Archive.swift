@@ -50,14 +50,16 @@ struct NavigationNode: Decodable {
 }
 
 extension Archive {
-    /// The pictures, videos and downloads, by their paths in the archive. They are all inside: the walk does not follow
+    /// The pictures, videos and downloads, with their paths in the archive. They are all inside: the walk does not follow
     /// symbolic links to directories, and an archive can come from somebody else.
-    func files() -> [String: URL] {
-        var files: [String: URL] = [:]
+    ///
+    /// On Linux, two can have paths that differ only in how their letters are encoded, which are the same to `String`.
+    func files() -> [(path: String, file: URL)] {
+        var files: [(path: String, file: URL)] = []
         for folder in ["images", "videos", "downloads"] {
             let directory = url.appendingPathComponent(folder)
             guard !directory.isSymbolicLink else { continue }
-            for file in contents(of: directory).files { files[path(of: file, in: url)] = file }
+            files += contents(of: directory).files.map { (path(of: $0, in: url), $0) }
         }
         return files
     }

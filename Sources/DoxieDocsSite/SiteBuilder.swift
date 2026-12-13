@@ -250,7 +250,7 @@ package struct SiteBuilder {
         if let written = Self.readMarker(in: output)?.written {
             // Finder adds a file of its own to a folder that somebody opens in it. What is in a folder of that name counts.
             let isFinders = { (entry: String) in (entry as NSString).lastPathComponent == ".DS_Store" }
-            if let added = Self.entries(of: output).first(where: { $0 != Self.marker.name && !written.contains($0) && !isFinders($0) }) {
+            if let added = Self.entries(of: output).first(where: { $0 != Self.marker.name && !written.contains(Array($0.utf8)) && !isFinders($0) }) {
                 throw DoxieDocsError("dxd did not write \(output.appendingPathComponent(added).path), which it would delete; move it, or delete \(output.path)")
             }
         }
@@ -292,8 +292,9 @@ package struct SiteBuilder {
 
     /// What the marker in an output says.
     private struct Marker {
-        /// The files that dxd wrote, which a marker from before dxd 0.3 does not list.
-        var written: Set<String>?
+        /// The files that dxd wrote, which a marker from before dxd 0.3 does not list. In UTF-8, as Linux tells apart names
+        /// that differ only in how their letters are encoded, which are the same to `String`.
+        var written: Set<[UInt8]>?
     }
 
     /// - Returns: `nil` if there is no marker, or a broken one.
@@ -304,7 +305,7 @@ package struct SiteBuilder {
         guard text.hasPrefix(start), let written = try? JSONDecoder().decode([String].self, from: Data(text.dropFirst(start.count).utf8)) else {
             return nil
         }
-        return Marker(written: Set(written))
+        return Marker(written: Set(written.map { Array($0.utf8) }))
     }
 }
 

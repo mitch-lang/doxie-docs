@@ -629,6 +629,16 @@ func anEmptyResultIsAnError(files: [String: String]) throws {
     #expect(!FileManager.default.fileExists(atPath: site.appendingPathComponent("added.txt").path))
 }
 
+/// A file that somebody added can have the name of one that dxd wrote, in another Unicode form.
+@Test(.enabled(if: tellsEncodingsApart)) func namesInAnotherUnicodeForm() throws {
+    let root = try directory(guide(["theme/caf\u{E9}.txt": "x"]))
+    let yaml = "theme:\n  custom_dir: theme\ndocs:\n  - catalog: Guide.docc\n"
+    #expect(try build(root, yaml).pages > 0)
+    try write("y", to: root.appendingPathComponent("site/cafe\u{301}.txt"))
+    let error = #expect(throws: (any Error).self) { try build(root, yaml) }
+    #expect("\(try #require(error))".contains("dxd did not write"))
+}
+
 /// dxd knows which files it wrote, also with a line break in the name.
 @Test func namesWithLineBreaks() throws {
     let root = try directory(guide(["theme/odd\nname.txt": "x"]))

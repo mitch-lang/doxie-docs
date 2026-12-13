@@ -52,19 +52,29 @@ struct Book {
         // Reads all pages a second time, so only if necessary.
         lazy var externalLinks = externalLinks(in: owners.sorted { $0.key < $1.key }.map { $1.pages[$0]! })
         // The IDs on a page that the book leaves out, as the website writes it.
-        lazy var site = try? Site(configuration, root: root, archives: archives)
-        var ids: [String: Set<String>?] = [:]
+        lazy var site = Swift.Result { try Site(configuration, root: root, archives: archives) }
+        var ids: [String: Swift.Result<Set<String>?, any Error>] = [:]
         index.anchorsOnWebsite = { page in
-            if let known = ids[page] { return known }
-            let found = (try? site?.ids(onPage: page) { externalLinks[$0] }) ?? nil
+            let found = ids[page] ?? Swift.Result { try site.get().ids(onPage: page) { externalLinks[$0] } }
             ids[page] = found
-            return found
+            return try found.get()
         }
 
         var text = try frontMatter(in: directory)
         var files: [(page: String, file: URL)] = []
-        // Only the files in the archive's folders, which are all inside it.
-        let archiveFiles = Dictionary(uniqueKeysWithValues: archives.map { ($0.url, $0.files()) })
+        // Only the files in the archive's folders, which are all inside it. A link cannot tell apart two whose names differ only
+        // in how their letters are encoded.
+        var archiveFiles: [URL: [String: URL]] = [:]
+        for archive in archives {
+            var files: [String: URL] = [:]
+            var ambiguous: Set<String> = []
+            for (path, file) in archive.files() where files.updateValue(file, forKey: path) != nil { ambiguous.insert(path) }
+            for path in ambiguous.sorted() {
+                files[path] = nil
+                result.warnings.append("\(archive.url.path) has more than one file named \(path), in different Unicode forms; the book leaves them out")
+            }
+            archiveFiles[archive.url] = files
+        }
         // What the website contains, from all archives, and the files of its theme, which take their places.
         // The website leaves out symbolic links.
         let themeFiles = configuration.theme.customDirectory.map { directory in
@@ -199,7 +209,7 @@ final class BookIndex {
     /// The anchors of the headings on each page, as the website gives them.
     private var anchors: [String: Set<String>] = [:]
     /// The IDs of the headings on a page of the website, if it has the page.
-    var anchorsOnWebsite: (String) -> Set<String>? = { _ in nil }
+    var anchorsOnWebsite: (String) throws -> Set<String>? = { _ in nil }
     /// A link to `Top` leads to the top of the page if there is no such heading.
     private var links: [(id: String, page: String, target: String, isTop: Bool)] = []
     /// Stands for the ID of a heading in a link until all chapters are written. Typst fails on a link to a heading that the

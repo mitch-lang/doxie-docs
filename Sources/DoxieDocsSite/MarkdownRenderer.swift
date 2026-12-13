@@ -421,18 +421,20 @@ extension MarkdownRenderer {
     }
 
     private func image(_ media: Reference.Media, alone: Bool) -> String {
+        // Text in place of the image, which could start a block if it is alone.
+        let text = { (text: String) in alone ? Self.guarded(Self.escape(text)) : Self.escape(text) }
         let variants = media.variants.map { (url: Self.absolute($0.url), traits: $0.traits) }
         guard let light = variants.first(where: { !$0.traits.contains("dark") }) ?? variants.first else { return "" }
         let alt = media.alt ?? ""
         guard light.url.hasPrefix("/") else {
             // Pandoc would download it.
-            let text = Self.escape(alt.isEmpty ? light.url : alt)
-            return runsCode(light.url) || linkDepth > 0 ? text : "[\(text)](\(Self.destination(light.url)))"
+            let text = text(alt.isEmpty ? light.url : alt)
+            return runsCode(light.url) || linkDepth > 0 ? text : "[\(Self.escape(alt.isEmpty ? light.url : alt))](\(Self.destination(light.url)))"
         }
         let scale = light.traits.first { $0.hasSuffix("x") }
         let darkVariants = variants.filter { $0.traits.contains("dark") && $0.url.hasPrefix("/") }
         let dark = darkVariants.first { $0.traits.first { $0.hasSuffix("x") } == scale } ?? darkVariants.first
-        guard let file = file(light.url) else { return Self.escape(alt) }
+        guard let file = file(light.url) else { return text(alt) }
         return picture(file, dark: dark.flatMap { self.file($0.url) }, alt: alt, alone: alone)
     }
 
@@ -637,10 +639,16 @@ extension MarkdownRenderer {
     private func websiteAddress(of page: String, anchor: String?, query: String = "") -> String? {
         guard let top = book.address(of: page, anchor: nil, query: query) else { return nil }
         // Without a name, or with `top`, a browser goes to the top of the page.
-        if let name = anchor?.replacing(/\s+/, with: "-"), !name.isEmpty, name.lowercased() != "top",
-           let anchors = book.anchorsOnWebsite(page), !anchors.contains(name) {
-            warn("there is no heading '\(name)' on \(page)")
-            return top
+        guard let name = anchor?.replacing(/\s+/, with: "-"), !name.isEmpty, name.lowercased() != "top" else {
+            return book.address(of: page, anchor: anchor, query: query)
+        }
+        do {
+            if let anchors = try book.anchorsOnWebsite(page), !anchors.contains(name) {
+                warn("there is no heading '\(name)' on \(page)")
+                return top
+            }
+        } catch {
+            warn("dxd cannot tell whether \(page) has the heading '\(name)': \(error)")
         }
         return book.address(of: page, anchor: anchor, query: query)
     }

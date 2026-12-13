@@ -91,7 +91,7 @@ struct Site {
         try write(String(decoding: PackageResources.doxiedocs_css, as: UTF8.self), to: directory.appendingPathComponent("assets/doxiedocs.css"))
         try write(String(decoding: PackageResources.doxiedocs_js, as: UTF8.self), to: directory.appendingPathComponent("assets/doxiedocs.js"))
         for archive in archives {
-            for (path, file) in archive.files().sorted(by: { $0.key < $1.key }) { warnings += try copy(file, to: path, in: directory) }
+            for (path, file) in archive.files().sorted(by: { $0.path < $1.path }) { warnings += try copy(file, to: path, in: directory) }
         }
         for (file, path) in ownFiles { warnings += try copy(file, to: path, in: directory, replace: true) }
         for (file, path) in styleSheets where customDirectory?.contains(file) != true {

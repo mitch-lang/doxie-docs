@@ -358,6 +358,12 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
             == "a ![](images/a.png)\n")
         // Pandoc would download it.
         #expect(try markdown(alone, references: media("image", ("https://example.com/a.png", "1x"))) == "[https://example.com/a.png](https://example.com/a.png)\n")
+        // Without the image, its description is a paragraph, which should not start another block.
+        for (alt, text) in [("# Architecture", "\\# Architecture"), ("1. Diagram", "1\\. Diagram")] {
+            let missing = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(alone)]}]"#,
+                                      references: media("image", ("/images/missing.png", "1x"), extra: #""alt": "\#(alt)", "#))
+            #expect(missing.markdown.hasSuffix("\n\n" + text + "\n"))
+        }
         // Pandoc shows a link in a link as Markdown, so there it is only text. An image of the book stays.
         let linked = #"{"type": "paragraph", "inlineContent": [{"type": "reference", "identifier": "e", "isActive": true}]}"#
         let ci = #""e": {"type": "link", "identifier": "e", "title": "E", "titleInlineContent": [\#(image)], "url": "https://example.com/ci"}"#
@@ -513,6 +519,13 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         // A page that the book leaves out has the headings that the website gives it.
         let anchored = try site()
         anchored.anchorsOnWebsite = { $0 == "/documentation/kit/symbol" ? ["Some-Heading"] : nil }
+        // If dxd cannot tell, the link keeps its anchor, with a warning.
+        struct Broken: Error, CustomStringConvertible { var description: String { "broken" } }
+        let uncertain = try book(siteURL: "https://example.org/kit")
+        uncertain.anchorsOnWebsite = { _ in throw Broken() }
+        let unchecked = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(link("w"))]}]"#, references: web("/documentation/kit/symbol#Gone"), book: uncertain)
+        #expect(unchecked.markdown.hasSuffix("[x](https://example.org/kit/documentation/kit/symbol/#Gone)\n"))
+        #expect(unchecked.renderer.warnings == ["dxd cannot tell whether /documentation/kit/symbol has the heading 'Gone': broken"])
         #expect(try markdown(link("w"), references: web("/documentation/kit/symbol#Some%20Heading"), book: anchored)
             == "[x](https://example.org/kit/documentation/kit/symbol/#Some-Heading)\n")
         #expect(try markdown(link("w"), references: web("/documentation/kit/symbol#top"), book: anchored) == "[x](https://example.org/kit/documentation/kit/symbol/#top)\n")

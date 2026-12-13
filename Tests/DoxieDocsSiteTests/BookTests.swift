@@ -577,6 +577,35 @@ func booksDoNotReplaceCodeOfModules(modules: String) throws {
     #expect(try !text(root.appendingPathComponent("book/book.md")).contains("images/"))
 }
 
+/// A link cannot tell apart files whose names differ only in their Unicode form, but the website has both.
+@Test(.enabled(if: tellsEncodingsApart)) func filesInTwoUnicodeForms() throws {
+    let root = try directory(guide())
+    try run(doccCommand() + ["convert", "Guide.docc", "--output-dir", "Guide.doccarchive"], in: root, log: .standardError)
+    let images = root.appendingPathComponent("Guide.doccarchive/images")
+    try write("composed", to: images.appendingPathComponent("caf\u{E9}.txt"))
+    try write("decomposed", to: images.appendingPathComponent("cafe\u{301}.txt"))
+    let yaml = "docs:\n  - archive: Guide.doccarchive\n"
+    let outcome = try buildBook(root, yaml, path: tools([:]), strict: false)
+    #expect(outcome.warnings.contains { $0.hasSuffix("/Guide.doccarchive has more than one file named images/caf\u{E9}.txt, in different Unicode forms; the book leaves them out") })
+    let site = root.appendingPathComponent("site")
+    _ = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\nsearch: false\n" + yaml)).build(to: site, strict: false)
+    let copied = try FileManager.default.contentsOfDirectory(atPath: site.appendingPathComponent("images").path).filter { $0.hasSuffix(".txt") }
+    #expect(Set(copied.map { Array($0.utf8) }) == [Array("caf\u{E9}.txt".utf8), Array("cafe\u{301}.txt".utf8)])
+}
+
+/// Without the website, dxd cannot check a heading on a page that only the website has.
+@Test func headingsOnPagesOfABrokenWebsite() throws {
+    let root = try directory([
+        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"Kit\", targets: [.target(name: \"Kit\")])\n",
+        "Sources/Kit/Kit.swift": "/// A box.\npublic struct Box {}\n",
+        "Sources/Kit/Kit.docc/Kit.md": "# ``Kit``\n\nThe module.\n\n## Topics\n\n- <doc:Article>\n- ``Box``\n",
+        "Sources/Kit/Kit.docc/Article.md": "# Article\n\nAn article.\n\nSee [its methods](/documentation/kit/box#topics).\n",
+    ])
+    let outcome = try buildBook(root, "site_url: https://example.org/kit\ntheme:\n  custom_dir: missing\ndocs:\n  - target: Kit\n", strict: false)
+    let warnings = outcome.errors + outcome.warnings
+    #expect(warnings.count == 1 && warnings[0].contains(/^\/documentation\/kit\/article: dxd cannot tell whether \/documentation\/kit\/box has the heading 'topics': 'custom_dir': there is no directory \S*\/missing$/))
+}
+
 /// A file of the theme can take the place of a page on the website, with other headings.
 @Test func headingsOnPagesOfTheTheme() throws {
     let root = try directory([
