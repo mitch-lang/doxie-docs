@@ -72,6 +72,11 @@ package struct Starter {
         return false
     }
 
+    private func isDirectoryOrMissing(_ path: String) -> Bool {
+        var isDirectory: ObjCBool = false
+        return !FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path, isDirectory: &isDirectory) || isDirectory.boolValue
+    }
+
     /// The branch whose changes the workflow publishes.
     package var branch: String { mainBranch(of: root) ?? "main" }
 
@@ -103,21 +108,24 @@ package struct Starter {
         guard gitHubRepository(of: root) != nil, let top = repositoryTop(of: root),
               top.resolvingSymlinksInPath().path == root.resolvingSymlinksInPath().path,
               !FileManager.default.fileExists(atPath: root.appendingPathComponent(Self.workflowFile).path),
-              !hasSymbolicLink(Self.workflowFile), pagesWorkflow() == nil else { return nil }
+              !hasSymbolicLink(Self.workflowFile), [".github", ".github/workflows"].allSatisfy(isDirectoryOrMissing),
+              pagesWorkflow() == nil else { return nil }
         return Self.workflow(branch: branch)
     }
 
     /// A workflow of the repository that already publishes on GitHub Pages, so that two of them do not take turns.
     ///
-    /// That is one with a step that uses one of the common actions for it.
+    /// That is one with a step that uses one of the common actions for it, or one that cannot be read, which could.
     package func pagesWorkflow() -> String? {
         let directory = root.appendingPathComponent(".github/workflows")
         // GitHub runs none behind a symbolic link.
-        if hasSymbolicLink(".github/workflows") { return nil }
-        let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        if hasSymbolicLink(".github/workflows") || !FileManager.default.fileExists(atPath: directory.path) { return nil }
+        guard let files = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return ".github/workflows" }
         return files.sorted().filter { $0.hasSuffix(".yml") || $0.hasSuffix(".yaml") }.first { file in
-            guard !directory.appendingPathComponent(file).isSymbolicLink, let text = try? String(contentsOf: directory.appendingPathComponent(file), encoding: .utf8),
-                  let workflow = try? Yams.compose(yaml: text) else { return false }
+            let path = directory.appendingPathComponent(file)
+            if path.isSymbolicLink { return false }
+            guard let text = try? String(contentsOf: path, encoding: .utf8) else { return true }
+            guard let workflow = try? Yams.compose(yaml: text) else { return false }
             return (workflow["jobs"]?.mapping ?? [:]).contains { _, job in
                 (job["steps"]?.sequence ?? []).contains { step in
                     // Such as actions/deploy-pages@v5

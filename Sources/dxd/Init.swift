@@ -25,7 +25,7 @@ struct Init: ParsableCommand {
             print("To publish it, choose 'GitHub Actions' as the source under Pages in the settings of the repository.")
             print("The workflow publishes the site whenever you push to '\(starter.branch)'.")
         } else if let workflow = starter.pagesWorkflow() {
-            print("\(workflow) already publishes on GitHub Pages, so there is no workflow for this site.")
+            print("\(workflow) already publishes on GitHub Pages, or cannot be read, so there is no workflow for this site.")
         }
     }
 }

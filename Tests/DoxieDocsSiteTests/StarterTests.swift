@@ -208,6 +208,28 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
         #expect(try Starter(root: inside).create() == [".gitignore", "doxie.yml"], "\(link)")
         #expect(try files(in: inside.appendingPathComponent("other")) == [".keep"], "\(link)")
     }
+}
+
+/// The workflow is optional, so a problem with it does not stop the rest.
+@Test func placesWhereNoWorkflowFits() throws {
+    for file in [".github", ".github/workflows"] {
+        let root = try directory(["Docs.docc/Docs.md": "", file: "a file"])
+        try git("init", "--quiet", in: root)
+        try git("remote", "add", "origin", "https://github.com/Acme/Kit", in: root)
+        #expect(try Starter(root: root).create() == [".gitignore", "doxie.yml"], "\(file)")
+    }
+
+    // A workflow that cannot be read could publish on GitHub Pages.
+    let root = try directory(["Docs.docc/Docs.md": "", ".github/workflows/secret.yml": "jobs: {}\n"])
+    try git("init", "--quiet", in: root)
+    try git("remote", "add", "origin", "https://github.com/Acme/Kit", in: root)
+    let secret = root.appendingPathComponent(".github/workflows/secret.yml").path
+    try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: secret)
+    // Unless the tests run as root, who can read anything.
+    if !FileManager.default.isReadableFile(atPath: secret) {
+        #expect(Starter(root: root).pagesWorkflow() == ".github/workflows/secret.yml")
+        #expect(try Starter(root: root).create() == [".gitignore", "doxie.yml"])
+    }
 
     // The guide too, and then nothing changes.
     let empty = try directory(["elsewhere/.keep": "", "project/.gitignore": "a\n"])
