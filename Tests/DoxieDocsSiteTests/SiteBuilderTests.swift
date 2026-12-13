@@ -616,8 +616,8 @@ func anEmptyResultIsAnError(files: [String: String]) throws {
     let yaml = "docs:\n  - catalog: Guide.docc\n"
     let site = root.appendingPathComponent("site")
     _ = try build(root, yaml)
-    try write("x", to: site.appendingPathComponent("locked/file"))
-    let locked = site.appendingPathComponent("locked").path
+    // A directory that dxd wrote, whose files cannot be deleted then.
+    let locked = site.appendingPathComponent("assets").path
     try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked)
     let outcome = try build(root, yaml)
     #expect(outcome.pages == 3)
@@ -626,7 +626,7 @@ func anEmptyResultIsAnError(files: [String: String]) throws {
     if geteuid() != 0 {
         #expect(outcome.warnings.count == 1 && outcome.warnings.first?.contains("could not delete the previous site") == true)
         // So that it can be deleted after the tests.
-        for path in try FileManager.default.subpathsOfDirectory(atPath: root.path) where path.hasSuffix("/locked") {
+        for path in try FileManager.default.subpathsOfDirectory(atPath: root.path) where path.hasSuffix("/assets") {
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.appendingPathComponent(path).path)
         }
     }

@@ -75,26 +75,10 @@ struct Site {
         // Reads all pages a second time, so only if necessary.
         lazy var externalLinks = externalLinks()
 
-        for (path, archive) in owners.sorted(by: { $0.key < $1.key }) {
-            let node = try decode(RenderNode.self, from: archive.pages[path]!)
-            let renderer = PageRenderer(path: path, node: node, locations: locations) { owners[$0] != nil } findLink: { externalLinks[$0] }
-            var page = page(path, search: search)
-            (page.intro, page.content) = renderer.render()
-            page.title = node.metadata.title
-            page.description = renderer.summary().nonEmpty
-            page.image = renderer.cardImage()
-            page.trail = renderer.trail()
-            page.breadcrumbs = renderer.breadcrumbs()
-            page.toc = renderer.toc()
-            page.mermaid = renderer.hasDiagrams ? mermaid(page.root) : nil
-            page.custom = node.metadata.customMetadata ?? [:]
-            page.layout = node.kind == "symbol" ? "symbol" : "article"
-            if let layout = page.custom["layout"] {
-                if templates.layouts.contains(layout) {
-                    page.layout = layout
-                } else {
-                    warnings.append("\(path): there is no layout '\(layout)'; the layouts are \(templates.layouts.joined(separator: ", "))")
-                }
+        for path in owners.keys.sorted() {
+            let (page, renderer) = try page(at: path, search: search) { externalLinks[$0] }
+            if let layout = page.custom["layout"], page.layout != layout {
+                warnings.append("\(path): there is no layout '\(layout)'; the layouts are \(templates.layouts.joined(separator: ", "))")
             }
             summaries[path] = page.description
             try write(templates.render(page), to: directory.appendingPathComponent(locations.file(of: path)))
@@ -209,6 +193,32 @@ extension String {
 
 extension Site {
     /// What does not depend on the content of the page.
+    /// The IDs on a page as the website writes it, also those of the templates, if the website has the page.
+    func ids(onPage path: String, findLink: @escaping (String) -> Reference?) throws -> Set<String>? {
+        guard owners[path] != nil else { return nil }
+        let (page, _) = try page(at: path, search: configuration.search, findLink: findLink)
+        return HTMLScanner(Data(templates.render(page).utf8)).ids
+    }
+
+    /// A page of the documentation, ready for its template.
+    private func page(at path: String, search: Bool, findLink: @escaping (String) -> Reference?) throws -> (Page, PageRenderer) {
+        let node = try decode(RenderNode.self, from: owners[path]!.pages[path]!)
+        let renderer = PageRenderer(path: path, node: node, locations: locations, hasPage: { owners[$0] != nil }, findLink: findLink)
+        var page = page(path, search: search)
+        (page.intro, page.content) = renderer.render()
+        page.title = node.metadata.title
+        page.description = renderer.summary().nonEmpty
+        page.image = renderer.cardImage()
+        page.trail = renderer.trail()
+        page.breadcrumbs = renderer.breadcrumbs()
+        page.toc = renderer.toc()
+        page.mermaid = renderer.hasDiagrams ? mermaid(page.root) : nil
+        page.custom = node.metadata.customMetadata ?? [:]
+        page.layout = node.kind == "symbol" ? "symbol" : "article"
+        if let layout = page.custom["layout"], templates.layouts.contains(layout) { page.layout = layout }
+        return (page, renderer)
+    }
+
     private func page(_ path: String, search: Bool) -> Page {
         var page = Page()
         page.site_name = configuration.siteName

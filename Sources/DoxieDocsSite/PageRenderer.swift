@@ -9,8 +9,7 @@ final class PageRenderer {
     private let findLink: (String) -> Reference?
 
     /// The IDs on this page.
-    /// The IDs of the headings so far.
-    private(set) var anchors: Set<String> = []
+    private var anchors: Set<String> = []
     /// The images, videos, and downloads of the archive that this page refers to, relative to the site.
     private(set) var files: Set<String> = []
     private(set) var warnings: [String] = []

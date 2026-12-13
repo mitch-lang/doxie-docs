@@ -5,6 +5,8 @@ import Foundation
 package struct SiteBuilder {
     /// A file that marks a directory as one that may be replaced.
     private static let marker = (name: ".doxiedocs", content: "dxd created this directory, and replaces it with each build.\n")
+    /// After this in the marker are the files that dxd wrote, so that it can tell what somebody added since.
+    private static let writtenFiles = "\nThe files that it wrote:\n"
 
     private let root: URL
     private let configuration: Configuration
@@ -99,7 +101,8 @@ package struct SiteBuilder {
 
         var outcome = try write(new, package, work.url)
         if outcome.pages == 0 { return outcome }
-        try Data(Self.marker.content.utf8).write(to: new.appendingPathComponent(Self.marker.name))
+        let written = Self.entries(of: new).joined(separator: "\n")
+        try Data((Self.marker.content + Self.writtenFiles + written + "\n").utf8).write(to: new.appendingPathComponent(Self.marker.name))
         // Building takes a while.
         try checkCanReplace(output, package: package)
         if let warning = try Self.replace(output, with: new) { outcome.warnings.append(warning) }
@@ -223,7 +226,8 @@ package struct SiteBuilder {
         }
         // The next build would read what is written there, such as the Markdown of a book. The code of a target can be anywhere.
         // Also where a symbolic link on the way is, which dxd would replace with a directory.
-        for input in catalogs(with: package) + archives + directoriesOfTargets(in: package) where input.contains(partOf: output) {
+        for input in catalogs(with: package) + archives + [directoryOfTarget(reading: output, in: package)].compactMap({ $0 })
+        where input.contains(partOf: output) {
             throw DoxieDocsError("dxd reads the files in \(input.path), so it cannot write to \(output.path); choose another directory")
         }
         if let theme = configuration.theme.customDirectory.map(root.appending), theme.contains(partOf: output) {
@@ -235,6 +239,19 @@ package struct SiteBuilder {
         guard Self.canReplace(output) else {
             throw DoxieDocsError("\(output.path) already exists, and dxd did not create it; choose another directory, or delete it")
         }
+        // Somebody may have put something there since, which a build would delete. Before dxd 0.3, the marker has no list.
+        if let text = try? String(contentsOf: output.appendingPathComponent(Self.marker.name), encoding: .utf8),
+           let list = text.range(of: Self.writtenFiles) {
+            let written = Set(text[list.upperBound...].split(separator: "\n").map(String.init))
+            if let added = Self.entries(of: output).first(where: { $0 != Self.marker.name && !written.contains($0) }) {
+                throw DoxieDocsError("dxd did not write \(output.appendingPathComponent(added).path), which it would delete; move it, or delete \(output.path)")
+            }
+        }
+    }
+
+    /// The files and directories in `directory`, relative to it, in order.
+    private static func entries(of directory: URL) -> [String] {
+        ((FileManager.default.enumerator(atPath: directory.path)?.allObjects as? [String]) ?? []).sorted()
     }
 
     /// The directory and the symbolic links in it, which can lead anywhere. Its other files are only where it is, and if that is
@@ -244,20 +261,26 @@ package struct SiteBuilder {
         return [directory] + entries.filter { (try? $0.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true }
     }
 
-    /// The directories whose files SwiftPM reads for the targets: that of each target, unless it is the whole package, and the
-    /// resources that `Package.swift` declares, also directories, all of whose files SwiftPM takes.
-    private func directoriesOfTargets(in package: SwiftPackage?) -> [URL] {
-        (package?.targets ?? []).flatMap { target -> [URL] in
+    /// A directory whose files SwiftPM reads for a target, which `output` would be in: a resource that `Package.swift`
+    /// declares, also a directory, all of whose files SwiftPM takes, or else the directory of the target, unless it is the
+    /// whole package, or the target excludes that part of it.
+    private func directoryOfTarget(reading output: URL, in package: SwiftPackage?) -> URL? {
+        for target in package?.targets ?? [] {
             let directory = root.appending(target.path)
-            return (directory.contains(root) ? [] : [directory]) + target.declaredResources.map(directory.appending)
+            if let resource = target.declaredResources.map(directory.appending).first(where: { $0.contains(partOf: output) }) { return resource }
+            if !directory.contains(root), directory.contains(partOf: output),
+               !target.excluded.contains(where: { directory.appending($0).contains(partOf: output) }) {
+                return directory
+            }
         }
+        return nil
     }
 
     /// Whether `directory` is missing, empty, or one that dxd made.
     static func canReplace(_ directory: URL) -> Bool {
         guard FileManager.default.fileExists(atPath: directory.path) else { return true }
         if (try? FileManager.default.contentsOfDirectory(atPath: directory.path))?.isEmpty == true { return true }
-        return (try? String(contentsOf: directory.appendingPathComponent(marker.name), encoding: .utf8)) == marker.content
+        return (try? String(contentsOf: directory.appendingPathComponent(marker.name), encoding: .utf8))?.hasPrefix(marker.content) == true
     }
 }
 

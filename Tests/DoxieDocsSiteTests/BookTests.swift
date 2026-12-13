@@ -254,6 +254,50 @@ func booksOutsideTheDocumentation(output: String) throws {
     #expect(root.appendingPathComponent("Sources/Kit/book").isSymbolicLink)
 }
 
+/// dxd does not delete what somebody put in an earlier book, also when the build does not need the package that it belongs to.
+@Test func booksKeepWhatSomebodyAdded() throws {
+    let root = try directory(guide([
+        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"P\", targets: [.target(name: \"Kit\")])\n",
+        "Sources/Kit/Kit.swift": "public struct Box {}\n",
+    ]))
+    let book = root.appendingPathComponent("Sources/Kit/book")
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n  - catalog: Guide.docc\n"))
+    func build() throws -> SiteBuilder.Outcome { try builder.buildBook(to: book, strict: false, options: .init(), path: tools([:]), isRoot: false) }
+    #expect(try build().errors == [])
+    #expect(try text(book.appendingPathComponent(".doxiedocs")).contains("\nThe files that it wrote:\nbook.css\nbook.lua\nbook.md\n"))
+    try write("public let example = 1\n", to: book.appendingPathComponent("Example.swift"))
+    let error = #expect(throws: (any Error).self) { try build() }
+    #expect("\(try #require(error))".contains(/dxd did not write \S*\/Sources\/Kit\/book\/Example\.swift, which it would delete/))
+    #expect(FileManager.default.fileExists(atPath: book.appendingPathComponent("Example.swift").path))
+    // What dxd wrote can change.
+    try FileManager.default.removeItem(at: book.appendingPathComponent("Example.swift"))
+    try write("Changed.\n", to: book.appendingPathComponent("book.md"))
+    #expect(try build().errors == [])
+    #expect(try text(book.appendingPathComponent("book.md")) != "Changed.\n")
+}
+
+/// SwiftPM does not read a directory that the target excludes.
+@Test func booksInExcludedDirectories() throws {
+    let manifest = "let package = Package(name: \"P\", targets: [.target(name: \"Kit\", exclude: [\"book\"])])"
+    let root = try directory(guide([
+        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\n\(manifest)\n",
+        "Sources/Kit/Kit.swift": "public struct Box {}\n",
+    ]))
+    let builder = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: S\ndocs:\n  - target: Kit\n  - catalog: Guide.docc\n"))
+    let outcome = try builder.buildBook(to: root.appendingPathComponent("Sources/Kit/book"), strict: false, options: .init(), path: tools([:]), isRoot: false)
+    #expect(outcome.errors == [])
+    #expect(outcome.pages > 0)
+}
+
+/// Pandoc names code blocks and their lines in an EPUB, which a chapter must not take.
+@Test func namesOfCodeInAnEPUB() throws {
+    let pages = ["/documentation/cb1", "/documentation/cbx"]
+    let configuration = try Configuration(yaml: "site_name: S\ndocs:\n  - catalog: Guide.docc\n")
+    let index = BookIndex(chapters: pages, pages: pages, configuration: configuration, root: URL(fileURLWithPath: "/project"), drawsDiagrams: false)
+    #expect(index.heading(on: "/documentation/cb1", anchor: nil) == "pcb1")
+    #expect(index.heading(on: "/documentation/cbx", anchor: nil) == "cbx")
+}
+
 /// Whether the disk of temporary files ignores case, as a Mac's usually does.
 private let ignoresCase = FileManager.default.fileExists(atPath: FileManager.default.temporaryDirectory.path.uppercased())
 
@@ -541,7 +585,7 @@ func booksDoNotReplaceCodeOfModules(modules: String) throws {
         }
         """,
         "Sources/Kit/Kit.docc/Kit.md": "# ``Kit``\n\nThe module.\n\n## Topics\n\n- <doc:Article>\n- ``Box``\n",
-        "Sources/Kit/Kit.docc/Article.md": "# Article\n\nAbout ``Box/open(force:)``.\n\nSee [its methods](/documentation/kit/box#topics) and [nothing](/documentation/kit/box#Missing).\n",
+        "Sources/Kit/Kit.docc/Article.md": "# Article\n\nAbout ``Box/open(force:)``.\n\nSee [its methods](/documentation/kit/box#topics), [its content](/documentation/kit/box#dxd-main) and [nothing](/documentation/kit/box#Missing).\n",
     ])
     let yaml = "site_url: https://example.org/kit\ndocs:\n  - target: Kit\n"
     let missing = "/documentation/kit/article: there is no heading 'Missing' on /documentation/kit/box"
@@ -551,11 +595,14 @@ func booksDoNotReplaceCodeOfModules(modules: String) throws {
     #expect(markdown.matches(of: /\n# (.+) \{#/).map(\.1) == ["Kit", "Article"])
     #expect(markdown.contains("About [`open(force:)`](https://example.org/kit/documentation/kit/box/open%28force%3A%29/)."))
     // The website has the heading, or else a link to the page.
-    #expect(markdown.contains("See [its methods](https://example.org/kit/documentation/kit/box/#topics) and [nothing](https://example.org/kit/documentation/kit/box/)."))
+    // Also one that a template has.
+    let links = "See [its methods](https://example.org/kit/documentation/kit/box/#topics), [its content](https://example.org/kit/documentation/kit/box/#dxd-main)"
+    #expect(markdown.contains(links + " and [nothing](https://example.org/kit/documentation/kit/box/)."))
     #expect(brokenLinks(in: markdown) == [])
 
     outcome = try buildBook(root, yaml, options: .init(symbols: true), strict: false)
-    #expect(outcome.errors + outcome.warnings == [missing])
+    // The book has no templates.
+    #expect(outcome.errors + outcome.warnings == [missing, "/documentation/kit/article: there is no heading 'dxd-main' on /documentation/kit/box"])
     markdown = try text(root.appendingPathComponent("book/book.md"))
     #expect(markdown.matches(of: /\n# (.+) \{#/).map(\.1) == ["Kit", "Article", "`Box`", "`open(force:)`"])
     #expect(markdown.contains("About [`open(force:)`](#kit-box-open-force)."))

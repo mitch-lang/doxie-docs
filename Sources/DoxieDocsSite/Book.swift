@@ -51,15 +51,14 @@ struct Book {
         let index = BookIndex(chapters: chapters, pages: owners.keys, configuration: configuration, root: root, drawsDiagrams: drawsDiagrams)
         // Reads all pages a second time, so only if necessary.
         lazy var externalLinks = externalLinks(in: owners.sorted { $0.key < $1.key }.map { $1.pages[$0]! })
-        // The website writes a page that the book leaves out, as it does.
-        var anchors: [String: Set<String>] = [:]
-        index.anchorsOnWebsite = { [owners] page in
-            if let known = anchors[page] { return known }
-            guard let data = owners[page]?.pages[page], let node = try? decode(RenderNode.self, from: data) else { return nil }
-            let renderer = PageRenderer(path: page, node: node, locations: index.locations) { owners[$0] != nil } findLink: { externalLinks[$0] }
-            _ = renderer.render()
-            anchors[page] = renderer.anchors
-            return renderer.anchors
+        // The IDs on a page that the book leaves out, as the website writes it.
+        lazy var site = try? Site(configuration, root: root, archives: archives)
+        var ids: [String: Set<String>?] = [:]
+        index.anchorsOnWebsite = { page in
+            if let known = ids[page] { return known }
+            let found = (try? site?.ids(onPage: page) { externalLinks[$0] }) ?? nil
+            ids[page] = found
+            return found
         }
 
         var text = try frontMatter(in: directory)
@@ -322,7 +321,8 @@ final class BookIndex {
         if let id = ids[key] { return id }
         var name = Self.name(page.hasPrefix("/documentation/") ? String(page.dropFirst("/documentation/".count)) : page)
         if let anchor { name += "--" + Self.name(anchor) }
-        let id = unique(name.first?.isLetter == true ? name : "p" + name)
+        // Pandoc names code blocks and their lines in an EPUB `cb1`, `cb1-1`, and so on.
+        let id = unique(name.first?.isLetter == true && name.wholeMatch(of: /cb[0-9].*/) == nil ? name : "p" + name)
         ids[key] = id
         return id
     }
