@@ -24,7 +24,7 @@ private func chapter(
     // website. The theme has two files.
     let siteFile = { (path: String) -> URL? in
         let isInFolder = ["images", "videos", "downloads"].contains(path.prefix { $0 != "/" })
-        let isOfTheme = ["documentation/reference.pdf", "guide.pdf", "examples/index.html"].contains(path)
+        let isOfTheme = ["documentation/reference.pdf", "documentation/examples/index.html", "guide.pdf", "examples/index.html"].contains(path)
         return !path.contains("missing") && (isInFolder || isOfTheme) ? URL(fileURLWithPath: "/archive").appendingPathComponent(path) : nil
     }
     let archiveFile = { (path: String) in path.contains("/Other/") ? nil : siteFile(path) }
@@ -448,6 +448,13 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         func styled(_ type: String, _ text: String) -> String { #"{"type": "\#(type)", "inlineContent": [{"type": "text", "text": "\#(text)"}]}"# }
         let emphasis = #"{"type": "paragraph", "inlineContent": [\#(styled("emphasis", "a")), \#(styled("emphasis", "b")), \#(styled("strong", "c")), \#(styled("strong", "d")), \#(styled("strikethrough", "e")), \#(styled("strikethrough", "f"))]}"#
         #expect(try markdown(emphasis) == "*a*[]{}*b*[]{}**c**[]{}**d**~~e~~[]{}~~f~~\n")
+        // A style inside the same style looks the same as only the outer one, which Markdown can say.
+        func nested(_ outer: String, _ inner: String) -> String {
+            #"{"type": "paragraph", "inlineContent": [{"type": "\#(outer)", "inlineContent": [{"type": "text", "text": "See "}, \#(styled(inner, "it"))]}]}"#
+        }
+        #expect(try markdown(nested("emphasis", "emphasis")) == "*See it*\n")
+        #expect(try markdown(nested("strong", "strong")) == "**See it**\n")
+        #expect(try markdown(nested("emphasis", "strong")) == "*See **it***\n")
         // Such as a link to a symbol that is neither in the book nor on the website.
         let linked = #"{"type": "paragraph", "inlineContent": [{"type": "reference", "identifier": "s", "isActive": true, "overridingTitleInlineContent": [{"type": "codeVoice", "code": "Type"}]}, {"type": "codeVoice", "code": ".member"}]}"#
         #expect(try markdown(linked, references: symbol) == "`Type`[]{}`.member`\n")
@@ -463,6 +470,7 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(try markdown(link("w"), references: web("/documentation/reference.pdf"), book: site()) == "[x](https://example.org/kit/documentation/reference.pdf)\n")
         #expect(try markdown(link("w"), references: web("/guide.pdf"), book: site()) == "[x](https://example.org/kit/guide.pdf)\n")
         #expect(try markdown(link("w"), references: web("/examples"), book: site()) == "[x](https://example.org/kit/examples)\n")
+        #expect(try markdown(link("w"), references: web("/documentation/examples"), book: site()) == "[x](https://example.org/kit/documentation/examples)\n")
         // The website writes some files itself.
         #expect(try markdown(link("w"), references: web("/sitemap.xml"), book: site()) == "[x](https://example.org/kit/sitemap.xml)\n")
         let unknown = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(link("w"))]}]"#, references: web("/missing.pdf"), book: site())

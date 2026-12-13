@@ -57,7 +57,10 @@ struct Book {
         // Only the files in the archive's folders, which are all inside it.
         let archiveFiles = Dictionary(uniqueKeysWithValues: archives.map { ($0.url, $0.files()) })
         // What the website contains, from all archives, and the files of its theme, which take their places.
-        let themeFiles = configuration.theme.customDirectory.map { Site.ownFiles(of: root.appending($0)).map { ($0.path, $0.file) } } ?? []
+        // The website leaves out symbolic links.
+        let themeFiles = configuration.theme.customDirectory.map { directory in
+            Site.ownFiles(of: root.appending(directory)).filter { !$0.file.isSymbolicLink }.map { ($0.path, $0.file) }
+        } ?? []
         let siteFiles = archives.reduce(into: [String: URL]()) { files, archive in files.merge(archiveFiles[archive.url]!) { first, _ in first } }
             .merging(themeFiles) { _, theme in theme }
         for path in chapters {

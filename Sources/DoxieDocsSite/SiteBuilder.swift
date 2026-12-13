@@ -210,8 +210,10 @@ package struct SiteBuilder {
         // package has many files, so each path is resolved once.
         let deleted = output.standardizedFileURL.resolvedComponents
         var checked: Set<String> = []
-        // DocC and the templates follow symbolic links in a catalog or the theme, which can lead into an earlier book.
-        let authored = (catalogs(with: package) + [configuration.theme.customDirectory.map(root.appending)].compactMap { $0 }).flatMap(Self.entries)
+        // DocC, the templates and dxd follow symbolic links in a catalog, the theme or an archive, which can lead into an earlier book.
+        let archives = configuration.sources.compactMap { source in if case .archive(let path) = source { root.appending(path) } else { nil } }
+        let theme = [configuration.theme.customDirectory.map(root.appending)].compactMap { $0 }
+        let authored = (catalogs(with: package) + theme + archives).flatMap(Self.entries)
         // SwiftPM can also read a manifest for a version of Swift, such as Package@swift-6.0.swift.
         let manifests = package == nil ? [] : ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [])
             .filter { $0.hasPrefix("Package") && $0.hasSuffix(".swift") }.map(root.appendingPathComponent)
@@ -223,7 +225,6 @@ package struct SiteBuilder {
             throw DoxieDocsError("writing to \(output.path) would delete \(input.path); choose another directory")
         }
         // The next build would read what is written there, such as the Markdown of a book. The code of a target can be anywhere.
-        let archives = configuration.sources.compactMap { source in if case .archive(let path) = source { root.appending(path) } else { nil } }
         let resources = (package?.targets ?? []).flatMap { ($0.resources ?? []).map { root.appending($0.path) } }
         for input in catalogs(with: package) + archives + resources where input.contains(output) {
             throw DoxieDocsError("dxd reads the files in \(input.path), so it cannot write to \(output.path); choose another directory")

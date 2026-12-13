@@ -19,6 +19,8 @@ final class MarkdownRenderer {
     private var isQuoting = false
     /// The links whose titles are being written.
     private var expanded: Set<String> = []
+    /// The delimiters of the styles around the text being written.
+    private var styles: Set<String> = []
     private var listDepth = 0
 
     /// - Parameters:
@@ -477,6 +479,13 @@ extension MarkdownRenderer {
     private func inline(_ content: [Inline]) -> String { Self.joinInline(content.map(inline)) }
 
     /// Puts an empty span between two pieces of code, which Pandoc would otherwise read as one with two backticks in it.
+    /// Markdown cannot say a style inside the same style, which looks the same as only the outer one.
+    private func styled(_ content: [Inline], _ delimiter: String) -> String {
+        guard styles.insert(delimiter).inserted else { return inline(content) }
+        defer { styles.remove(delimiter) }
+        return Self.wrap(inline(content), in: delimiter)
+    }
+
     static func joinInline(_ parts: [String]) -> String {
         var text = ""
         for part in parts {
@@ -492,9 +501,9 @@ extension MarkdownRenderer {
         case .text("\n"): return "\\\n"
         case .text(let text): return Self.escape(text)
         case .code(let code): return Self.code(code)
-        case .emphasis(let content), .newTerm(let content): return Self.wrap(inline(content), in: "*")
-        case .strong(let content): return Self.wrap(inline(content), in: "**")
-        case .strikethrough(let content): return Self.wrap(inline(content), in: "~~")
+        case .emphasis(let content), .newTerm(let content): return styled(content, "*")
+        case .strong(let content): return styled(content, "**")
+        case .strikethrough(let content): return styled(content, "~~")
         case .subscript(let content): return Self.wrap(Self.spaceless(plainText(content)), in: "~")
         case .superscript(let content): return Self.wrap(Self.spaceless(plainText(content)), in: "^")
         case .image(let identifier, _): return isQuoting ? "" : image(identifier, alone: false)
@@ -594,14 +603,14 @@ extension MarkdownRenderer {
             return book.address(of: page, anchor: link.anchor, query: String(url.prefix { $0 != "#" }.drop { $0 != "?" }))
         }
         // DocC does not check these. The theme of the website can have files there, though.
-        if link.file == "documentation" || link.file.hasPrefix("documentation/"), siteFile(link.file) == nil {
+        if link.file == "documentation" || link.file.hasPrefix("documentation/"), !isSiteFile(link.file) {
             warn("there is no page for the link to '\(url)'")
             return nil
         }
         // The website copies these from the archive.
         if ["images", "videos", "downloads"].contains(link.file.prefix { $0 != "/" }) {
             if !isAvailable(link.file, inBook: false) { return nil }
-        } else if siteFile(link.file) == nil, siteFile(link.file + "/index.html") == nil, !book.isWrittenBySite(link.file) {
+        } else if !isSiteFile(link.file), !book.isWrittenBySite(link.file) {
             // Nor from the theme, nor of the website itself.
             warn("the website has no file \(link.file) for the link to '\(url)'")
             return nil
@@ -609,6 +618,9 @@ extension MarkdownRenderer {
         let suffix = url.drop { $0 != "?" && $0 != "#" }
         return book.address(ofFile: link.file).map { $0 + suffix }
     }
+
+    /// Whether the website has `file` from an archive or the theme, or else a directory with an index there.
+    private func isSiteFile(_ file: String) -> Bool { siteFile(file) != nil || siteFile(file + "/index.html") != nil }
 
     private func isUnsafe(_ url: String) -> Bool {
         guard runsCode(url) else { return false }

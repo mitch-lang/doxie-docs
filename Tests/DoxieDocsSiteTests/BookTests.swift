@@ -256,6 +256,18 @@ func booksOutsideTheDocumentation(output: String) throws {
     #expect(try !index("search: false\n").isWrittenBySite("pagefind/pagefind.js"))
 }
 
+/// dxd reads the files of an archive, which can be symbolic links into an earlier book.
+@Test func booksDoNotReplaceLinksInArchives() throws {
+    let root = try directory(guide(["book/.doxiedocs": "dxd created this directory, and replaces it with each build.\n"]))
+    try run(doccCommand() + ["convert", "Guide.docc", "--output-dir", "Guide.doccarchive"], in: root, log: .standardError)
+    let index = root.appendingPathComponent("Guide.doccarchive/index/index.json")
+    try FileManager.default.moveItem(at: index, to: root.appendingPathComponent("book/index.json"))
+    try FileManager.default.createSymbolicLink(atPath: index.path, withDestinationPath: "../../book/index.json")
+    let error = #expect(throws: (any Error).self) { try buildBook(root, "docs:\n  - archive: Guide.doccarchive\n", path: tools([:]), strict: false) }
+    #expect("\(try #require(error))".contains(/would delete \S*\/Guide\.doccarchive\/index\/index\.json;/))
+    #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("book/index.json").path))
+}
+
 /// The configuration can be a symbolic link too.
 @Test func booksDoNotReplaceTheConfiguration() throws {
     let root = try directory(guide([
@@ -275,13 +287,17 @@ func booksOutsideTheDocumentation(output: String) throws {
 /// The theme of the website can have files that an article links to.
 @Test func linksToFilesOfTheTheme() throws {
     let root = try guideWithoutDiagrams([
-        "Guide.docc/Files.md": "# Files\n\nGet [the example](/downloads/example.zip), or [nothing](/downloads/missing.zip).\n",
+        "Guide.docc/Files.md": "# Files\n\nGet [the example](/downloads/example.zip), or [nothing](/downloads/missing.zip), or [a link](/linked.pdf).\n",
         "theme/downloads/example.zip": "ZIP",
+        "Docs/linked.pdf": "PDF",
     ])
+    // The website leaves out a symbolic link.
+    try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("theme/linked.pdf").path, withDestinationPath: "../Docs/linked.pdf")
     let yaml = "site_url: https://example.org/kit\ntheme:\n  custom_dir: theme\ndocs:\n  - catalog: Guide.docc\n"
     let outcome = try buildBook(root, yaml, path: tools([:]), strict: false)
     #expect(outcome.warnings.filter { $0.contains("example.zip") } == [])
     #expect(outcome.warnings.contains { $0.contains("missing.zip") })
+    #expect(outcome.warnings.contains { $0.contains("the website has no file linked.pdf") })
     let markdown = try text(root.appendingPathComponent("book/book.md"))
     #expect(markdown.contains("[the example](https://example.org/kit/downloads/example.zip)"))
 }
