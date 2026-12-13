@@ -74,16 +74,30 @@ package struct Starter {
     private func workflow() -> String? {
         guard gitHubRepository(of: root) != nil, let top = repositoryTop(of: root),
               top.resolvingSymlinksInPath().path == root.resolvingSymlinksInPath().path,
-              !FileManager.default.fileExists(atPath: root.appendingPathComponent(Self.workflowFile).path) else { return nil }
+              !FileManager.default.fileExists(atPath: root.appendingPathComponent(Self.workflowFile).path),
+              pagesWorkflow() == nil else { return nil }
         return Self.workflow(branch: mainBranch(of: root) ?? "main")
     }
 
+    /// A workflow of the repository that already publishes something on GitHub Pages, so that two of them do not take turns.
+    package func pagesWorkflow() -> String? {
+        let directory = root.appendingPathComponent(".github/workflows")
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        return files.sorted().filter { $0.hasSuffix(".yml") || $0.hasSuffix(".yaml") }.first { file in
+            let text = (try? String(contentsOf: directory.appendingPathComponent(file), encoding: .utf8)) ?? ""
+            return text.firstMatch(of: /deploy-pages|upload-pages-artifact|gh-pages|github-pages|pages:\s*write/.ignoresCase()) != nil
+        }.map { ".github/workflows/" + $0 }
+    }
+
     static func workflow(branch: String) -> String {
-        """
+        // In a branch filter, these characters make a pattern, and '!' at the start leaves the branch out.
+        var filter = branch.replacing(/[*?+\[\]]/) { "\\" + $0.output }
+        if filter.hasPrefix("!") { filter = "\\" + filter }
+        return """
         name: Documentation
         on:
           push:
-            branches: [\(quote(branch))]
+            branches: [\(quote(filter))]
           workflow_dispatch:
         permissions:
           contents: read
@@ -136,6 +150,9 @@ package struct Starter {
         return true
     }
 
+    /// The article that describes `doxie.yml`.
+    static let settingsURL = "https://mitch-lang.github.io/doxie-docs/documentation/doxiedocs/buildingawebsite/"
+
     /// The address of a repository's site on GitHub Pages.
     static func pagesURL(_ repository: String) -> String {
         let parts = repository.split(separator: "/").map(String.init)
@@ -152,7 +169,7 @@ package struct Starter {
             }
         }
         return """
-        # All settings: https://github.com/mitch-lang/doxie-docs#build-a-website
+        # All settings: \(settingsURL)
         site_name: \(quote(name))
         \(siteURL.map { "site_url: \($0)\n" } ?? "")docs:
         \(docs.joined(separator: "\n"))

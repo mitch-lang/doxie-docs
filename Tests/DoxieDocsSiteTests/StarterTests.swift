@@ -110,6 +110,10 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     let workflow = Starter.workflow(branch: "main")
     #expect(workflow.contains("    branches: [main]\n") && workflow.contains("      - uses: mitch-lang/doxie-docs@\(doxieDocsVersion)\n"))
     #expect(Starter.workflow(branch: "a: b").contains("    branches: [\"a: b\"]\n"))
+    // Git allows characters that GitHub reads as a pattern. In YAML, each backslash is written twice.
+    #expect(Starter.workflow(branch: "!docs").contains("    branches: [\"\\\\!docs\"]\n"))
+    #expect(Starter.workflow(branch: "release+1]").contains("    branches: [\"release\\\\+1\\\\]\"]\n"))
+    #expect(Starter.workflow(branch: "a!b").contains("    branches: [\"a!b\"]\n"))
     // The documentation shows the same.
     let article = URL(fileURLWithPath: #filePath).appendingPathComponent("../../../Docs/DoxieDocs.docc/PublishingOnGitHubPages.md").standardized
     #expect(try text(article).contains("```yaml\n" + workflow + "```\n"))
@@ -121,6 +125,31 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     #expect(try Starter(root: root.appendingPathComponent("part")).create() == [".gitignore", "doxie.yml"])
     #expect(try Starter(root: root).create() == [".gitignore", "doxie.yml"])
     #expect(try text(root.appendingPathComponent(Starter.workflowFile)) == "mine")
+
+    // Not if another workflow publishes on GitHub Pages.
+    for (name, text) in [("pages.yml", "    - uses: actions/deploy-pages@v4\n"), ("site.yaml", "permissions:\n  Pages:  write\n")] {
+        let other = try directory(["Docs.docc/Docs.md": "", ".github/workflows/tests.yml": "on: push\n", ".github/workflows/\(name)": text])
+        try git("init", "--quiet", in: other)
+        try git("remote", "add", "origin", "https://github.com/Acme/Kit", in: other)
+        #expect(try Starter(root: other).create() == [".gitignore", "doxie.yml"])
+        #expect(Starter(root: other).pagesWorkflow() == ".github/workflows/\(name)")
+    }
+}
+
+@Test func linkToTheSettings() throws {
+    let yaml = Starter.yaml(name: "A", siteURL: nil, sources: [.catalog("A.docc")])
+    #expect(yaml.hasPrefix("# All settings: \(Starter.settingsURL)\n"))
+    // The article is in the documentation of DoxieDocs.
+    let catalog = URL(fileURLWithPath: #filePath).appendingPathComponent("../../../Docs/DoxieDocs.docc").standardized
+    let articles = try FileManager.default.contentsOfDirectory(atPath: catalog.path).map { $0.lowercased() }
+    #expect(articles.contains(URL(string: Starter.settingsURL)!.lastPathComponent + ".md"))
+    // It shows the doxie.yml of DoxieDocs too.
+    let article = try text(catalog.appendingPathComponent("BuildingAWebsite.md"))
+    #expect(article.contains("@Snippet(path: \"./doxie.yml\")"))
+    let text = try article + text(catalog.appendingPathComponent("../../doxie.yml").standardized)
+    for key in ["site_name", "site_url", "docs", "modules", "link_format", "directory_urls", "search", "theme", "extra_css"] {
+        #expect(text.contains("`\(key)") || text.contains("\n\(key):"), "\(key)")
+    }
 }
 
 @Test func addressesOnGitHubPages() {
