@@ -115,6 +115,15 @@ private func nextChange(_ preview: Preview) throws -> String {
     #expect(try problem(after: "Guide.md") { try write(page("@Snippet(path: \"Examples/b.txt\")"), to: file("Guide.docc/Guide.md")) }?.contains("cannot read 'Examples/b.txt'") == true)
     #expect(try problem(after: "b.txt") { try write("1", to: file("Examples/b.txt")) } == nil)
 
+    // Somebody creates a directory with the name of the file.
+    #expect(try problem(after: "Guide.md") { try write(page("@Snippet(path: \"Examples/c.txt\")"), to: file("Guide.docc/Guide.md")) } != nil)
+    #expect(try problem(after: "c.txt") { try FileManager.default.createDirectory(at: file("Examples/c.txt"), withIntermediateDirectories: true) } != nil)
+    #expect(
+        try problem(after: "c.txt") {
+            try FileManager.default.removeItem(at: file("Examples/c.txt"))
+            try write("1", to: file("Examples/c.txt"))
+        } == nil)
+
     #expect(try problem(after: "doxie.yml") { try write(yaml + "theme:\n  custom_dir: theme\n", to: file("doxie.yml")) }?.contains("there is no directory") == true)
     #expect(try problem(after: "theme") { try FileManager.default.createDirectory(at: file("theme"), withIntermediateDirectories: true) } == nil)
 
@@ -153,6 +162,47 @@ private func nextChange(_ preview: Preview) throws -> String {
     #expect(try nextChange(preview) == "A.swift")
     preview.build()
     #expect(preview.server.content.problem == nil)
+}
+
+/// SwiftPM leaves out a target whose directory is empty. This must not hide that the whole project is a module here.
+@Test func previewOfAModuleAroundThePackage() throws {
+    let root = try directory([
+        "Package.swift": "// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: \"Kit\", targets: [.target(name: \"A\"), .target(name: \"Empty\")])\n",
+        "Sources/A/A.swift": "public struct One {}\n", "Sources/Empty/.keep": "", "Other/Extra.swift": "struct Extra {}\n",
+    ])
+    try write("site_name: A\nsearch: false\nmodules:\n  M: \(root.path)\ndocs:\n  - target: A\n", to: root.appendingPathComponent("doxie.yml"))
+    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0) { _ in }
+    preview.build()
+    #expect(preview.server.content.problem == nil)
+    try write("struct Extra { var more = 1 }\n", to: root.appendingPathComponent("Other/Extra.swift"))
+    #expect(try nextChange(preview) == "Extra.swift")
+}
+
+/// An article about this file would change it, which would lead to another build, and so on.
+@Test func previewOfTheGeneratedFile() throws {
+    let root = try directory([
+        "doxie.yml": "site_name: A\nsearch: false\ndocs:\n  - catalog: Guide.docc\n", "a.txt": "1",
+        "Guide.docc/Guide.md": page("@Snippet(path: \"./a.txt\")\n\n@Snippet(path: \"Guide.docc/DoxieDocs.symbols.json\")"),
+    ])
+    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0) { _ in }
+    preview.build()
+    #expect(preview.server.content.problem?.hasSuffix("Guide.md:9: error: dxd generates 'Guide.docc/DoxieDocs.symbols.json', so an article cannot show it") == true)
+    #expect(Generator.filesShown(in: root.appendingPathComponent("Guide.docc"), root: root).map(\.lastPathComponent) == ["a.txt"])
+}
+
+/// Only then, the preview looks at the names of all files in the project.
+@Test func documentationThatNeedsThePackage() throws {
+    func needsPackage(_ article: String, _ yaml: String, package: Bool = true) throws -> Bool {
+        let root = try directory(["Guide.docc/Guide.md": article, "doxie.yml": "site_name: A\n" + yaml])
+        if package { try write("", to: root.appendingPathComponent("Package.swift")) }
+        return SiteBuilder(root: root, configuration: try Configuration(contentsOf: root.appendingPathComponent("doxie.yml"))).needsPackage
+    }
+    let catalog = "docs:\n  - catalog: Guide.docc\n"
+    #expect(try !needsPackage("# Guide", catalog))
+    #expect(try needsPackage("@Snippet(path: \"f()\")", catalog))
+    #expect(try !needsPackage("@Snippet(path: \"f()\")", catalog, package: false))
+    #expect(try !needsPackage("@Snippet(path: \"f()\")", "modules:\n  M: Sources/M\n" + catalog))
+    #expect(try needsPackage("# Guide", "docs:\n  - target: A\n"))
 }
 
 /// What the tools print is part of the problem, and the code is only compiled if it is different.
@@ -285,7 +335,7 @@ private func nextChange(_ preview: Preview) throws -> String {
     _ = try change("a/c.docc/d.md", "333")
     #expect(Snapshot(place) != old && Snapshot(place).withoutCatalogs == old.withoutCatalogs)
 
-    let names = Snapshot(root, onlyNames: true)
+    let names = Snapshot(root, .names)
     _ = try change("a/b.md", "4444")
     #expect(names.now == names)
     _ = try change("a/b.md", nil)

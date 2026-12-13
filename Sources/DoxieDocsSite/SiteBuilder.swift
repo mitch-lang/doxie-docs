@@ -32,7 +32,7 @@ package struct SiteBuilder {
     ///
     /// - Parameter strict: Whether to treat warnings like errors.
     package func build(to output: URL, strict: Bool) throws -> Outcome {
-        let package = try package()
+        let package = try needsPackage ? loadPackage() : nil
         try checkCanReplace(output, package: package)
         let work = try TemporaryDirectory()
         defer { work.remove() }
@@ -235,13 +235,17 @@ extension SiteBuilder {
         try run(docc + ["convert"] + arguments + options, in: root, log: log)
     }
 
-    /// The package next to the configuration, or `nil` if the documentation does not need it.
-    func package() throws -> SwiftPackage? {
-        let hasPackage = SwiftPackage.exists(in: root)
-        let needsTarget = configuration.sources.contains { if case .target = $0 { true } else { false } }
+    /// Whether the documentation is about a target, or shows code that the package knows.
+    var needsPackage: Bool {
+        if configuration.sources.contains(where: { if case .target = $0 { true } else { false } }) { return true }
+        return configuration.modules == nil && SwiftPackage.exists(in: root) && usesSnippets
+    }
+
+    /// The package next to the configuration.
+    func loadPackage() throws -> SwiftPackage {
         // SwiftPM would look for one further up, but the paths in it are relative to that directory.
-        if needsTarget, !hasPackage { throw DoxieDocsError("there is no Package.swift in \(root.path); 'target' only works next to it") }
-        return needsTarget || hasPackage && configuration.modules == nil && usesSnippets ? try SwiftPackage(root: root, log: log) : nil
+        guard SwiftPackage.exists(in: root) else { throw DoxieDocsError("there is no Package.swift in \(root.path); 'target' only works next to it") }
+        return try SwiftPackage(root: root, log: log)
     }
 
     /// Whether an article in a catalog that the configuration names shows code.

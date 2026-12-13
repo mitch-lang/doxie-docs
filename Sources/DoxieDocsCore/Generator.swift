@@ -73,7 +73,8 @@ package final class Generator {
         articles(in: catalog).flatMap { article in
             findSnippetDirectives(in: (try? String(contentsOf: article, encoding: .utf8)) ?? "").compactMap { _, result in
                 guard let path = (try? result.get())?.arguments["path"], case .file(let file, _)? = try? Reference(path) else { return nil }
-                return root.appendingPathComponent(file)
+                let url = root.appendingPathComponent(file)
+                return url.lastPathComponent == outputName ? nil : url
             }
         }
     }
@@ -124,8 +125,12 @@ package final class Generator {
 
     private func resolve(_ reference: Reference) throws(DoxieDocsError) -> Excerpt {
         switch reference {
-        case .symbol(let symbol, let part): try index.get().resolve(symbol).excerpt(part)
-        case .file(let path, let selection): try Excerpt(of: selection, in: root.appendingPathComponent(path), path: path)
+        case .symbol(let symbol, let part):
+            return try index.get().resolve(symbol).excerpt(part)
+        case .file(let path, let selection):
+            // It would contain itself, and grow each time.
+            if root.appendingPathComponent(path).lastPathComponent == Self.outputName { throw DoxieDocsError("dxd generates '\(path)', so an article cannot show it") }
+            return try Excerpt(of: selection, in: root.appendingPathComponent(path), path: path)
         }
     }
 

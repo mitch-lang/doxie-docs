@@ -11,6 +11,8 @@ package final class Preview {
 
     /// The state of each file or directory that the site depends on, from before the build.
     private var watched: [URL: Snapshot] = [:]
+    /// The names of all files, if SwiftPM does not say where each target is.
+    private var names: Snapshot?
     /// The state of the code that the compiled symbols are from.
     private var compiled: [URL: Snapshot] = [:]
     /// The new site, and the one before, which a browser may still be loading.
@@ -50,6 +52,7 @@ package final class Preview {
     func build() {
         let start = ContinuousClock.now
         watched = [:]
+        names = nil
         var problem = ""
         var log: BuildLog?
         do {
@@ -80,7 +83,8 @@ package final class Preview {
         let package = try package(of: builder)
         let sources = package == nil && configuration.modules == nil ? [root.appendingPathComponent("Sources")] : builder.sources(of: package)
         watch(sources)
-        watch([root.appendingPathComponent("Snippets")] + builder.filesShown(with: package).filter { !isDirectory($0) })
+        watch([root.appendingPathComponent("Snippets")])
+        watch(builder.filesShown(with: package), .place)
 
         let intermediates = work.url.appendingPathComponent("build")
         let code = watched.filter { ([manifest] + sources).contains($0.key) }.mapValues(\.withoutCatalogs)
@@ -101,27 +105,28 @@ package final class Preview {
     }
 
     private func package(of builder: SiteBuilder) throws -> SwiftPackage? {
+        guard builder.needsPackage else { return nil }
         // SwiftPM does not say where a target is if it finds no files for it, or some that do not fit. In this case, a new or
         // deleted file anywhere can be what helps.
-        let names = Snapshot(root, onlyNames: true)
-        var isComplete = false
-        defer { if !isComplete, watched[root] == nil { watched[root] = names } }
-        let package = try builder.package()
-        isComplete = package?.emptyTargets.isEmpty ?? true
+        names = Snapshot(root, .names)
+        let package = try builder.loadPackage()
+        if package.emptyTargets.isEmpty { names = nil }
         return package
     }
 
     // MARK: - Changes
 
-    private func watch(_ places: [URL]) {
-        for place in places where watched[place] == nil { watched[place] = Snapshot(place) }
+    private func watch(_ places: [URL], _ detail: Snapshot.Detail = .files) {
+        for place in places where watched[place] == nil { watched[place] = Snapshot(place, detail) }
     }
+
+    private var snapshots: [Snapshot] { Array(watched.values) + (names.map { [$0] } ?? []) }
 
     /// - Returns: The name of a file that is new, different, or gone.
     func waitForChange() -> String {
         while true {
             let start = ContinuousClock.now
-            for old in watched.values {
+            for old in snapshots {
                 guard let file = old.now.firstDifference(from: old) else { continue }
                 waitForQuiet()
                 return URL(fileURLWithPath: file).lastPathComponent
@@ -135,7 +140,7 @@ package final class Preview {
     private func waitForQuiet() {
         var last: [Snapshot] = []
         for _ in 0..<50 {
-            let current = watched.sorted { $0.key.path < $1.key.path }.map(\.value.now)
+            let current = snapshots.map(\.now)
             if current == last { return }
             last = current
             Thread.sleep(forTimeInterval: 0.1)
@@ -157,19 +162,27 @@ package final class Preview {
 
 /// The files in a directory, with what changes when somebody writes to them.
 struct Snapshot: Equatable {
+    enum Detail {
+        /// What is in the files below a directory.
+        case files
+        /// Which files are below a directory.
+        case names
+        /// Only the file or directory itself.
+        case place
+    }
+
     /// A directory has no date here, because that changes with each file that a build writes there.
     private struct State: Equatable { var date: Date?, size: Int?, isDirectory = false }
 
     private let place: URL
-    private let onlyNames: Bool
+    private let detail: Detail
     private var files: [String: State] = [:]
 
-    /// - Parameters:
-    ///   - place: A file or a directory. It does not have to exist.
-    ///   - onlyNames: Whether it does not matter what is in the files.
-    init(_ place: URL, onlyNames: Bool = false) {
+    /// - Parameter place: A file or a directory. It does not have to exist.
+    init(_ place: URL, _ detail: Detail = .files) {
         self.place = place
-        self.onlyNames = onlyNames
+        self.detail = detail
+        let onlyNames = detail == .names
         let keys: Set<URLResourceKey> = onlyNames ? [.isDirectoryKey] : [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey]
         func add(_ file: URL) {
             guard var values = try? file.resourceValues(forKeys: keys) else { return }
@@ -182,7 +195,7 @@ struct Snapshot: Equatable {
         }
         // Each URL keeps what it has read before.
         let place = URL(fileURLWithPath: place.path)
-        guard isDirectory(place) else {
+        guard detail != .place, isDirectory(place) else {
             add(place)
             return
         }
@@ -195,7 +208,7 @@ struct Snapshot: Equatable {
     }
 
     /// The same place at this moment.
-    var now: Snapshot { Snapshot(place, onlyNames: onlyNames) }
+    var now: Snapshot { Snapshot(place, detail) }
 
     /// Without the articles, which are not part of the code.
     var withoutCatalogs: Snapshot {
