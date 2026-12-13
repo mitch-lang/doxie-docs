@@ -359,12 +359,19 @@ extension PageRenderer {
         return "<figure>\(content)<figcaption>\(text)</figcaption></figure>\n"
     }
 
-    private func image(_ identifier: String) -> HTML {
+    private func image(_ identifier: String) -> HTML { imageMedia(identifier).map(image) ?? "" }
+
+    /// The image with an identifier, with a warning if it is missing, or has no file.
+    private func imageMedia(_ identifier: String) -> Reference.Media? {
         guard case .image(let media)? = node.references?[identifier] else {
             warn("the image '\(identifier)' is missing")
-            return ""
+            return nil
         }
-        return image(media)
+        if media.variants.isEmpty {
+            warn("the image '\(identifier)' has no file")
+            return nil
+        }
+        return media
     }
 
     /// One element for each of the light and the dark variants. The style sheet hides one of them, and a browser does not
@@ -392,7 +399,7 @@ extension PageRenderer {
             return ""
         }
         var attributes: HTML = ""
-        if let poster = media.poster, case .image(let image)? = node.references?[poster], let url = image.url {
+        if let poster = media.poster, let url = imageMedia(poster)?.url {
             attributes += " poster=\"\(asset(url))\""
         }
         if let alt = media.alt { attributes += " aria-label=\"\(alt)\"" }

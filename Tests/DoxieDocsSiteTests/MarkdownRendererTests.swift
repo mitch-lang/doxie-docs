@@ -493,8 +493,19 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(posterless.renderer.warnings == [
             "the file images/missing.png is missing", "the book shows neither a poster of the video 'm' nor a link to it on the website",
         ])
+        // A poster that is not there is a missing image, also with a link to the video.
+        let site = try book(siteURL: "https://example.org/kit")
+        for (poster, warning) in [
+            ("", "the image 'p' is missing"), (", " + topic("p", "/documentation/kit/other"), "the image 'p' is missing"),
+            (", " + media("image").replacing("\"m\"", with: "\"p\""), "the image 'p' has no file"),
+        ] {
+            let unseen = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(video)]}]"#,
+                                     references: media("video", ("/videos/l.mp4", "1x"), extra: #""alt": "b", "poster": "p", "#) + poster, book: site)
+            #expect(unseen.markdown.hasSuffix("\n[b](https://example.org/kit/videos/l.mp4)\n\n[a]{.caption}\n"), "\(warning)")
+            #expect(unseen.renderer.warnings == [warning])
+        }
         let lost = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(video)]}]"#,
-                               references: media("video", ("/videos/missing.mp4", "1x"), extra: #""alt": "b", "#), book: book(siteURL: "https://example.org/kit"))
+                               references: media("video", ("/videos/missing.mp4", "1x"), extra: #""alt": "b", "#), book: site)
         #expect(lost.markdown.hasSuffix("\nb\n\n[a]{.caption}\n"))
         #expect(lost.renderer.warnings == [
             "the file videos/missing.mp4 is missing", "the book shows neither a poster of the video 'm' nor a link to it on the website",
@@ -700,6 +711,27 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         let (text, _) = try chapter(sections, references: references)
         #expect(text.contains("## Topics {#kit-page--topics}\n\n### Things {#kit-page--things-2}\n"))
         #expect(!text.contains("{#kit-page--things}"))
+    }
+
+    /// The website numbers the headings that the book leaves out, such as those in the discussion of a group of topics, also
+    /// those in other blocks.
+    @Test func headingsThatOnlyTheWebsiteHas() throws {
+        let references = topic("s", "/documentation/kit/symbol") + "," + topic("o", "/documentation/kit/other")
+        let heading = #"{"type": "heading", "level": 3, "text": "Notes", "anchor": "Notes"}"#
+        let nested = #"{"type": "aside", "style": "note", "content": [\#(heading)]}"#
+        let tabs = #"{"type": "tabNavigator", "tabs": [{"title": "T", "content": [\#(heading)]}]}"#
+        // As the heading of a section that only links to pages that the book leaves out.
+        let sections = #"""
+        "primaryContentSections": [{"kind": "mentions", "mentions": ["s"]}],
+        "topicSections": [
+            {"title": "A", "discussion": {"content": [\#(heading), \#(nested), \#(tabs)]}, "identifiers": ["s"]},
+            {"title": "B", "discussion": {"content": [\#(heading), \#(tabs), {"type": "heading", "level": 3, "text": "X", "anchor": "tabs-2-1"}, {"type": "heading", "level": 3, "text": "Y", "anchor": "mentions"}]}, "identifiers": ["o"]}
+        ]
+        """#
+        let (text, _) = try chapter(sections, references: references)
+        // The tabs of the second group are the second on the page, whose first tab has the ID `tabs-2-1`.
+        #expect(text.contains("### B {#kit-page--b}\n\n### Notes {#kit-page--notes-4}\n\n**T**\n\n### Notes {#kit-page--notes-5}\n\n### X {#kit-page--tabs-2-1-2}\n\n### Y {#kit-page--mentions-2}\n"))
+        #expect(!text.contains("Mentioned In"))
     }
 
     @Test func topicGroups() throws {

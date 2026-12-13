@@ -74,9 +74,11 @@ struct Site {
         sections = archives.flatMap(\.navigation).map { Section(root: $0, path: $0.path!, trails: $0.trails()) }
     }
 
-    /// - Parameter search: Whether the site gets a search index.
+    /// - Parameters:
+    ///   - search: Whether the site gets a search index.
+    ///   - index: Writes the search index into the site, before its links are checked, as a page can lead to its files.
     /// - Returns: What is missing or broken on the site.
-    func write(to directory: URL, search: Bool) throws -> (pages: Int, warnings: [String]) {
+    func write(to directory: URL, search: Bool, index: (URL) throws -> Void = { _ in }) throws -> (pages: Int, warnings: [String]) {
         var warnings = archives.flatMap(\.tutorials).map { "\($0): tutorials are not supported" }
         var files: [(page: String, file: String)] = []
         var summaries: [String: String] = [:]
@@ -106,6 +108,7 @@ struct Site {
         for (file, path) in styleSheets where customDirectory?.contains(file) != true {
             warnings += try copy(file, to: path, in: directory)
         }
+        try index(directory)
 
         // Not 'fileExists', which ignores the case on a Mac, but not where the site will be.
         let written = Set(contents(of: directory).files.map { DoxieDocsCore.path(of: $0, in: directory) })

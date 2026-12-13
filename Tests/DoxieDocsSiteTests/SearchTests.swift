@@ -46,4 +46,10 @@ func searchIndex() throws {
     try build("search: false\n")
     #expect(try !files(in: site).contains("pagefind/pagefind.js"))
     #expect(try !text(site.appendingPathComponent("documentation/guide/index.html")).contains("data-action=\"search\""))
+
+    // The links are checked after Pagefind writes its files.
+    try write("# Guide\n\n@Metadata {\n   @TechnologyRoot\n}\n\nText.\n\n[Style](/pagefind/pagefind-ui.css) [Other](/pagefind/other.js)\n",
+              to: root.appendingPathComponent("Guide.docc/Guide.md"))
+    let outcome = try SiteBuilder(root: root, configuration: Configuration(yaml: "site_name: A\ndocs:\n  - catalog: Guide.docc\n")).build(to: site, strict: true)
+    #expect(outcome.warnings == ["/documentation/guide: a link leads to /pagefind/other.js, which is not on this site"])
 }
