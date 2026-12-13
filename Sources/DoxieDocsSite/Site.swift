@@ -204,6 +204,23 @@ extension Site {
         return HTMLScanner(Data(templates.render(page).utf8)).ids
     }
 
+    /// The IDs on a page that the website makes itself, such as `404.html`, or `nil` for another file.
+    func ids(ofGeneratedFile file: String, findLink: @escaping (String) -> Reference?) throws -> Set<String>? {
+        let html: String
+        switch file {
+        case "404.html":
+            html = notFound(search: configuration.search)
+        case locations.file(of: "/"):
+            // It shows the summary of each page.
+            var summaries: [String: String] = [:]
+            for path in owners.keys { summaries[path] = try page(at: path, search: configuration.search, findLink: findLink).0.description }
+            html = home(summaries, search: configuration.search)
+        default:
+            return nil
+        }
+        return HTMLScanner(Data(html.utf8)).ids
+    }
+
     /// A page of the documentation, ready for its template.
     private func page(at path: String, search: Bool, findLink: @escaping (String) -> Reference?) throws -> (Page, PageRenderer) {
         let node = try decode(RenderNode.self, from: owners[path]!.pages[path]!)

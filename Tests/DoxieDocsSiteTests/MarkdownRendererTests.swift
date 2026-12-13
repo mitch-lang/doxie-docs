@@ -28,7 +28,9 @@ private func chapter(
         let isOfTheme = ["documentation/reference.pdf", "documentation/examples/index.html", "guide.pdf", "examples/index.html", "downloads/examples/index.html"]
             .contains(path)
         // On Linux, the archive can spell a name in another Unicode form.
-        if path == "images/caf\u{E9}.png" { return SourceFile(path: "images/cafe\u{301}.png", file: URL(fileURLWithPath: "/archive/images/cafe\u{301}.png")) }
+        for spelled in ["images/cafe\u{301}.png", "downloads/cafe\u{301}.zip"] where path == spelled {
+            return SourceFile(path: spelled, file: URL(fileURLWithPath: "/archive").appendingPathComponent(spelled))
+        }
         guard !path.contains("missing"), isInFolder || isOfTheme else { return nil }
         return SourceFile(path: path, file: URL(fileURLWithPath: "/archive").appendingPathComponent(path))
     }
@@ -520,6 +522,8 @@ private func link(_ identifier: String, _ fields: String = "") -> String {
         #expect(try markdown(link("w"), references: web("/examples"), book: site()) == "[x](https://example.org/kit/examples)\n")
         #expect(try markdown(link("w"), references: web("/documentation/examples"), book: site()) == "[x](https://example.org/kit/documentation/examples)\n")
         #expect(try markdown(link("w"), references: web("/downloads/examples"), book: site()) == "[x](https://example.org/kit/downloads/examples)\n")
+        // With the name that the website has, which the link can spell in another Unicode form.
+        #expect(try markdown(link("w"), references: web("/downloads/caf%C3%A9.zip"), book: site()) == "[x](https://example.org/kit/downloads/cafe%CC%81.zip)\n")
         // The website writes some files itself.
         #expect(try markdown(link("w"), references: web("/sitemap.xml"), book: site()) == "[x](https://example.org/kit/sitemap.xml)\n")
         let unknown = try chapter(#""primaryContentSections": [{"kind": "content", "content": [\#(link("w"))]}]"#, references: web("/missing.pdf"), book: site())

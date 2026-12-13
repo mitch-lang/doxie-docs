@@ -684,13 +684,21 @@ extension MarkdownRenderer {
             return nil
         }
         var suffix = url.drop { $0 != "?" && $0 != "#" }
-        // As on the website, a page of the theme or an archive should have the heading, unless the link is to its top.
-        if let anchor = link.anchor, !anchor.isEmpty, anchor.lowercased() != "top", [".html", ".htm"].contains(where: target.lowercased().hasSuffix),
-           let file = siteFile(target)?.file, let html = try? Data(contentsOf: file), !HTMLScanner(html).ids.contains(anchor) {
-            warn("there is no heading '\(anchor)' on /\(target)")
-            suffix = suffix.prefix { $0 != "#" }
+        // As on the website, a page should have the heading, unless the link is to its top.
+        if let anchor = link.anchor, !anchor.isEmpty, anchor.lowercased() != "top", [".html", ".htm"].contains(where: target.lowercased().hasSuffix) {
+            do {
+                let ids = try siteFile(target).map { HTMLScanner(try Data(contentsOf: $0.file)).ids } ?? book.anchorsInGeneratedFile(target)
+                if let ids, !ids.contains(anchor) {
+                    warn("there is no heading '\(anchor)' on /\(target)")
+                    suffix = suffix.prefix { $0 != "#" }
+                }
+            } catch {
+                warn("dxd cannot tell whether /\(target) has the heading '\(anchor)': \(error)")
+            }
         }
-        return book.address(ofFile: link.file).map { $0 + suffix }
+        // With the name that the website copies the file to, which the link can spell in another Unicode form.
+        let name = siteFile(link.file)?.path ?? siteFile(index).map { String($0.path.dropLast("/index.html".count)) } ?? link.file
+        return book.address(ofFile: name).map { $0 + suffix }
     }
 
     /// Whether the website has `file` from an archive or the theme, or else a directory with an index there.

@@ -82,6 +82,20 @@ private func git(_ arguments: String..., in root: URL) throws { try run(["git"] 
     #expect(try text(root.appendingPathComponent(".gitignore")) == rules + "/site/\n/book/\n")
 }
 
+/// So could an output in which somebody put something since dxd wrote it.
+@Test func documentationAddedToAnOutput() throws {
+    let marker = "dxd created this directory, and replaces it with each build.\n\nThe files that it wrote:\n[\"book.md\"]\n"
+    let written = try directory(["Docs.docc/Docs.md": "", "book/.doxiedocs": marker, "book/book.md": ""])
+    try git("init", "--quiet", in: written)
+    _ = try Starter(root: written).create()
+    #expect(try text(written.appendingPathComponent(".gitignore")) == "/site/\n/book/\nDoxieDocs.symbols.json\n")
+    let added = try directory(["book/.doxiedocs": marker, "book/book.md": "", "book/Guide.docc/Guide.md": ""])
+    try git("init", "--quiet", in: added)
+    _ = try Starter(root: added).create()
+    #expect(try text(added.appendingPathComponent(".gitignore")) == "/site/\nDoxieDocs.symbols.json\n")
+    #expect(try Configuration(contentsOf: added.appendingPathComponent("doxie.yml")).sources == [.catalog("book/Guide.docc")])
+}
+
 /// A directory with the name of an output, which dxd did not make, could contain documentation.
 @Test func documentationInADirectoryNamedBook() throws {
     let root = try directory(["book/Guide.docc/Guide.md": ""])

@@ -196,10 +196,11 @@ package struct Starter {
     }
 
     /// The lines for the generated files that `.gitignore` does not have yet, if the directory is in a repository. A directory
-    /// that is already there, and that dxd did not make, stays in the repository: it could contain documentation.
+    /// that is already there, and that dxd did not make, or in which somebody put something since, stays in the repository: it
+    /// could contain documentation.
     private func missingIgnoredFiles() -> [String] {
         // The directory itself, so that a rule such as `*.html` does not count.
-        let outputs = ["site", "book"].filter { SiteBuilder.canReplace(root.appendingPathComponent($0)) }
+        let outputs = ["site", "book"].filter { SiteBuilder.hasOnlyWhatItWrote(root.appendingPathComponent($0)) }
         let lines = outputs.map { ("/\($0)/", "\($0)/") } + [(Generator.outputName, Generator.outputName)]
         return lines.filter { isIgnored($0.1, in: root) == false }.map(\.0)
     }

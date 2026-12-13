@@ -59,6 +59,12 @@ struct Book {
             ids[page] = found
             return try found.get()
         }
+        var generated: [String: Swift.Result<Set<String>?, any Error>] = [:]
+        index.anchorsInGeneratedFile = { file in
+            let found = generated[file] ?? Swift.Result { try site.get().ids(ofGeneratedFile: file) { externalLinks[$0] } }
+            generated[file] = found
+            return try found.get()
+        }
 
         var text = try frontMatter(in: directory)
         var files: [(page: String, file: URL)] = []
@@ -80,7 +86,10 @@ struct Book {
         let themeFiles = configuration.theme.customDirectory.map { directory in
             Site.ownFiles(of: root.appending(directory)).filter { !$0.file.isSymbolicLink }.map { ($0.path, $0.file) }
         } ?? []
-        let siteFiles = archives.reduce(into: [String: URL]()) { files, archive in files.merge(archiveFiles[archive.url]!) { first, _ in first } }
+        // The website leaves out a symbolic link, and copies a file of another archive there.
+        let siteFiles = archives.reduce(into: [String: URL]()) { files, archive in
+            files.merge(archiveFiles[archive.url]!) { first, later in first.isSymbolicLink && !later.isSymbolicLink ? later : first }
+        }
             .merging(themeFiles) { _, theme in theme }
         for path in chapters {
             let archive = owners[path]!
@@ -210,6 +219,8 @@ final class BookIndex {
     private var anchors: [String: Set<String>] = [:]
     /// The IDs of the headings on a page of the website, if it has the page.
     var anchorsOnWebsite: (String) throws -> Set<String>? = { _ in nil }
+    /// The IDs on a page that the website makes itself, such as `404.html`.
+    var anchorsInGeneratedFile: (String) throws -> Set<String>? = { _ in nil }
     /// A link to `Top` leads to the top of the page if there is no such heading.
     private var links: [(id: String, page: String, target: String, isTop: Bool)] = []
     /// Stands for the ID of a heading in a link until all chapters are written. Typst fails on a link to a heading that the

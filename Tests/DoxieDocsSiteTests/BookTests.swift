@@ -593,6 +593,25 @@ func booksDoNotReplaceCodeOfModules(modules: String) throws {
     #expect(Set(copied.map { Array($0.utf8) }) == [Array("caf\u{E9}.txt".utf8), Array("cafe\u{301}.txt".utf8)])
 }
 
+/// The website leaves out a symbolic link, and has the file of a later archive there instead.
+@Test func linksInAnEarlierArchive() throws {
+    let root = try guideWithoutDiagrams([
+        "Guide.docc/Deep.md": "# Deep\n\nSee [the file](/downloads/a.zip).\n",
+        "Other.docc/Other.md": "# Other\n\nMore.\n",
+    ])
+    for name in ["Guide", "Other"] {
+        try run(doccCommand() + ["convert", "\(name).docc", "--output-dir", "\(name).doccarchive"], in: root, log: .standardError)
+    }
+    try write("zip", to: root.appendingPathComponent("Other.doccarchive/downloads/a.zip"))
+    try write("elsewhere", to: root.appendingPathComponent("elsewhere.zip"))
+    try FileManager.default.createDirectory(at: root.appendingPathComponent("Guide.doccarchive/downloads"), withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("Guide.doccarchive/downloads/a.zip").path, withDestinationPath: "../../elsewhere.zip")
+    let yaml = "site_url: https://example.org/kit\ndocs:\n  - archive: Guide.doccarchive\n  - archive: Other.doccarchive\n"
+    let outcome = try buildBook(root, yaml, path: tools([:]), strict: false)
+    #expect(outcome.errors + outcome.warnings == [])
+    #expect(try text(root.appendingPathComponent("book/book.md")).contains("See [the file](https://example.org/kit/downloads/a.zip)."))
+}
+
 /// Without the website, dxd cannot check a heading on a page that only the website has.
 @Test func headingsOnPagesOfABrokenWebsite() throws {
     let root = try directory([
@@ -620,6 +639,8 @@ func booksDoNotReplaceCodeOfModules(modules: String) throws {
         See [its own](/documentation/kit/box#own) and [its methods](/documentation/kit/box#topics).
 
         Also [one](/examples.html#one), [two](/examples.html?a=b#two), [three](/more#three) and [four](/more#four).
+
+        And [five](/404.html#dxd-main), [six](/404.html#six) and [seven](/index.html#seven).
         """,
         "theme/documentation/kit/box/index.html": "<h1 id=\"own\">Box</h1>\n",
         "theme/examples.html": "<h1 id=\"one\">Examples</h1>\n",
@@ -630,12 +651,18 @@ func booksDoNotReplaceCodeOfModules(modules: String) throws {
         "/documentation/kit/article: there is no heading 'topics' on /documentation/kit/box",
         "/documentation/kit/article: there is no heading 'two' on /examples.html",
         "/documentation/kit/article: there is no heading 'four' on /more/index.html",
+        "/documentation/kit/article: there is no heading 'six' on /404.html",
+        "/documentation/kit/article: there is no heading 'seven' on /index.html",
     ])
     let markdown = try text(root.appendingPathComponent("book/book.md"))
     #expect(markdown.contains("See [its own](https://example.org/kit/documentation/kit/box/#own) and [its methods](https://example.org/kit/documentation/kit/box/)."))
     #expect(markdown.contains("""
         Also [one](https://example.org/kit/examples.html#one), [two](https://example.org/kit/examples.html?a=b), \
         [three](https://example.org/kit/more#three) and [four](https://example.org/kit/more).
+        """.replacingOccurrences(of: "\\\n", with: "")))
+    #expect(markdown.contains("""
+        And [five](https://example.org/kit/404.html#dxd-main), [six](https://example.org/kit/404.html) and \
+        [seven](https://example.org/kit/index.html).
         """.replacingOccurrences(of: "\\\n", with: "")))
 }
 

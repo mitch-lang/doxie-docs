@@ -246,15 +246,21 @@ package struct SiteBuilder {
         guard Self.canReplace(output) else {
             throw DoxieDocsError("\(output.path) already exists, and dxd did not create it; choose another directory, or delete it")
         }
-        // Somebody may have put something there since, which a build would delete.
-        if let written = Self.readMarker(in: output)?.written {
-            // Finder adds a file of its own to a folder that somebody opens in it. What is in a folder of that name counts.
-            let isFinders = { (entry: String) in (entry as NSString).lastPathComponent == ".DS_Store" }
-            if let added = Self.entries(of: output).first(where: { $0 != Self.marker.name && !written.contains(Array($0.utf8)) && !isFinders($0) }) {
-                throw DoxieDocsError("dxd did not write \(output.appendingPathComponent(added).path), which it would delete; move it, or delete \(output.path)")
-            }
+        if let added = Self.addedEntry(in: output) {
+            throw DoxieDocsError("dxd did not write \(output.appendingPathComponent(added).path), which it would delete; move it, or delete \(output.path)")
         }
     }
+
+    /// A file or directory that somebody put in an output since dxd wrote it, which a build would delete.
+    private static func addedEntry(in output: URL) -> String? {
+        guard let written = readMarker(in: output)?.written else { return nil }
+        // Finder adds a file of its own to a folder that somebody opens in it. What is in a folder of that name counts.
+        let isFinders = { (entry: String) in (entry as NSString).lastPathComponent == ".DS_Store" }
+        return entries(of: output).first { $0 != marker.name && !written.contains(Array($0.utf8)) && !isFinders($0) }
+    }
+
+    /// Whether `directory` is missing, empty, or has only what dxd wrote there, so that a repository can leave it out.
+    static func hasOnlyWhatItWrote(_ directory: URL) -> Bool { canReplace(directory) && addedEntry(in: directory) == nil }
 
     /// The files and directories in `directory`, relative to it, in order.
     private static func entries(of directory: URL) -> [String] {
