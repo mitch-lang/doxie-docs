@@ -18,7 +18,7 @@ package final class Preview {
     /// The state of the code that the compiled symbols are from.
     private var compiled: [URL: Snapshot] = [:]
     /// The new site, and the one before, which a browser may still be loading. One that failed after the browser got it goes
-    /// first, so that the next new site replaces it.
+    /// before the site that worked, so that the next new site replaces it.
     private var sites: [URL] = []
 
     /// - Parameters:
@@ -116,8 +116,10 @@ package final class Preview {
             // As after any build that fails, the last site that worked stays, with its search. A browser may have loaded some
             // of the new site's files, so it loads the page again.
             if sites.last == site {
-                sites.removeLast()
-                sites.insert(site, at: 0)
+                if previous.site != nil {
+                    sites.removeLast()
+                    sites.insert(site, at: 0)
+                }
                 var restored = previous
                 restored.build = "again-\(UUID().uuidString)"
                 server.content = restored
@@ -127,7 +129,8 @@ package final class Preview {
     }
 
     private func show(_ site: URL, basePath: String) {
-        server.content = .init(site: site, basePath: basePath, build: site.lastPathComponent, indexing: true)
+        let theme = (FileManager.default.subpaths(atPath: site.appendingPathComponent("pagefind").path) ?? []).map { "pagefind/" + $0 }
+        server.content = .init(site: site, basePath: basePath, build: site.lastPathComponent, indexing: true, themeFiles: Set(theme))
         sites.append(site)
         if sites.count > 2 { try? FileManager.default.removeItem(at: sites.removeFirst()) }
     }

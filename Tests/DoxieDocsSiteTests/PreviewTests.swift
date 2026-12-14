@@ -108,7 +108,10 @@ private func nextChange(_ preview: Preview) throws -> String {
         if open { try write("", to: file) } else { try FileManager.default.removeItem(at: file) }
     }
     defer { try? gate("go") }
-    let root = try directory(["doxie.yml": "site_name: A\ndocs:\n  - catalog: Guide.docc\n", "Guide.docc/Guide.md": page("First.")])
+    let root = try directory([
+        "doxie.yml": "site_name: A\ntheme:\n  custom_dir: theme\ndocs:\n  - catalog: Guide.docc\n", "Guide.docc/Guide.md": page("First."),
+        "theme/pagefind/help.html": "<h1>Help</h1>\n",
+    ])
     let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, path: path) { _ in }
     let server = preview.server
     server.start()
@@ -176,8 +179,9 @@ private func nextChange(_ preview: Preview) throws -> String {
     let site = try #require(server.content.site)
     let ignoresCase = FileManager.default.fileExists(atPath: site.deletingLastPathComponent().appendingPathComponent(site.lastPathComponent.uppercased()).path)
     #expect(try response("/Pagefind/pagefind.js").status == (ignoresCase ? "503 Service Unavailable" : "404 Not Found"))
-    // At once, as for any address that cannot be a file of the site.
+    // At once, as for any address that cannot be a file of the site, and for the theme's files.
     #expect(try response("/pagefind/../index.html").status == "404 Not Found")
+    #expect(try response("/pagefind/help.html").status == "200 OK")
     var head = Data()
     try response("/pagefind/pagefind.js", method: "HEAD").write { head.append(contentsOf: $0); return true }
     #expect(String(decoding: head, as: UTF8.self).hasPrefix("HTTP/1.1 503") && String(decoding: head, as: UTF8.self).hasSuffix("\r\n\r\n"))
@@ -186,6 +190,30 @@ private func nextChange(_ preview: Preview) throws -> String {
     #expect(server.content.build != third && !server.content.indexing)
     #expect(try await get("/pagefind/pagefind.js", from: server).status == 200)
     #expect(try FileManager.default.contentsOfDirectory(atPath: sites.path).filter { $0.hasPrefix("site-") }.count == 2)
+}
+
+/// Before a site has worked, one that Pagefind failed on is the newest, and stays until two newer ones replace it.
+@Test func previewWhilePagefindFails() throws {
+    // This Pagefind writes down where it runs, and works once there is a file 'works' next to it.
+    let pagefind = """
+        pwd >> "$(dirname "$0")/sites"
+        if [ ! -e "$(dirname "$0")/works" ]; then exit 1; fi
+        mkdir -p pagefind && echo > pagefind/pagefind.js
+        """
+    let path = try tools(["pagefind": pagefind])
+    let root = try directory(["doxie.yml": "site_name: A\ndocs:\n  - catalog: Guide.docc\n", "Guide.docc/Guide.md": page("First.")])
+    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, path: path) { _ in }
+    preview.build()
+    #expect(preview.server.content.site == nil && preview.server.content.problem != nil)
+    preview.build()
+    try write("", to: URL(fileURLWithPath: path).appendingPathComponent("works"))
+    preview.build()
+    #expect(preview.server.content.problem == nil)
+
+    let sites = try text(URL(fileURLWithPath: path).appendingPathComponent("sites")).split(separator: "\n").map { URL(fileURLWithPath: String($0)).lastPathComponent }
+    let directory = try #require(preview.server.content.site).deletingLastPathComponent()
+    #expect(sites.count == 3)
+    #expect(Set(try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasPrefix("site-") }) == Set(sites.suffix(2)))
 }
 
 /// Files that are neither in a catalog nor in a target, and a directory that is missing at first.

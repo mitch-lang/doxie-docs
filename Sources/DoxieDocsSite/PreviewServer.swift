@@ -18,6 +18,9 @@ final class PreviewServer: @unchecked Sendable {
         var indexing = false
         /// Whether a request for a file of the index stopped waiting before Pagefind was done.
         var gaveUpOnIndex = false
+        /// The files and directories in `pagefind` from before Pagefind ran, which a theme can put there, such as
+        /// `pagefind/help.html`.
+        var themeFiles: Set<String> = []
     }
 
     /// How long a request for a file of the search index waits for Pagefind. Set it before `start()`.
@@ -215,11 +218,16 @@ extension PreviewServer {
         return response
     }
 
-    /// Whether the request is for a file in `pagefind`, read as `page` reads it.
+    /// Whether the request is for a file that Pagefind writes, read as `page` reads it.
     private static func isInIndex(_ request: Request, _ content: Content) -> Bool {
-        guard let site = content.site, let names = names(in: request, below: content.basePath),
-              let first = names.first(where: { $0 != "." }) else { return false }
-        return first == "pagefind" || first.lowercased() == "pagefind" && ignoresCase(site)
+        guard let site = content.site, let names = names(in: request, below: content.basePath)?.filter({ $0 != "." }),
+              names.first?.lowercased() == "pagefind" else { return false }
+        let ignoresCase = ignoresCase(site)
+        guard names.first == "pagefind" || ignoresCase else { return false }
+        func key(_ path: String) -> String { ignoresCase ? path.lowercased() : path }
+        let theme = Set(content.themeFiles.map(key))
+        let path = names.joined(separator: "/")
+        return ![path, path + "/index.html"].contains { theme.contains(key($0)) }
     }
 
     /// The directories and the file that the address names below the top of the site, or `nil` if it cannot be a file there.
