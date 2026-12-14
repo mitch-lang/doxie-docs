@@ -5,13 +5,13 @@ import Testing
 @Test func toolsForTheSearchIndex() throws {
     let site = try directory(["index.html": ""])
     let write = #"echo "$(basename "$0") $*" > called"#
-    // An installed Pagefind goes before one from the internet.
+    // An installed Pagefind goes before one from the internet. It writes to another directory in the site first.
     for (path, command) in [
-        (try tools(["npx": write, "pagefind": write]), "pagefind --quiet --site .\n"),
-        (try tools(["npx": write]), "npx --yes --loglevel=error pagefind@1.6.0 --quiet --site .\n"),
+        (try tools(["npx": write, "pagefind": write]), "pagefind --quiet --site ."),
+        (try tools(["npx": write]), "npx --yes --loglevel=error pagefind@1.6.0 --quiet --site ."),
     ] {
         try #require(Search(path: "/nowhere:" + path)).index(site)
-        #expect(try text(site.appendingPathComponent("called")) == command)
+        #expect(try text(site.appendingPathComponent("called")).hasPrefix("\(command) --output-path \(site.path)/.pagefind-"))
     }
     #expect(Search(path: try directory(["pagefind": "not a program"]).path) == nil)
     #expect(Search(path: nil) == nil)
@@ -24,6 +24,16 @@ import Testing
 
     let error = #expect(throws: (any Error).self) { try #require(Search(path: tools(["npx": "exit 1"]))).index(site) }
     #expect("\(try #require(error))" == "'npx' failed; see its messages above")
+}
+
+/// The files of the index move to their places one by one, next to those of the theme, replacing any of the same name.
+@Test func movingTheSearchIndex() throws {
+    let site = try directory(["index.html": "", "pagefind/help.html": "theme", "pagefind/pagefind.js": "theme"])
+    let pagefind = "for output; do :; done\nmkdir -p \"$output/fragment\" && echo index > \"$output/pagefind.js\" && echo a > \"$output/fragment/a\"\n"
+    try #require(Search(path: tools(["pagefind": pagefind]))).index(site)
+    #expect(try files(in: site) == ["index.html", "pagefind/help.html", "pagefind/pagefind.js", "pagefind/fragment/a"])
+    #expect(try text(site.appendingPathComponent("pagefind/pagefind.js")) == "index\n")
+    #expect(try text(site.appendingPathComponent("pagefind/help.html")) == "theme")
 }
 
 private let hasPagefind = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").contains {

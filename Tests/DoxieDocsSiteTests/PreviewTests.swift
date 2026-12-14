@@ -100,7 +100,8 @@ private func nextChange(_ preview: Preview) throws -> String {
     let pagefind = """
         while [ ! -e "$(dirname "$0")/go" ]; do sleep 0.05; done
         if [ -e "$(dirname "$0")/fail" ]; then exit 1; fi
-        mkdir -p pagefind && echo > pagefind/pagefind.js
+        for output; do :; done
+        mkdir -p "$output" && echo > "$output/pagefind.js"
         """
     let path = try tools(["pagefind": pagefind])
     func gate(_ name: String, open: Bool = true) throws {
@@ -175,10 +176,8 @@ private func nextChange(_ preview: Preview) throws -> String {
         server.response(to: try #require(PreviewServer.Request("\(method) \(path) HTTP/1.1\r\nHost: localhost\r\n\r\n")))
     }
     #expect(try response("/./pagefind/pagefind.js").status == "503 Service Unavailable")
-    // Another directory, unless the disk ignores case.
-    let site = try #require(server.content.site)
-    let ignoresCase = FileManager.default.fileExists(atPath: site.deletingLastPathComponent().appendingPathComponent(site.lastPathComponent.uppercased()).path)
-    #expect(try response("/Pagefind/pagefind.js").status == (ignoresCase ? "503 Service Unavailable" : "404 Not Found"))
+    // Any file that is not there yet waits, as the disk may ignore case.
+    #expect(try response("/Pagefind/pagefind.js").status == "503 Service Unavailable")
     // At once, as for any address that cannot be a file of the site, and for the theme's files.
     #expect(try response("/pagefind/../index.html").status == "404 Not Found")
     #expect(try response("/pagefind/help.html").status == "200 OK")
@@ -198,7 +197,8 @@ private func nextChange(_ preview: Preview) throws -> String {
     let pagefind = """
         pwd >> "$(dirname "$0")/sites"
         if [ ! -e "$(dirname "$0")/works" ]; then exit 1; fi
-        mkdir -p pagefind && echo > pagefind/pagefind.js
+        for output; do :; done
+        mkdir -p "$output" && echo > "$output/pagefind.js"
         """
     let path = try tools(["pagefind": pagefind])
     let root = try directory(["doxie.yml": "site_name: A\ndocs:\n  - catalog: Guide.docc\n", "Guide.docc/Guide.md": page("First.")])
@@ -218,7 +218,7 @@ private func nextChange(_ preview: Preview) throws -> String {
 
 /// A browser may load a file of the theme in 'pagefind' before Pagefind replaces it, so the page loads again after.
 @Test func previewOfAThemeFileThatPagefindReplaces() throws {
-    let path = try tools(["pagefind": "mkdir -p pagefind && echo index > pagefind/pagefind.js\n"])
+    let path = try tools(["pagefind": "for output; do :; done\nmkdir -p \"$output\" && echo index > \"$output/pagefind.js\"\n"])
     let yaml = "site_name: A\ntheme:\n  custom_dir: theme\ndocs:\n  - catalog: Guide.docc\n"
     let root = try directory(["doxie.yml": yaml, "Guide.docc/Guide.md": page("First."), "theme/pagefind/help.html": "<h1>Help</h1>\n"])
     let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, path: path) { _ in }

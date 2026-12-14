@@ -22,5 +22,29 @@ struct Search {
     }
 
     /// Writes the index to the directory `pagefind` of the site.
-    func index(_ site: URL, log: FileHandle = .standardError) throws { try run(command + ["--quiet", "--site", "."], in: site, log: log) }
+    ///
+    /// Pagefind writes it to another directory first, from which each file moves to its place at once, so that someone who
+    /// reads the site while Pagefind works gets whole files: `dxd serve` shows the pages before the index is there.
+    func index(_ site: URL, log: FileHandle = .standardError) throws {
+        // In the site, so that it is on the same disk and goes away with it.
+        let output = site.appendingPathComponent(".pagefind-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: output) }
+        try run(command + ["--quiet", "--site", ".", "--output-path", output.path], in: site, log: log)
+        if FileManager.default.fileExists(atPath: output.path) { try move(output, into: site.appendingPathComponent("pagefind")) }
+    }
+}
+
+/// Moves what is in `source` into `destination`, next to what is there already. A file of the same name gets replaced at once,
+/// so that a reader finds either the old file or the new one.
+private func move(_ source: URL, into destination: URL) throws {
+    try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+    for name in try FileManager.default.contentsOfDirectory(atPath: source.path) {
+        let from = source.appendingPathComponent(name)
+        let to = destination.appendingPathComponent(name)
+        if isDirectory(from), FileManager.default.fileExists(atPath: to.path) {
+            try move(from, into: to)
+        } else if rename(from.path, to.path) != 0 {
+            throw DoxieDocsError("cannot move \(from.path) to \(to.path): \(String(cString: strerror(errno)))")
+        }
+    }
 }

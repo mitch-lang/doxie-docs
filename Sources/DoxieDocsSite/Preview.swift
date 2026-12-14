@@ -105,14 +105,14 @@ package final class Preview {
         let site = work.url.appendingPathComponent("site-\(UUID().uuidString)")
         defer { if !sites.contains(site) { try? FileManager.default.removeItem(at: site) } }
         let previous = server.content
-        var theme: [String: FileState] = [:]
+        var theme: [(path: String, state: FileState)] = []
         do {
             // The browser can load the pages while Pagefind indexes them, which takes longer than a small change does.
             let outcome = try builder.write(to: site, package: package, strict: false, work: intermediates, path: path) { pages in
                 if pages > 0 { theme = show(site, basePath: configuration.basePath) }
             }
             // A browser may have loaded a file of the theme that Pagefind replaced since.
-            server.indexed(site, replacedThemeFiles: theme.contains { $0.value != FileState(site.path + "/" + $0.key) })
+            server.indexed(site, replacedThemeFiles: theme.contains { $0.state != FileState(site.path + "/" + $0.path) })
             return outcome
         } catch {
             // As after any build that fails, the last site that worked stays, with its search. A browser may have loaded some
@@ -130,14 +130,14 @@ package final class Preview {
         }
     }
 
-    /// - Returns: The files that the theme put in `pagefind`, by their paths in the site, which Pagefind may replace.
-    private func show(_ site: URL, basePath: String) -> [String: FileState] {
+    /// - Returns: The files that the theme put in `pagefind`, with their paths in the site, which Pagefind may replace. Not as
+    ///   keys, as names that are the same to `String` can be two files.
+    private func show(_ site: URL, basePath: String) -> [(path: String, state: FileState)] {
         let paths = (FileManager.default.subpaths(atPath: site.appendingPathComponent("pagefind").path) ?? []).map { "pagefind/" + $0 }
-        let theme = Dictionary(uniqueKeysWithValues: paths.map { ($0, FileState(site.path + "/" + $0)) }).filter { !$0.value.isDirectory }
-        server.content = .init(site: site, basePath: basePath, build: site.lastPathComponent, indexing: true, themeFiles: Set(theme.keys))
+        server.content = .init(site: site, basePath: basePath, build: site.lastPathComponent, indexing: true)
         sites.append(site)
         if sites.count > 2 { try? FileManager.default.removeItem(at: sites.removeFirst()) }
-        return theme
+        return paths.map { ($0, FileState(site.path + "/" + $0)) }.filter { !$0.state.isDirectory }
     }
 
     private func package(of builder: SiteBuilder) throws -> SwiftPackage? {

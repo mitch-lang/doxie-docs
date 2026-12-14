@@ -18,9 +18,6 @@ final class PreviewServer: @unchecked Sendable {
         var indexing = false
         /// Whether a request for a file of the index stopped waiting before Pagefind was done.
         var gaveUpOnIndex = false
-        /// The files and directories in `pagefind` from before Pagefind ran, which a theme can put there, such as
-        /// `pagefind/help.html`.
-        var themeFiles: Set<String> = []
     }
 
     /// How long a request for a file of the search index waits for Pagefind. Set it before `start()`.
@@ -205,29 +202,18 @@ extension PreviewServer {
         return response
     }
 
-    /// The page, after waiting for the index if it is a file of it.
+    /// The page. While Pagefind works, a file that is not there yet can be one of the index, so the request waits for it.
     private func pageAfterTheIndex(_ request: Request) -> Response {
-        var content = content
-        guard content.indexing, Self.isInIndex(request, content) else { return Self.page(request, content) }
-        content = waitForTheIndex()
-        guard content.indexing else { return Self.page(request, content) }
-        // Pagefind may be writing the file. A page loads again once the index is there.
+        let content = content
+        let response = Self.page(request, content)
+        guard content.indexing, response.status == "404 Not Found", Self.names(in: request, below: content.basePath) != nil else { return response }
+        let latest = waitForTheIndex()
+        guard latest.indexing else { return Self.page(request, latest) }
+        // A page loads again once the index is there.
         let page = "<!DOCTYPE html>\n<meta charset=\"utf-8\">\n<title>dxd</title>\n<body><p>The search index is not ready yet.</p>\n"
-        var response = Self.html(Data(page.utf8), status: "503 Service Unavailable", content)
-        response.headers["Retry-After"] = "1"
-        return response
-    }
-
-    /// Whether the request is for a file that Pagefind writes, read as `page` reads it.
-    private static func isInIndex(_ request: Request, _ content: Content) -> Bool {
-        guard let site = content.site, let names = names(in: request, below: content.basePath)?.filter({ $0 != "." }),
-              names.first?.lowercased() == "pagefind" else { return false }
-        let ignoresCase = ignoresCase(site)
-        guard names.first == "pagefind" || ignoresCase else { return false }
-        func key(_ path: String) -> String { ignoresCase ? path.lowercased() : path }
-        let theme = Set(content.themeFiles.map(key))
-        let path = names.joined(separator: "/")
-        return ![path, path + "/index.html"].contains { theme.contains(key($0)) }
+        var notReady = Self.html(Data(page.utf8), status: "503 Service Unavailable", latest)
+        notReady.headers["Retry-After"] = "1"
+        return notReady
     }
 
     /// The directories and the file that the address names below the top of the site, or `nil` if it cannot be a file there.
@@ -237,20 +223,14 @@ extension PreviewServer {
         return names.contains(where: { $0 == ".." || $0.contains("/") || $0.contains("\0") }) ? nil : names
     }
 
-    /// Whether the disk of the site finds a file by its name in another case, as the ones of macOS usually do.
-    private static func ignoresCase(_ site: URL) -> Bool {
-        let other = site.deletingLastPathComponent().appendingPathComponent(site.lastPathComponent.uppercased())
-        return other != site && FileManager.default.fileExists(atPath: other.path)
-    }
-
     /// A page with the script that loads it again after a change.
     private static func html(_ data: Data, status: String = "200 OK", _ content: Content) -> Response {
         let script = "<script data-build=\"\(content.build)\">\(String(decoding: PackageResources.preview_js, as: UTF8.self))</script>\n"
         return Response(status: status, headers: ["Content-Type": "text/html; charset=utf-8"], body: .data(data + Data(script.utf8)))
     }
 
-    /// A browser may not try again to load a script that was not there, so a request for a file of the index waits until
-    /// Pagefind has written it. If that takes too long, the page loads again once the index is there.
+    /// A browser may not try again to load a script that was not there, so a request waits until Pagefind is done. If that
+    /// takes too long, the page loads again once the index is there.
     private func waitForTheIndex() -> Content {
         lock.withLock { waiting += 1 }
         defer { lock.withLock { waiting -= 1 } }
