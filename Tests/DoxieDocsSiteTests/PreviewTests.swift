@@ -216,6 +216,23 @@ private func nextChange(_ preview: Preview) throws -> String {
     #expect(Set(try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasPrefix("site-") }) == Set(sites.suffix(2)))
 }
 
+/// A browser may load a file of the theme in 'pagefind' before Pagefind replaces it, so the page loads again after.
+@Test func previewOfAThemeFileThatPagefindReplaces() throws {
+    let path = try tools(["pagefind": "mkdir -p pagefind && echo index > pagefind/pagefind.js\n"])
+    let yaml = "site_name: A\ntheme:\n  custom_dir: theme\ndocs:\n  - catalog: Guide.docc\n"
+    let root = try directory(["doxie.yml": yaml, "Guide.docc/Guide.md": page("First."), "theme/pagefind/help.html": "<h1>Help</h1>\n"])
+    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, path: path) { _ in }
+    preview.build()
+    let first = try #require(preview.server.content.site)
+    #expect(preview.server.content.build == first.lastPathComponent)
+
+    try write("the theme's copy\n", to: root.appendingPathComponent("theme/pagefind/pagefind.js"))
+    preview.build()
+    let second = try #require(preview.server.content.site)
+    #expect(second != first && preview.server.content.build != second.lastPathComponent)
+    #expect(try text(second.appendingPathComponent("pagefind/pagefind.js")) == "index\n")
+}
+
 /// Files that are neither in a catalog nor in a target, and a directory that is missing at first.
 @Test func previewOfFilesElsewhere() throws {
     let yaml = "site_name: A\nsearch: false\ndocs:\n  - catalog: Guide.docc\n"

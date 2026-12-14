@@ -267,12 +267,13 @@ extension PreviewServer {
         }
     }
 
-    /// Pagefind has written the index of `site`. If a request stopped waiting for it, the browser loads the page again.
-    func indexed(_ site: URL) {
+    /// Pagefind has written the index of `site`. If a request stopped waiting for it, or Pagefind replaced a file of the theme
+    /// that the browser may have loaded, the browser loads the page again.
+    func indexed(_ site: URL, replacedThemeFiles: Bool = false) {
         lock.withLock {
             guard current.site == site else { return }
             current.indexing = false
-            if current.gaveUpOnIndex { current.build += "-indexed" }
+            if current.gaveUpOnIndex || replacedThemeFiles { current.build += "-indexed" }
             current.gaveUpOnIndex = false
         }
     }
