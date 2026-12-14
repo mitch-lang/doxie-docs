@@ -13,6 +13,14 @@ import Testing
         try #require(Search(path: "/nowhere:" + path)).index(site)
         #expect(try text(site.appendingPathComponent("called")).hasPrefix("\(command) --output-path \(site.path)/.pagefind-"))
     }
+    // Unless a setting of Pagefind says where the index goes.
+    let pagefind = try tools(["pagefind": write])
+    try #require(Search(path: pagefind, environment: ["PAGEFIND_OUTPUT_SUBDIR": "search"])).index(site)
+    #expect(try text(site.appendingPathComponent("called")) == "pagefind --quiet --site .\n")
+    try Data("output_subdir: search\n".utf8).write(to: site.appendingPathComponent("pagefind.yml"))
+    try #require(Search(path: pagefind, environment: [:])).index(site)
+    #expect(try text(site.appendingPathComponent("called")) == "pagefind --quiet --site .\n")
+    try FileManager.default.removeItem(at: site.appendingPathComponent("pagefind.yml"))
     #expect(Search(path: try directory(["pagefind": "not a program"]).path) == nil)
     #expect(Search(path: nil) == nil)
 
@@ -24,6 +32,29 @@ import Testing
 
     let error = #expect(throws: (any Error).self) { try #require(Search(path: tools(["npx": "exit 1"]))).index(site) }
     #expect("\(try #require(error))" == "'npx' failed; see its messages above")
+}
+
+/// If a setting of Pagefind says where the index goes, Pagefind writes it there, and the pages are there only after it.
+@Test func searchIndexWhereASettingSays() throws {
+    let pagefind = """
+        case "$*" in
+        *--output-path*) for output; do :; done; mkdir -p "$output" && echo > "$output/pagefind.js" ;;
+        *) mkdir -p search && echo > search/pagefind.js ;;
+        esac
+
+        """
+    let page = "# Guide\n\n@Metadata {\n   @TechnologyRoot\n}\n\nFirst.\n"
+    let root = try directory(["Guide.docc/Guide.md": page, "theme/pagefind.yml": "output_subdir: search\n", "work/.keep": ""])
+    let yaml = "site_name: A\ntheme:\n  custom_dir: theme\ndocs:\n  - catalog: Guide.docc\n"
+    let site = root.appendingPathComponent("site")
+    var indexedFirst: Bool?
+    let builder = SiteBuilder(root: root, configuration: try Configuration(yaml: yaml))
+    let outcome = try builder.write(to: site, package: nil, strict: false, work: root.appendingPathComponent("work"), path: tools(["pagefind": pagefind])) { _ in
+        indexedFirst = FileManager.default.fileExists(atPath: site.appendingPathComponent("search/pagefind.js").path)
+    }
+    #expect(outcome.errors.isEmpty && indexedFirst == true)
+    #expect(try files(in: site).contains("search/pagefind.js"))
+    #expect(try !files(in: site).contains("pagefind/pagefind.js"))
 }
 
 /// The files of the index move to their places one by one, next to those of the theme, replacing any of the same name.

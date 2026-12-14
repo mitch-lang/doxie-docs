@@ -140,7 +140,8 @@ package struct SiteBuilder {
     /// - Parameters:
     ///   - work: A directory for intermediate files. A later build that uses it again does not compile the targets again.
     ///   - path: The directories to look for Pagefind in, as in the environment variable `PATH`.
-    ///   - written: Gets the number of pages once they are there, before the search index, which takes a moment longer.
+    ///   - written: Gets the number of pages once they are there, which is before the search index, which takes a moment
+    ///     longer, if Pagefind writes that to another directory first.
     func write(
         to site: URL, package: SwiftPackage?, strict: Bool, work: URL, path: String? = ProcessInfo.processInfo.environment["PATH"],
         written: (_ pages: Int) -> Void = { _ in }
@@ -158,8 +159,10 @@ package struct SiteBuilder {
         let (pages, warnings, searchLinks) = try website.write(to: site, search: search != nil)
         outcome.warnings += warnings
         if strict, !outcome.warnings.isEmpty { return outcome }
-        written(pages)
+        let pagesFirst = search?.movesTheIndex(in: site) ?? true
+        if pagesFirst { written(pages) }
         outcome.searchReplacedFiles = try search?.index(site, log: log) ?? false
+        if !pagesFirst { written(pages) }
         outcome.warnings += website.brokenSearchLinks(searchLinks, in: site)
         if strict, !outcome.warnings.isEmpty { return outcome }
         outcome.pages = pages

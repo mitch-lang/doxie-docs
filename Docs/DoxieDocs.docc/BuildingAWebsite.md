@@ -64,6 +64,8 @@ is not installed, `dxd` gets version 1.6.0 through `npx`, which comes with [Node
 saves the second or so that `npx` takes to start.
 
 `dxd serve` shows the new pages before it indexes them, so after a change the search works again a moment later than the page.
+If a setting of Pagefind says where the index goes, such as `PAGEFIND_OUTPUT_SUBDIR` or a `pagefind.yml` in the theme, it
+shows them after.
 
 ## Draw diagrams
 
