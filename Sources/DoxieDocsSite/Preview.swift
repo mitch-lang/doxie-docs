@@ -119,7 +119,7 @@ package final class Preview {
                 sites.removeLast()
                 sites.insert(site, at: 0)
                 var restored = previous
-                restored.build += "-again-\(UUID().uuidString)"
+                restored.build = "again-\(UUID().uuidString)"
                 server.content = restored
             }
             throw error

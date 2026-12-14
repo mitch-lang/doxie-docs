@@ -208,11 +208,21 @@ extension PreviewServer {
         return response
     }
 
-    /// Whether the request is for a file in `pagefind`, read as `page` reads it, also where the disk ignores case.
+    /// Whether the request is for a file in `pagefind`, read as `page` reads it.
     private static func isInIndex(_ request: Request, _ content: Content) -> Bool {
-        guard request.path.hasPrefix(content.basePath) else { return false }
+        guard let site = content.site, request.path.hasPrefix(content.basePath) else { return false }
         let names = request.path.dropFirst(content.basePath.count).split(separator: "/").map { $0.removingPercentEncoding ?? String($0) }
-        return names.first { $0 != "." }?.lowercased() == "pagefind"
+        guard let first = names.first(where: { $0 != "." }) else { return false }
+        return first == "pagefind" || first.lowercased() == "pagefind" && ignoresCase(site)
+    }
+
+    /// Whether the disk finds a file by its name in another case, as the ones of macOS usually do.
+    private static func ignoresCase(_ directory: URL) -> Bool {
+        #if canImport(Darwin)
+        (try? directory.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames) == false
+        #else
+        false
+        #endif
     }
 
     /// A browser may not try again to load a script that was not there, so a request for a file of the index waits until

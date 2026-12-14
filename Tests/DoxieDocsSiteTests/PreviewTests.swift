@@ -150,7 +150,7 @@ private func nextChange(_ preview: Preview) throws -> String {
     built = build()
     try #require(finished(built))
     // The site is the one before, but a browser that loaded files of the new one loads the page again.
-    #expect(server.content.site != nil && server.content.build.hasPrefix(first) && server.content.build != first)
+    #expect(server.content.site?.lastPathComponent == first && server.content.build != first)
     #expect(server.content.problem?.hasSuffix("'pagefind' failed; see its messages above") == true)
     #expect(try await get("/documentation/guide/", from: server).text.contains("First."))
     #expect(try await get("/%70agefind/pagefind.js", from: server).status == 200)
@@ -167,8 +167,13 @@ private func nextChange(_ preview: Preview) throws -> String {
     #expect(try await shows("Third."))
     let third = server.content.build
     #expect(try await get("/%70agefind/pagefind.js", from: server).status == 503)
-    let alias = try #require(PreviewServer.Request("GET /./Pagefind/pagefind.js HTTP/1.1\r\nHost: localhost\r\n\r\n"))
-    #expect(server.response(to: alias).status == "503 Service Unavailable")
+    func status(_ path: String) throws -> String {
+        server.response(to: try #require(PreviewServer.Request("GET \(path) HTTP/1.1\r\nHost: localhost\r\n\r\n"))).status
+    }
+    #expect(try status("/./pagefind/pagefind.js") == "503 Service Unavailable")
+    // Another directory, unless the disk ignores case.
+    let ignoresCase = FileManager.default.fileExists(atPath: root.path.uppercased())
+    #expect(try status("/Pagefind/pagefind.js") == (ignoresCase ? "503 Service Unavailable" : "404 Not Found"))
     try gate("go")
     try #require(finished(built))
     #expect(server.content.build != third && !server.content.indexing)
