@@ -14,6 +14,8 @@ final class PreviewServer: @unchecked Sendable {
         var build = ""
         /// Why there is no newer site.
         var problem: String?
+        /// Whether Pagefind is still writing the search index of `site`.
+        var indexing = false
     }
 
     let port: UInt16
@@ -187,10 +189,23 @@ extension PreviewServer {
         guard ["127.0.0.1", "localhost"].contains(host) else { return Response(status: "403 Forbidden") }
         guard ["GET", "HEAD"].contains(request.method) else { return Response(status: "405 Method Not Allowed", headers: ["Allow": "GET, HEAD"]) }
 
-        let content = content
+        var content = content
+        if content.indexing, request.path.hasPrefix(content.basePath + "pagefind/") { content = waitForTheIndex() }
         var response = request.path == "/.dxd/status" ? Self.status(content) : Self.page(request, content)
         response.isHead = request.method == "HEAD"
         return response
+    }
+
+    /// A browser may not try again to load a script that was not there, so a request for a file of the index waits until
+    /// Pagefind has written it, but not forever.
+    private func waitForTheIndex() -> Content {
+        let deadline = Date() + 60
+        var current = content
+        while current.indexing, Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.05)
+            current = content
+        }
+        return current
     }
 
     private static func status(_ content: Content) -> Response {

@@ -96,34 +96,61 @@ private func nextChange(_ preview: Preview) throws -> String {
 
 /// Pagefind takes longer than a small change, so the browser shows the pages before the search index is there.
 @Test func previewBeforeTheSearchIndex() async throws {
-    let gate = try directory([:])
-    let pagefind = "while [ ! -e '\(gate.path)/go' ]; do sleep 0.05; done\nmkdir -p pagefind && echo > pagefind/pagefind.js\n"
+    // This Pagefind waits for a file 'go' next to it, and fails if there is a file 'fail'.
+    let pagefind = """
+        while [ ! -e "$(dirname "$0")/go" ]; do sleep 0.05; done
+        if [ -e "$(dirname "$0")/fail" ]; then exit 1; fi
+        mkdir -p pagefind && echo > pagefind/pagefind.js
+        """
+    let path = try tools(["pagefind": pagefind])
+    func gate(_ name: String) throws { try write("", to: URL(fileURLWithPath: path).appendingPathComponent(name)) }
+    defer { try? gate("go") }
     let root = try directory(["doxie.yml": "site_name: A\ndocs:\n  - catalog: Guide.docc\n", "Guide.docc/Guide.md": page("First.")])
-    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, path: tools(["pagefind": pagefind])) { _ in }
+    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, path: path) { _ in }
     let server = preview.server
     server.start()
-    let built = DispatchSemaphore(value: 0)
-    nonisolated(unsafe) let building = preview
-    Thread.detachNewThread {
-        building.build()
-        built.signal()
+    /// Builds the site on another thread, like the program does, while the test looks at the server.
+    func build() -> DispatchSemaphore {
+        let built = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) let preview = preview
+        Thread.detachNewThread {
+            preview.build()
+            built.signal()
+        }
+        return built
     }
-    // Pagefind goes on once this file is there.
-    let go = gate.appendingPathComponent("go")
-    defer { try? write("", to: go) }
-    func finished() -> Bool { built.wait(timeout: .now() + 20) == .success }
+    func finished(_ built: DispatchSemaphore) -> Bool { built.wait(timeout: .now() + 20) == .success }
+    /// Waits for the page to show `text`, but not forever.
+    func shows(_ text: String) async throws -> Bool {
+        for _ in 0..<400 {
+            if let answer = try? await get("/documentation/guide/", from: server), answer.text.contains(text) { return true }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        return false
+    }
 
-    var shown = try? await get("/documentation/guide/", from: server)
-    for _ in 0..<400 where shown?.status != 200 {
-        try await Task.sleep(for: .milliseconds(50))
-        shown = try? await get("/documentation/guide/", from: server)
-    }
-    #expect(shown?.text.contains("First.") == true)
-    #expect(try await get("/pagefind/pagefind.js", from: server).status == 404)
-    try write("", to: go)
-    #expect(finished())
-    #expect(try await get("/pagefind/pagefind.js", from: server).status == 200)
+    var built = build()
+    #expect(try await shows("First."))
+    // A request for the index waits for it, because a browser may not try again.
+    let index = Task { (try await get("/pagefind/pagefind.js", from: server), Date()) }
+    try await Task.sleep(for: .milliseconds(300))
+    let released = Date()
+    try gate("go")
+    let (answer, answered) = try await index.value
+    #expect(answer.status == 200 && answered >= released)
+    #expect(finished(built))
     #expect(server.content.problem == nil)
+
+    // If Pagefind fails, the last site that worked stays, with its search.
+    let first = server.content.build
+    try gate("fail")
+    try write(page("Second."), to: root.appendingPathComponent("Guide.docc/Guide.md"))
+    built = build()
+    #expect(finished(built))
+    #expect(server.content.build == first)
+    #expect(server.content.problem?.hasSuffix("'pagefind' failed; see its messages above") == true)
+    #expect(try await get("/documentation/guide/", from: server).text.contains("First."))
+    #expect(try await get("/pagefind/pagefind.js", from: server).status == 200)
 }
 
 /// Files that are neither in a catalog nor in a target, and a directory that is missing at first.

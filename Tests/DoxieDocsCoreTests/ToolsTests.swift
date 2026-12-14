@@ -35,7 +35,7 @@ import Testing
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/bin/sh")
     // The file is there only at the end, which comes after a moment.
-    process.arguments = ["-c", "sleep 0.2; touch '\(root.path)/done'; exit 3"]
+    process.arguments = ["-c", "sleep 0.2; touch \"$0\"; exit 3", root.appendingPathComponent("done").path]
     let end = ProcessEnd(of: process)
     try process.run()
     end.wait()

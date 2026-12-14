@@ -103,14 +103,26 @@ package final class Preview {
 
         let site = work.url.appendingPathComponent("site-\(UUID().uuidString)")
         defer { if sites.last != site { try? FileManager.default.removeItem(at: site) } }
-        // The browser can load the pages while Pagefind indexes them, which takes longer than a small change does.
-        return try builder.write(to: site, package: package, strict: false, work: intermediates, path: path) { pages in
-            if pages > 0 { show(site, basePath: configuration.basePath) }
+        let previous = server.content
+        do {
+            // The browser can load the pages while Pagefind indexes them, which takes longer than a small change does.
+            let outcome = try builder.write(to: site, package: package, strict: false, work: intermediates, path: path) { pages in
+                if pages > 0 { show(site, basePath: configuration.basePath) }
+            }
+            if server.content.site == site { server.content.indexing = false }
+            return outcome
+        } catch {
+            // As after any build that fails, the last site that worked stays, with its search.
+            if sites.last == site {
+                sites.removeLast()
+                server.content = previous
+            }
+            throw error
         }
     }
 
     private func show(_ site: URL, basePath: String) {
-        server.content = .init(site: site, basePath: basePath, build: site.lastPathComponent)
+        server.content = .init(site: site, basePath: basePath, build: site.lastPathComponent, indexing: true)
         sites.append(site)
         if sites.count > 2 { try? FileManager.default.removeItem(at: sites.removeFirst()) }
     }
