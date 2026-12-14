@@ -197,28 +197,36 @@ extension PreviewServer {
         guard ["127.0.0.1", "localhost"].contains(host) else { return Response(status: "403 Forbidden") }
         guard ["GET", "HEAD"].contains(request.method) else { return Response(status: "405 Method Not Allowed", headers: ["Allow": "GET, HEAD"]) }
 
-        var content = content
-        if content.indexing, Self.isInIndex(request, content) {
-            content = waitForTheIndex()
-            // Pagefind may be writing the file. A page loads again once the index is there.
-            if content.indexing {
-                let page = "<!DOCTYPE html>\n<meta charset=\"utf-8\">\n<title>dxd</title>\n<body><p>The search index is not ready yet.</p>\n"
-                var response = Self.html(Data(page.utf8), status: "503 Service Unavailable", content)
-                response.headers["Retry-After"] = "1"
-                return response
-            }
-        }
-        var response = request.path == "/.dxd/status" ? Self.status(content) : Self.page(request, content)
+        var response = request.path == "/.dxd/status" ? Self.status(content) : pageAfterTheIndex(request)
         response.isHead = request.method == "HEAD"
+        return response
+    }
+
+    /// The page, after waiting for the index if it is a file of it.
+    private func pageAfterTheIndex(_ request: Request) -> Response {
+        var content = content
+        guard content.indexing, Self.isInIndex(request, content) else { return Self.page(request, content) }
+        content = waitForTheIndex()
+        guard content.indexing else { return Self.page(request, content) }
+        // Pagefind may be writing the file. A page loads again once the index is there.
+        let page = "<!DOCTYPE html>\n<meta charset=\"utf-8\">\n<title>dxd</title>\n<body><p>The search index is not ready yet.</p>\n"
+        var response = Self.html(Data(page.utf8), status: "503 Service Unavailable", content)
+        response.headers["Retry-After"] = "1"
         return response
     }
 
     /// Whether the request is for a file in `pagefind`, read as `page` reads it.
     private static func isInIndex(_ request: Request, _ content: Content) -> Bool {
-        guard let site = content.site, request.path.hasPrefix(content.basePath) else { return false }
-        let names = request.path.dropFirst(content.basePath.count).split(separator: "/").map { $0.removingPercentEncoding ?? String($0) }
-        guard let first = names.first(where: { $0 != "." }) else { return false }
+        guard let site = content.site, let names = names(in: request, below: content.basePath),
+              let first = names.first(where: { $0 != "." }) else { return false }
         return first == "pagefind" || first.lowercased() == "pagefind" && ignoresCase(site)
+    }
+
+    /// The directories and the file that the address names below the top of the site, or `nil` if it cannot be a file there.
+    private static func names(in request: Request, below basePath: String) -> [String]? {
+        guard request.path.hasPrefix(basePath) else { return nil }
+        let names = request.path.dropFirst(basePath.count).split(separator: "/").map { $0.removingPercentEncoding ?? String($0) }
+        return names.contains(where: { $0 == ".." || $0.contains("/") || $0.contains("\0") }) ? nil : names
     }
 
     /// Whether the disk of the site finds a file by its name in another case, as the ones of macOS usually do.
@@ -285,8 +293,7 @@ extension PreviewServer {
             html((try? Data(contentsOf: site.appendingPathComponent("404.html"))) ?? Data("Not found".utf8), status: "404 Not Found")
         }
 
-        let names = request.path.dropFirst(content.basePath.count).split(separator: "/").map { $0.removingPercentEncoding ?? String($0) }
-        if names.contains(where: { $0 == ".." || $0.contains("/") || $0.contains("\0") }) { return notFound() }
+        guard let names = names(in: request, below: content.basePath) else { return notFound() }
         var file = names.reduce(site) { $0.appendingPathComponent($1) }
         if isDirectory(file) {
             // Otherwise, the links on the page would lead elsewhere.

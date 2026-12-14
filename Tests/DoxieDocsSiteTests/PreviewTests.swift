@@ -168,13 +168,19 @@ private func nextChange(_ preview: Preview) throws -> String {
     let third = server.content.build
     let notReady = try await get("/%70agefind/pagefind.js", from: server)
     #expect(notReady.status == 503 && notReady.text.contains("<script data-build=\"\(third)\">"))
-    func status(_ path: String) throws -> String {
-        server.response(to: try #require(PreviewServer.Request("GET \(path) HTTP/1.1\r\nHost: localhost\r\n\r\n"))).status
+    func response(_ path: String, method: String = "GET") throws -> PreviewServer.Response {
+        server.response(to: try #require(PreviewServer.Request("\(method) \(path) HTTP/1.1\r\nHost: localhost\r\n\r\n")))
     }
-    #expect(try status("/./pagefind/pagefind.js") == "503 Service Unavailable")
+    #expect(try response("/./pagefind/pagefind.js").status == "503 Service Unavailable")
     // Another directory, unless the disk ignores case.
-    let ignoresCase = FileManager.default.fileExists(atPath: root.path.uppercased())
-    #expect(try status("/Pagefind/pagefind.js") == (ignoresCase ? "503 Service Unavailable" : "404 Not Found"))
+    let site = try #require(server.content.site)
+    let ignoresCase = FileManager.default.fileExists(atPath: site.deletingLastPathComponent().appendingPathComponent(site.lastPathComponent.uppercased()).path)
+    #expect(try response("/Pagefind/pagefind.js").status == (ignoresCase ? "503 Service Unavailable" : "404 Not Found"))
+    // At once, as for any address that cannot be a file of the site.
+    #expect(try response("/pagefind/../index.html").status == "404 Not Found")
+    var head = Data()
+    try response("/pagefind/pagefind.js", method: "HEAD").write { head.append(contentsOf: $0); return true }
+    #expect(String(decoding: head, as: UTF8.self).hasPrefix("HTTP/1.1 503") && String(decoding: head, as: UTF8.self).hasSuffix("\r\n\r\n"))
     try gate("go")
     try #require(finished(built))
     #expect(server.content.build != third && !server.content.indexing)
