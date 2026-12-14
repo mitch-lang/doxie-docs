@@ -32,14 +32,16 @@ struct Search {
     /// Writes the index to the directory `pagefind` of the site.
     func index(_ site: URL, log: FileHandle = .standardError) throws {
         let options = ["--quiet", "--site", "."]
-        guard let pagefind = pagefindFromNpx(log: log) else {
+        guard let pagefind = pagefindFromNpx() else {
             do {
-                return try run(command + options, in: site, log: log)
+                try run(command + options, in: site, log: log)
             } catch {
-                // 'npx' may not have been able to get Pagefind, as for the question. Then it is asked again next time.
-                if fromNpx?.path == nil { fromNpx?.asked = false }
+                // 'npx' may not have been able to get Pagefind, as without a network. Then it is asked again next time.
+                fromNpx?.npxFailed()
                 throw error
             }
+            fromNpx?.npxWorked()
+            return
         }
         do {
             try run([pagefind] + options, in: site, directly: true, log: log)
@@ -56,7 +58,7 @@ struct Search {
     ///
     /// The copy is in a directory that only this user can change, and nobody else can replace. Until it is made, it is the
     /// file that `npx` would run.
-    private func pagefindFromNpx(log: FileHandle) -> String? {
+    private func pagefindFromNpx() -> String? {
         guard let npx, let fromNpx, fromNpx.copies, fromNpx.isReady(), let directory = fromNpx.directory else { return nil }
         if let path = fromNpx.path, FileManager.default.isExecutableFile(atPath: path) { return path }
         guard fromNpx.path != nil || !fromNpx.asked else { return nil }
@@ -65,14 +67,19 @@ struct Search {
         fromNpx.retire()
         // npm puts the 'node_modules/.bin' of each directory above this one in 'PATH', and would look for its shell there too.
         // Its own directory for Pagefind comes first. It would also look in the directories above for a workspace, and fail at
-        // a broken one.
+        // a broken one. Only in npm's cache: without a network, npm would wait as long again for the build through 'npx',
+        // which gets Pagefind.
         let question = [
-            npx, "--yes", "--loglevel=error", "--workspaces=false", "--script-shell=/bin/sh", "--package=pagefind@\(Self.version)",
-            "-c", Self.whichPagefind,
+            npx, "--yes", "--offline", "--loglevel=error", "--workspaces=false", "--script-shell=/bin/sh",
+            "--package=pagefind@\(Self.version)", "-c", Self.whichPagefind,
         ]
-        guard let answer = try? output(of: question, in: directory, log: log), let program = Self.program(of: answer) else {
+        // Its messages are of no use, as the builds go through 'npx' if it fails.
+        guard let answer = try? output(of: question, in: directory, log: .nullDevice) else {
+            fromNpx.failedQuestions += 1
             return nil
         }
+        fromNpx.failedQuestions = 0
+        guard let program = Self.program(of: answer) else { return nil }
         // A new directory for each copy, so that it replaces nothing.
         let place = directory.appendingPathComponent(UUID().uuidString)
         guard mkdir(place.path, 0o700) == 0 else { return nil }
@@ -223,12 +230,26 @@ final class PagefindFromNpx {
     fileprivate(set) var asked = false
     /// Whether copies of Pagefind run here.
     private(set) var copies = true
+    /// How many questions to `npx` failed in a row.
+    fileprivate var failedQuestions = 0
 
     /// Makes nothing yet: only builds that go through `npx` need the directory.
     init(directory: URL) {
         self.directory = realPath(directory.deletingLastPathComponent().path).map {
             URL(fileURLWithPath: $0).appendingPathComponent(directory.lastPathComponent)
         }
+    }
+
+    /// After a build through `npx` failed, as without a network: `npx` is asked again at the next build.
+    fileprivate func npxFailed() {
+        asked = false
+        failedQuestions = 0
+    }
+
+    /// After a build through `npx` worked: if the question failed once, perhaps as Pagefind was not in npm's cache yet, it is
+    /// asked once more.
+    fileprivate func npxWorked() {
+        if failedQuestions == 1 { asked = false }
     }
 
     /// Removes the copy, and its directory.

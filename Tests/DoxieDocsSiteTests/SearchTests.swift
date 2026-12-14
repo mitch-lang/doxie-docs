@@ -42,7 +42,7 @@ import Testing
         try #require(Search(path: path, fromNpx: fromNpx)).index(site)
         #expect(try text(site.appendingPathComponent("called")) == command)
         let question = try? text(URL(fileURLWithPath: path).appendingPathComponent("asked"))
-        #expect(question == (asks && copiesPagefind ? "--yes --loglevel=error --workspaces=false --script-shell=/bin/sh --package=pagefind@1.6.0 -c \(Search.whichPagefind)\n" : nil))
+        #expect(question == (asks && copiesPagefind ? "--yes --offline --loglevel=error --workspaces=false --script-shell=/bin/sh --package=pagefind@1.6.0 -c \(Search.whichPagefind)\n" : nil))
         // Made only to ask 'npx': only for the owner, and a project of its own for npm.
         let made = try #require(fromNpx.directory)
         if asks && copiesPagefind {
@@ -394,6 +394,31 @@ func pagefindFromNpxAfterAFailure() throws {
     try write("", to: works)
     try search.index(site)
     #expect(try text(log).split(separator: "\n") == ["failed", "failed", "asked", "copy"])
+}
+
+/// The question only looks in npm's cache, where Pagefind is not before 'npx' first gets it. Then it is asked once more. If it
+/// fails again, the builds go through 'npx'.
+@Test(.enabled(if: copiesPagefind, "the temporary directory is not safe for a copy"))
+func pagefindFromNpxOnceItIsCached() throws {
+    let site = try directory(["index.html": ""])
+    for (cached, runs) in [
+        ("[ -f CACHED ]", ["not cached", "npx", "asked", "copy", "copy"]),
+        ("false", ["not cached", "npx", "not cached", "npx", "npx"]),
+    ] {
+        let log = try directory([:]).appendingPathComponent("runs")
+        let marker = log.deletingLastPathComponent().appendingPathComponent("cached").path
+        let answer = try pagefindPackage("echo copy >> '\(log.path)'")
+        let npx = """
+            case "$*" in
+            *' -c '*) \(cached.replacingOccurrences(of: "CACHED", with: "'\(marker)'")) || { echo 'not cached' >> '\(log.path)'; exit 1; }
+                echo asked >> '\(log.path)'; echo '\(answer)';;
+            *) echo npx >> '\(log.path)'; touch '\(marker)';;
+            esac
+            """
+        let search = try #require(Search(path: tools(["npx": npx]), fromNpx: PagefindFromNpx(directory: directory([:]).appendingPathComponent("npx"))))
+        for _ in 0..<3 { try search.index(site) }
+        #expect(try text(log).split(separator: "\n") == runs.map { Substring($0) }, "\(cached)")
+    }
 }
 
 /// Without search in the settings, nothing looks for Pagefind.

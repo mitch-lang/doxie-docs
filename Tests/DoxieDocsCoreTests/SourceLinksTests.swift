@@ -63,7 +63,12 @@ private func linked(_ paths: [String], in top: URL, _ links: SourceLinks) throws
     let (top, git) = try repository(["cafe\u{301}.txt": "a\n", "b.txt": "b\n"])
     let links = try SourceLinks(root: top, format: "{path}#{first}", git: git.path)
     #expect(try linked(["cafe\u{301}.txt", "b.txt"], in: top, links) == ["cafe\u{301}.txt", "b.txt"])
+    #if os(macOS)
+    // Git on macOS changes the name in its arguments, but not the one that it reads.
     #expect(try reads(git).filter { $0.hasPrefix("blob ") }.count == 1)
+    #else
+    #expect(try reads(git) == ["--batch"])
+    #endif
 }
 
 /// Each file gets a Git of its own if one for all of them does not start, or if it stops.

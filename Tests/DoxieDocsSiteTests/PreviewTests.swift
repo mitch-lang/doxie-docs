@@ -120,7 +120,7 @@ func previewWithPagefindFromNpx() throws {
         preview.build()
     }
     let lines = try text(calls).split(separator: "\n").map(String.init)
-    let question = ["npx --yes --loglevel=error --workspaces=false --script-shell=/bin/sh --package=pagefind@1.6.0 -c " + Search.whichPagefind, "in drwx------ node_modules"]
+    let question = ["npx --yes --offline --loglevel=error --workspaces=false --script-shell=/bin/sh --package=pagefind@1.6.0 -c " + Search.whichPagefind, "in drwx------ node_modules"]
     #expect(lines == question + Array(repeating: "found --quiet --site .", count: 2))
 
     // It asks again if the copy is gone, and builds through 'npx' if 'npx' does not tell.

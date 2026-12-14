@@ -68,7 +68,11 @@ package final class SourceLinks {
         let name = "\(commit):\(path)"
         // Git reads one name per line, and drops a carriage return at its end. On macOS, Git can also change how a name
         // in its arguments spells an accent, such as 'e' and an accent for 'é', but it reads names as they are.
+        #if os(macOS)
         let decomposed = !path.unicodeScalars.elementsEqual(path.precomposedStringWithCanonicalMapping.unicodeScalars)
+        #else
+        let decomposed = false
+        #endif
         if !catFileFailed, !path.contains(where: \.isNewline), !decomposed {
             if catFile == nil { catFile = CatFile(in: repository, git: git) }
             if let catFile {
