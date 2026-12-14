@@ -16,7 +16,12 @@ final class PreviewServer: @unchecked Sendable {
         var problem: String?
         /// Whether Pagefind is still writing the search index of `site`.
         var indexing = false
+        /// Whether a request for a file of the index stopped waiting before Pagefind was done.
+        var gaveUpOnIndex = false
     }
+
+    /// How long a request for a file of the search index waits for Pagefind. Set it before `start()`.
+    var indexWait: TimeInterval = 60
 
     let port: UInt16
     private let listener: Int32
@@ -190,22 +195,40 @@ extension PreviewServer {
         guard ["GET", "HEAD"].contains(request.method) else { return Response(status: "405 Method Not Allowed", headers: ["Allow": "GET, HEAD"]) }
 
         var content = content
-        if content.indexing, request.path.hasPrefix(content.basePath + "pagefind/") { content = waitForTheIndex() }
+        if content.indexing, Self.isInIndex(request, content) { content = waitForTheIndex() }
         var response = request.path == "/.dxd/status" ? Self.status(content) : Self.page(request, content)
         response.isHead = request.method == "HEAD"
         return response
     }
 
+    /// Whether the request is for a file in `pagefind`, read as `page` reads it.
+    private static func isInIndex(_ request: Request, _ content: Content) -> Bool {
+        guard request.path.hasPrefix(content.basePath) else { return false }
+        let first = request.path.dropFirst(content.basePath.count).split(separator: "/").first
+        return first.map { $0.removingPercentEncoding ?? String($0) } == "pagefind"
+    }
+
     /// A browser may not try again to load a script that was not there, so a request for a file of the index waits until
-    /// Pagefind has written it, but not forever.
+    /// Pagefind has written it. If that takes too long, the page loads again once the index is there.
     private func waitForTheIndex() -> Content {
-        let deadline = Date() + 60
-        var current = content
-        while current.indexing, Date() < deadline {
+        let deadline = Date() + indexWait
+        var latest = content
+        while latest.indexing, Date() < deadline {
             Thread.sleep(forTimeInterval: 0.05)
-            current = content
+            latest = content
         }
-        return current
+        if latest.indexing { lock.withLock { if current.site == latest.site { current.gaveUpOnIndex = true } } }
+        return latest
+    }
+
+    /// Pagefind has written the index of `site`. If a request stopped waiting for it, the browser loads the page again.
+    func indexed(_ site: URL) {
+        lock.withLock {
+            guard current.site == site else { return }
+            current.indexing = false
+            if current.gaveUpOnIndex { current.build += "-indexed" }
+            current.gaveUpOnIndex = false
+        }
     }
 
     private static func status(_ content: Content) -> Response {

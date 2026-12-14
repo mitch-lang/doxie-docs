@@ -103,7 +103,10 @@ private func nextChange(_ preview: Preview) throws -> String {
         mkdir -p pagefind && echo > pagefind/pagefind.js
         """
     let path = try tools(["pagefind": pagefind])
-    func gate(_ name: String) throws { try write("", to: URL(fileURLWithPath: path).appendingPathComponent(name)) }
+    func gate(_ name: String, open: Bool = true) throws {
+        let file = URL(fileURLWithPath: path).appendingPathComponent(name)
+        if open { try write("", to: file) } else { try FileManager.default.removeItem(at: file) }
+    }
     defer { try? gate("go") }
     let root = try directory(["doxie.yml": "site_name: A\ndocs:\n  - catalog: Guide.docc\n", "Guide.docc/Guide.md": page("First.")])
     let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, path: path) { _ in }
@@ -138,7 +141,7 @@ private func nextChange(_ preview: Preview) throws -> String {
     try gate("go")
     let (answer, answered) = try await index.value
     #expect(answer.status == 200 && answered >= released)
-    #expect(finished(built))
+    try #require(finished(built))
     #expect(server.content.problem == nil)
 
     // If Pagefind fails, the last site that worked stays, with its search.
@@ -146,11 +149,29 @@ private func nextChange(_ preview: Preview) throws -> String {
     try gate("fail")
     try write(page("Second."), to: root.appendingPathComponent("Guide.docc/Guide.md"))
     built = build()
-    #expect(finished(built))
+    try #require(finished(built))
     #expect(server.content.build == first)
     #expect(server.content.problem?.hasSuffix("'pagefind' failed; see its messages above") == true)
     #expect(try await get("/documentation/guide/", from: server).text.contains("First."))
+    #expect(try await get("/%70agefind/pagefind.js", from: server).status == 200)
+    // A browser may still load the site that failed, so it stays until the next one.
+    let sites = try #require(server.content.site).deletingLastPathComponent()
+    #expect(try FileManager.default.contentsOfDirectory(atPath: sites.path).filter { $0.hasPrefix("site-") }.count == 2)
+
+    // A request that stops waiting for the index makes the page load again once the index is there.
+    try gate("fail", open: false)
+    try gate("go", open: false)
+    server.indexWait = 0.2
+    try write(page("Third."), to: root.appendingPathComponent("Guide.docc/Guide.md"))
+    built = build()
+    #expect(try await shows("Third."))
+    let third = server.content.build
+    #expect(try await get("/%70agefind/pagefind.js", from: server).status == 404)
+    try gate("go")
+    try #require(finished(built))
+    #expect(server.content.build != third && !server.content.indexing)
     #expect(try await get("/pagefind/pagefind.js", from: server).status == 200)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: sites.path).filter { $0.hasPrefix("site-") }.count == 2)
 }
 
 /// Files that are neither in a catalog nor in a target, and a directory that is missing at first.

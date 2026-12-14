@@ -17,7 +17,8 @@ package final class Preview {
     private var names: Snapshot?
     /// The state of the code that the compiled symbols are from.
     private var compiled: [URL: Snapshot] = [:]
-    /// The new site, and the one before, which a browser may still be loading.
+    /// The new site, and the one before, which a browser may still be loading. One that failed after the browser got it goes
+    /// first, so that the next new site replaces it.
     private var sites: [URL] = []
 
     /// - Parameters:
@@ -102,19 +103,20 @@ package final class Preview {
         try FileManager.default.createDirectory(at: intermediates, withIntermediateDirectories: true)
 
         let site = work.url.appendingPathComponent("site-\(UUID().uuidString)")
-        defer { if sites.last != site { try? FileManager.default.removeItem(at: site) } }
+        defer { if !sites.contains(site) { try? FileManager.default.removeItem(at: site) } }
         let previous = server.content
         do {
             // The browser can load the pages while Pagefind indexes them, which takes longer than a small change does.
             let outcome = try builder.write(to: site, package: package, strict: false, work: intermediates, path: path) { pages in
                 if pages > 0 { show(site, basePath: configuration.basePath) }
             }
-            if server.content.site == site { server.content.indexing = false }
+            server.indexed(site)
             return outcome
         } catch {
             // As after any build that fails, the last site that worked stays, with its search.
             if sites.last == site {
                 sites.removeLast()
+                sites.insert(site, at: 0)
                 server.content = previous
             }
             throw error
