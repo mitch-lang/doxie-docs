@@ -41,8 +41,9 @@ func idsAndLinks(html: String, ids: Set<String>, links: [String]) {
 @Test func baseOfTheLinks() {
     func base(_ html: String) -> String? { HTMLScanner(Data(html.utf8)).base }
     #expect(base("<a href='a'><link href='b'>") == nil)
-    // Not 'src' of an image, nor a script in text.
-    let resources = "<script src=' a.js'></script><link rel=stylesheet href=b&amp;c.css><img src=d.png><code>&lt;script src=e.js&gt;</code>"
-    #expect(HTMLScanner(Data(resources.utf8)).resources == ["a.js", "b&c.css"])
+    // Not 'src' of an image, nor a script in text. A canonical address is not loaded with the page.
+    let html = "<script src=' a.js'></script><link href=b&amp;c.css rel='icon Stylesheet'><link rel=canonical href=/c/ rel=stylesheet>"
+        + "<img src=d.png><code>&lt;script src=e.js&gt;</code>"
+    #expect(HTMLScanner(Data(html.utf8)).resources.map { "\($0.address) \($0.loadsWithThePage)" } == ["a.js true", "b&c.css true", "/c/ false"])
     #expect(base("<!-- <base href='a'> --><base target=_top><base href=' /b&amp;c/ '><base href='d'>") == "/b&c/")
 }

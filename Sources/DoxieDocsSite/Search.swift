@@ -37,14 +37,15 @@ struct Search {
     /// case, a file of settings in the site, or a script or style sheet in `/_pagefind/`, for which Pagefind writes the index
     /// there as well. Nor if a page loads a file of the index as it opens, which would stop the page until the index is there.
     ///
-    /// - Parameter resources: The addresses of the scripts and style sheets of the pages.
-    func canIndexAside(_ site: URL, resources: Set<String>) -> Bool {
+    /// - Parameter resources: The scripts and style sheets of the pages.
+    func canIndexAside(_ site: URL, resources: Set<Site.Resource>) -> Bool {
         guard !environment.keys.contains(where: { $0.uppercased().hasPrefix("PAGEFIND_") }) else { return false }
         let files = ["pagefind.json", "pagefind.toml", "pagefind.yaml", "pagefind.yml"]
         guard !files.contains(where: { FileManager.default.fileExists(atPath: site.appendingPathComponent($0).path) }) else { return false }
-        return !resources.contains { address in
-            let path = address.prefix { $0 != "?" && $0 != "#" }.lowercased()
-            return path.split(separator: "/").contains { $0 == "pagefind" || $0.hasPrefix("_pagefind") }
+        return !resources.contains { resource in
+            // Pagefind's own test, which looks at the address as it is written.
+            resource.address.contains("/_pagefind")
+                || resource.loadsWithThePage && resource.file?.lowercased().split(separator: "/").first == "pagefind"
         }
     }
 

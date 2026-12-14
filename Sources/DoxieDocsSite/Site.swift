@@ -76,8 +76,8 @@ struct Site {
 
     /// - Parameter search: Whether the site gets a search index.
     /// - Returns: What is missing or broken on the site, the links to files of the search index, which Pagefind writes
-    ///   afterwards, for ``brokenSearchLinks(_:in:)``, and the addresses of the scripts and style sheets of the pages.
-    func write(to directory: URL, search: Bool) throws -> (pages: Int, warnings: [String], searchLinks: SearchLinks, resources: Set<String>) {
+    ///   afterwards, for ``brokenSearchLinks(_:in:)``, and the scripts and style sheets of the pages.
+    func write(to directory: URL, search: Bool) throws -> (pages: Int, warnings: [String], searchLinks: SearchLinks, resources: Set<Resource>) {
         var warnings = archives.flatMap(\.tutorials).map { "\($0): tutorials are not supported" }
         var files: [(page: String, file: String)] = []
         var summaries: [String: String] = [:]
@@ -119,6 +119,15 @@ struct Site {
     /// The pages that link to each file of the search index, such as `pagefind/pagefind-ui.css`.
     typealias SearchLinks = [String: Set<String>]
 
+    /// A script, or what a `<link>` of a page names, such as a style sheet.
+    struct Resource: Hashable {
+        var address: String
+        /// The file of this site that the address leads to from the page, or `nil` if it leads to another site.
+        var file: String?
+        /// Whether the browser loads it as it opens the page.
+        var loadsWithThePage: Bool
+    }
+
     /// The links to files that the search index does not have, once Pagefind has written it.
     func brokenSearchLinks(_ links: SearchLinks, in directory: URL) -> [String] {
         guard !links.isEmpty else { return [] }
@@ -142,7 +151,7 @@ struct Site {
     ///   for then.
     private func brokenLinks(
         in directory: URL, files: Set<String>, search: Bool
-    ) throws -> (warnings: [String], searchLinks: SearchLinks, resources: Set<String>) {
+    ) throws -> (warnings: [String], searchLinks: SearchLinks, resources: Set<Resource>) {
         let paths = Dictionary(uniqueKeysWithValues: owners.keys.map { (locations.file(of: $0), $0) })
         func isPage(_ file: String) -> Bool { [".html", ".htm"].contains(where: file.lowercased().hasSuffix) }
         /// Without the way to the site, or `nil` for something else on the same domain.
@@ -153,20 +162,23 @@ struct Site {
         var problems: [String: Set<String>] = [:]
         func report(_ problem: String, on file: String) { problems[problem, default: []].insert(paths[file] ?? file) }
         var searchLinks: SearchLinks = [:]
-        var resources: Set<String> = []
+        var resources: Set<Resource> = []
 
         var ids: [String: Set<String>] = [:]
         var links: [(file: String, target: String, anchor: String)] = []
         for file in files where isPage(file) {
             let html = HTMLScanner(try Data(contentsOf: directory.appendingPathComponent(file)))
             ids[file] = html.ids
-            resources.formUnion(html.resources)
-            var start = file
+            var start: String? = file
             if var base = html.base {
                 if let site = configuration.siteURL, base.hasPrefix(site) { base = configuration.basePath + base.dropFirst(site.count) }
-                guard let link = local(base).flatMap({ locations.localLink($0, from: file) }) else { continue }
-                start = link.file
+                start = local(base).flatMap { locations.localLink($0, from: file) }?.file
             }
+            for resource in html.resources {
+                let link = start.flatMap { start in local(resource.address).flatMap { locations.localLink($0, from: start) } }
+                resources.insert(Resource(address: resource.address, file: link?.file, loadsWithThePage: resource.loadsWithThePage))
+            }
+            guard let start else { continue }
             for url in html.links {
                 guard let link = local(url).flatMap({ locations.localLink($0, from: start) }) else { continue }
                 // A server shows this page at any address.

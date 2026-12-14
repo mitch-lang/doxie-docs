@@ -9,8 +9,15 @@ struct HTMLScanner {
     private(set) var links: [String] = []
     /// The address in the first `<base>`, which the links are relative to.
     private(set) var base: String?
-    /// The addresses of the scripts and of what `<link>` loads, such as style sheets.
-    private(set) var resources: [String] = []
+    /// The scripts, and what the `<link>` elements name, such as style sheets.
+    private(set) var resources: [Resource] = []
+
+    struct Resource: Hashable {
+        var address: String
+        /// Whether the browser loads it as it opens the page, as it does a script or a style sheet, but not the address of
+        /// `<link rel="canonical">`.
+        var loadsWithThePage: Bool
+    }
 
     private var rest: ArraySlice<UInt8>
 
@@ -39,6 +46,7 @@ struct HTMLScanner {
 
     private mutating func readTag() {
         let tag = name()
+        var link: (href: String?, rel: String?) = (nil, nil)
         while let next = rest.first, next != UInt8(ascii: ">") {
             if Self.isSpace(next) || next == UInt8(ascii: "/") {
                 rest = rest.dropFirst()
@@ -51,9 +59,16 @@ struct HTMLScanner {
             } else if attribute == "href", tag == "a" || tag == "area" || tag == "base" {
                 let url = Self.decode(value).trimmingCharacters(in: .whitespacesAndNewlines)
                 if tag != "base" { links.append(url) } else if base == nil { base = url }
-            } else if attribute == "src" && tag == "script" || attribute == "href" && tag == "link" {
-                resources.append(Self.decode(value).trimmingCharacters(in: .whitespacesAndNewlines))
+            } else if attribute == "src", tag == "script" {
+                resources.append(Resource(address: Self.decode(value).trimmingCharacters(in: .whitespacesAndNewlines), loadsWithThePage: true))
+            } else if tag == "link", attribute == "href" || attribute == "rel" {
+                // The first of the same name counts.
+                if attribute == "href" { link.href = link.href ?? Self.decode(value) } else { link.rel = link.rel ?? Self.decode(value) }
             }
+        }
+        if let href = link.href {
+            let loads = (link.rel ?? "").lowercased().split(whereSeparator: \.isWhitespace).contains { ["stylesheet", "preload", "modulepreload"].contains($0) }
+            resources.append(Resource(address: href.trimmingCharacters(in: .whitespacesAndNewlines), loadsWithThePage: loads))
         }
         // These contain only text, up to their own end.
         guard ["script", "style", "textarea", "title"].contains(tag) else { return }

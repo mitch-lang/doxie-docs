@@ -42,10 +42,18 @@ import Testing
 @Test func searchIndexAside() throws {
     let site = try directory(["index.html": ""])
     let path = try tools(["pagefind": ""])
-    let resources: Set = ["assets/doxiedocs.css", "assets/custom_pagefind.css", "/pagefind.js"]
+    func resource(_ address: String, _ file: String?, loads: Bool = true) -> Site.Resource { .init(address: address, file: file, loadsWithThePage: loads) }
+    let resources: Set = [
+        resource("assets/custom_pagefind.css", "assets/custom_pagefind.css"), resource("/pagefind.js", "pagefind.js"),
+        resource("pagefind/a.css", "docs/pagefind/a.css"), resource("/pagefind/", "pagefind/index.html", loads: false),
+        resource("https://example.com/pagefind/a.js", nil),
+    ]
     #expect(try #require(Search(path: path, environment: ["PATH": path])).canIndexAside(site, resources: resources))
     // A file of the index that a page loads as it opens, in any case, or Pagefind's old place for the index.
-    for resource in ["/docs/pagefind/pagefind-ui.css", "PageFind/pagefind-ui.js?v=1", "../_pagefind/pagefind-ui.js", "/_pagefind_old/a.js"] {
+    for resource in [
+        resource("ui.css", "pagefind/ui.css"), resource("/PageFind/ui.js?v=1", "PageFind/ui.js"),
+        resource("../_pagefind/ui.js", "_pagefind/ui.js", loads: false), resource("https://example.com/_pagefind/ui.js", nil),
+    ] {
         #expect(try !#require(Search(path: path, environment: ["PATH": path])).canIndexAside(site, resources: [resource]), "\(resource)")
     }
     // Pagefind reads its variables in any case.
@@ -58,8 +66,13 @@ import Testing
     // Otherwise the pages are there only after the index, as they always are for 'dxd build'.
     let page = "# Guide\n\n@Metadata {\n   @TechnologyRoot\n}\n\nPagefind 1.0 no longer writes to `/_pagefind/`.\n"
     let legacy = "<script src=\"/_pagefind/pagefind-ui.js\"></script>\n"
+    // Addresses of the index, read as the browser reads them, unless the browser does not load them with the page.
+    let based = "<base href=\"/pagefind/\"><script src=\"pagefind-ui.js\"></script>\n"
+    let encoded = "<link rel=\"stylesheet\" href=\"/%70agefind/pagefind-ui.css\">\n"
+    let canonical = "<link rel=\"canonical\" href=\"/pagefind/\">\n"
     for (theme, written, aside) in [
         (["pagefind.yml": "output_subdir: search\n"], true, false), ([:], false, false), (["old.html": legacy], true, false), ([:], true, true),
+        (["based.html": based], true, false), (["encoded.html": encoded], true, false), (["canonical.html": canonical], true, true),
     ] {
         let files = theme.reduce(into: ["Guide.docc/Guide.md": page, "theme/.keep": "", "work/.keep": ""]) { $0["theme/" + $1.key] = $1.value }
         let root = try directory(files)
