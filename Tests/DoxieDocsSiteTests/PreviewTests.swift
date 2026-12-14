@@ -110,7 +110,7 @@ private func nextChange(_ preview: Preview) throws -> String {
         """
     let path = try tools(["npx": npx])
     let root = try directory(["doxie.yml": "site_name: A\ndocs:\n  - catalog: Guide.docc\n"])
-    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, path: path) { _ in }
+    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, path: path, environment: [:]) { _ in }
     preview.build()
     #expect(!FileManager.default.fileExists(atPath: calls.path))
 
@@ -138,6 +138,9 @@ private func nextChange(_ preview: Preview) throws -> String {
     let work = try TemporaryDirectory()
     defer { work.remove() }
     #expect(try FileManager.default.attributesOfItem(atPath: work.url.path)[.posixPermissions] as? Int == 0o700)
+    // 'TMPDIR' can name a directory that is not there yet.
+    let inNew = try TemporaryDirectory(in: directory([:]).appendingPathComponent("new/tmp"))
+    #expect(FileManager.default.fileExists(atPath: inNew.url.path))
 }
 
 /// A Pagefind that somebody installs or removes while 'dxd serve' runs counts from the next build.

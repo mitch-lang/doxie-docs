@@ -55,7 +55,8 @@ import Testing
         let log = try directory([:]).appendingPathComponent("runs")
         let found = try pagefindPackage("echo found >> '\(log.path)'; exit 1")
         let npx = "case \"$*\" in *' -c '*) echo '\(found)';; *) echo npx >> '\(log.path)'; \(works ? "" : "exit 1");; esac"
-        let search = try #require(Search(path: tools(["npx": npx]), fromNpx: PagefindFromNpx(directory: directory([:]).appendingPathComponent("npx"))))
+        let fromNpx = try PagefindFromNpx(directory: directory([:]).appendingPathComponent("npx"))
+        let search = try #require(Search(path: tools(["npx": npx]), fromNpx: fromNpx, environment: [:]))
         for _ in 0..<2 {
             if works { try search.index(site) } else { #expect(throws: (any Error).self) { try search.index(site) } }
         }
@@ -75,7 +76,7 @@ import Testing
         return path
     }
     let platform = pagefindPlatform
-    let cases: [(answer: String, copied: String?)] = [
+    var cases: [(answer: String, copied: String?)] = [
         (try pagefindPackage(program), "pagefind_extended"),
         (try package { try FileManager.default.moveItem(at: $0.appendingPathComponent("\(platform)/bin/pagefind_extended"),
                                                         to: $0.appendingPathComponent("\(platform)/bin/pagefind")) }, "pagefind"),
@@ -85,13 +86,29 @@ import Testing
         (try package { try FileManager.default.removeItem(at: $0.appendingPathComponent(platform)) }, nil),
         (try tools(["pagefind": program]) + "/pagefind", nil),
         (try package { try FileManager.default.removeItem(at: $0.appendingPathComponent(".bin/pagefind")) }, nil),
+        // The file that a link leads to.
+        (try package {
+            let link = $0.appendingPathComponent("\(platform)/bin/pagefind_extended")
+            let elsewhere = try tools(["real": program]) + "/real"
+            try FileManager.default.removeItem(at: link)
+            try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: elsewhere)
+        }, "real"),
+        (try package {
+            let directory = $0.appendingPathComponent("\(platform)/bin/pagefind_extended")
+            try FileManager.default.removeItem(at: directory)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }, nil),
     ]
+    #if os(macOS) && arch(arm64)
+    // Node for Intel processors, under Rosetta.
+    cases.append((try pagefindPackage(program, platform: "@pagefind/darwin-x64"), "pagefind_extended"))
+    #endif
     for (answer, copied) in cases {
         try? FileManager.default.removeItem(at: log)
         let npx = "case \"$*\" in *' -c '*) echo asked >> '\(log.path)'; echo '\(answer)';; *) echo npx >> '\(log.path)';; esac"
         let fromNpx = try PagefindFromNpx(directory: directory([:]).appendingPathComponent("npx"))
-        let search = try #require(Search(path: tools(["npx": npx]), fromNpx: fromNpx))
-        let source = Search.program(of: answer)
+        let search = try #require(Search(path: tools(["npx": npx]), fromNpx: fromNpx, environment: [:]))
+        let source = Search.program(of: answer, environment: [:])
         #expect((source != nil) == (copied != nil), "\(answer)")
         try search.index(site)
         if let source { try write("#!/bin/sh\necho changed >> '\(log.path)'\n", to: URL(fileURLWithPath: source)) }

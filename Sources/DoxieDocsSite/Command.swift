@@ -55,10 +55,12 @@ final class RunningTool: @unchecked Sendable {
 }
 
 struct TemporaryDirectory {
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent("DoxieDocs-\(UUID().uuidString)")
+    let url: URL
 
     /// Only for this user, whatever the umask, as others could otherwise change what `dxd` runs or reads in it.
-    init() throws {
+    init(in parent: URL = FileManager.default.temporaryDirectory) throws {
+        url = parent.appendingPathComponent("DoxieDocs-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
         guard mkdir(url.path, 0o700) == 0 else {
             throw DoxieDocsError("cannot create \(url.path): \(String(cString: strerror(errno)))")
         }
