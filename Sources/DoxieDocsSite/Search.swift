@@ -31,7 +31,16 @@ struct Search {
 
     /// Writes the index to the directory `pagefind` of the site.
     func index(_ site: URL, log: FileHandle = .standardError) throws {
-        try run((pagefindFromNpx(log: log).map { [$0] } ?? command) + ["--quiet", "--site", "."], in: site, log: log)
+        let options = ["--quiet", "--site", "."]
+        guard let pagefind = pagefindFromNpx(log: log) else { return try run(command + options, in: site, log: log) }
+        do {
+            try run([pagefind] + options, in: site, log: log)
+        } catch {
+            // It may need what only 'npx' gives it, such as Node. If Pagefind works through 'npx', the builds go through it from
+            // now on. Otherwise Pagefind itself failed.
+            try run(command + options, in: site, log: log)
+            fromNpx?.path = nil
+        }
     }
 
     /// Pagefind where `npx` put it, which `npx` tells once, as it takes a second or so to start each time. Again only if that

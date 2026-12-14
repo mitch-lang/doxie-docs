@@ -48,6 +48,20 @@ import Testing
     }
 }
 
+/// If Pagefind from 'npx' does not run without 'npx', the builds go through 'npx', unless Pagefind fails there as well.
+@Test func pagefindThatOnlyRunsThroughNpx() throws {
+    let site = try directory(["index.html": ""])
+    for (works, runs) in [(true, ["found", "npx", "npx"]), (false, ["found", "npx", "found", "npx"])] {
+        let npx = "case \"$*\" in *' -c '*) echo \"$(dirname \"$0\")/found\";; *) echo npx >> \"$(dirname \"$0\")/runs\"; \(works ? "" : "exit 1");; esac"
+        let path = try tools(["npx": npx, "found": #"echo found >> "$(dirname "$0")/runs"; exit 1"#])
+        let search = try #require(Search(path: path, fromNpx: PagefindFromNpx(directory: directory([:]).appendingPathComponent("npx"))))
+        for _ in 0..<2 {
+            if works { try search.index(site) } else { #expect(throws: (any Error).self) { try search.index(site) } }
+        }
+        #expect(try text(URL(fileURLWithPath: path).appendingPathComponent("runs")).split(separator: "\n") == runs.map { Substring($0) })
+    }
+}
+
 /// Without search in the settings, nothing looks for Pagefind.
 @Test func noSearchNoPagefind() throws {
     let page = "# Guide\n\n@Metadata {\n   @TechnologyRoot\n}\n\nFirst.\n"
