@@ -94,54 +94,20 @@ private func nextChange(_ preview: Preview) throws -> String {
     #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("site").path))
 }
 
-/// 'dxd serve' asks 'npx' once where Pagefind is, as starting 'npx' takes a second or so for each build. It asks when the
-/// site is there, in a directory of its own.
-@Test(.enabled(if: copiesPagefind, "the temporary directory is not safe for a copy"))
-func previewWithPagefindFromNpx() throws {
-    let calls = try directory([:]).appendingPathComponent("calls")
-    let found = try pagefindPackage("echo \"found $*\" >> '\(calls.path)'")
-    let npx = """
-        printf 'npx %s\\n' "$*" >> '\(calls.path)'
-        case "$*" in
-        *" -c "*)
-            echo "in $(ls -ld . | cut -c 1-10) $(ls -A)" >> '\(calls.path)'
-            echo; echo '\(found)' ;;
-        esac
-
-        """
-    let path = try tools(["npx": npx])
-    let root = try directory(["doxie.yml": "site_name: A\ndocs:\n  - catalog: Guide.docc\n"])
-    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, path: path) { _ in }
-    preview.build()
-    #expect(!FileManager.default.fileExists(atPath: calls.path))
-
-    for text in ["First.", "Second."] {
-        try write(page(text), to: root.appendingPathComponent("Guide.docc/Guide.md"))
+/// 'dxd serve' says once that an installed Pagefind would make each build faster than one through 'npx'.
+@Test func previewTellsAboutNpx() throws {
+    let tip = "'npm install --global pagefind@1.6.0' saves that time"
+    for (scripts, tips) in [(["npx": "mkdir -p pagefind"], 1), (["npx": "", "pagefind": "mkdir -p pagefind"], 0)] {
+        let path = try tools(scripts)
+        let root = try directory(["doxie.yml": "site_name: A\ndocs:\n  - catalog: Guide.docc\n", "Guide.docc/Guide.md": page("First.")])
+        var reports: [String] = []
+        let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, path: path) { reports.append($0) }
         preview.build()
-    }
-    let lines = try text(calls).split(separator: "\n").map(String.init)
-    let question = ["npx --yes --offline --loglevel=error --workspaces=false --script-shell=/bin/sh --package=pagefind@1.6.0 -c " + Search.whichPagefind, "in drwx------ node_modules"]
-    #expect(lines == question + Array(repeating: "found --quiet --site .", count: 2))
-
-    // It asks again if the copy is gone, and builds through 'npx' if 'npx' does not tell.
-    try FileManager.default.removeItem(at: URL(fileURLWithPath: try #require(preview.pagefindFromNpx.path)).deletingLastPathComponent())
-    try FileManager.default.removeItem(atPath: String(found.prefix { $0 != "\n" }))
-    for text in ["Third.", "Fourth."] {
-        try write(page(text), to: root.appendingPathComponent("Guide.docc/Guide.md"))
+        try write(page("Second."), to: root.appendingPathComponent("Guide.docc/Guide.md"))
         preview.build()
+        #expect(reports.filter { $0.contains(tip) }.count == tips, "\(reports)")
+        #expect(reports.filter { $0.contains("pages in") || $0.contains("page in") }.count == 2, "\(reports)")
     }
-    let run = "npx --yes --loglevel=error pagefind@1.6.0 --quiet --site ."
-    #expect(try text(calls).split(separator: "\n").dropFirst(4).map(String.init) == question + [run, run])
-}
-
-/// Others must not be able to change what 'dxd' runs or reads in its work directory, whatever the umask.
-@Test func workOnlyForTheUser() throws {
-    let work = try TemporaryDirectory()
-    defer { work.remove() }
-    #expect(try FileManager.default.attributesOfItem(atPath: work.url.path)[.posixPermissions] as? Int == 0o700)
-    // 'TMPDIR' can name a directory that is not there yet.
-    let inNew = try TemporaryDirectory(in: directory([:]).appendingPathComponent("new/tmp"))
-    #expect(FileManager.default.fileExists(atPath: inNew.url.path))
 }
 
 /// A Pagefind that somebody installs or removes while 'dxd serve' runs counts from the next build.

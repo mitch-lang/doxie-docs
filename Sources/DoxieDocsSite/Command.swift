@@ -2,40 +2,26 @@ import DoxieDocsCore
 import Foundation
 
 /// Runs a command found in `PATH`. Whatever it prints goes to `log`.
-/// - Parameters:
-///   - environment: Variables to set for the command, in addition to those of this program.
-///   - directly: Whether to start the program at the absolute path `command[0]` itself, so that it throws
-///     ``CommandDidNotRun`` if the program does not start.
-func run(_ command: [String], in directory: URL, environment: [String: String] = [:], directly: Bool = false, log: FileHandle) throws {
-    _ = try run(command, in: directory, environment: environment, directly: directly, output: log, log: log) {}
-}
-
-/// A program that did not start.
-struct CommandDidNotRun: Error, CustomStringConvertible {
-    let description: String
+/// - Parameter environment: Variables to set for the command, in addition to those of this program.
+func run(_ command: [String], in directory: URL, environment: [String: String] = [:], log: FileHandle) throws {
+    _ = try run(command, in: directory, environment: environment, output: log, log: log) {}
 }
 
 /// Runs a command found in `PATH` and returns what it prints to standard output.
 func output(of command: [String], in directory: URL, log: FileHandle) throws -> String {
     let output = Pipe()
-    return try run(command, in: directory, environment: [:], directly: false, output: output, log: log) {
+    return try run(command, in: directory, environment: [:], output: output, log: log) {
         String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     }
 }
 
 /// - Parameter read: Runs before waiting for the command to end, which otherwise gets stuck if its output does not fit in the pipe.
 private func run<Result>(
-    _ command: [String], in directory: URL, environment: [String: String], directly: Bool, output: Any, log: FileHandle,
-    read: () -> Result
+    _ command: [String], in directory: URL, environment: [String: String], output: Any, log: FileHandle, read: () -> Result
 ) throws -> Result {
     let process = Process()
-    if directly {
-        process.executableURL = URL(fileURLWithPath: command[0])
-        process.arguments = Array(command.dropFirst())
-    } else {
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = command
-    }
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    process.arguments = command
     if !environment.isEmpty {
         process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
     }
@@ -43,19 +29,14 @@ private func run<Result>(
     process.standardOutput = output
     process.standardError = log
     let end = ProcessEnd(of: process)
-    let name = ([URL(fileURLWithPath: command[0]).lastPathComponent] + command.dropFirst().prefix { !$0.hasPrefix("-") && !$0.hasPrefix("/") })
-        .joined(separator: " ")
-    do {
-        try process.run()
-    } catch {
-        throw CommandDidNotRun(description: "cannot run '\(name)': \(error.localizedDescription)")
-    }
+    try process.run()
     RunningTool.shared.process = process
     defer { RunningTool.shared.process = nil }
     let result = read()
     end.wait()
     if process.terminationStatus != 0 {
-        throw DoxieDocsError("'\(name)' failed; see its messages above")
+        let name = [URL(fileURLWithPath: command[0]).lastPathComponent] + command.dropFirst().prefix { !$0.hasPrefix("-") && !$0.hasPrefix("/") }
+        throw DoxieDocsError("'\(name.joined(separator: " "))' failed; see its messages above")
     }
     return result
 }
@@ -74,16 +55,9 @@ final class RunningTool: @unchecked Sendable {
 }
 
 struct TemporaryDirectory {
-    let url: URL
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("DoxieDocs-\(UUID().uuidString)")
 
-    /// Only for this user, whatever the umask, as others could otherwise change what `dxd` runs or reads in it.
-    init(in parent: URL = FileManager.default.temporaryDirectory) throws {
-        url = parent.appendingPathComponent("DoxieDocs-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-        guard mkdir(url.path, 0o700) == 0 else {
-            throw DoxieDocsError("cannot create \(url.path): \(String(cString: strerror(errno)))")
-        }
-    }
+    init() throws { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
 
     func remove() { try? FileManager.default.removeItem(at: url) }
 }

@@ -18,7 +18,8 @@ package final class Preview {
     /// The new site, and the one before, which a browser may still be loading.
     private var sites: [URL] = []
     private let path: String?
-    let pagefindFromNpx: PagefindFromNpx
+    /// Whether the user knows that an installed Pagefind would make each build faster.
+    private var toldAboutNpx = false
 
     /// - Parameters:
     ///   - path: The directories to look for Pagefind in, as in the environment variable `PATH`.
@@ -36,7 +37,6 @@ package final class Preview {
         root = configuration.deletingLastPathComponent()
         server = try PreviewServer(port: port)
         work = try TemporaryDirectory()
-        pagefindFromNpx = PagefindFromNpx(directory: work.url.appendingPathComponent("npx"))
     }
 
     deinit { work.remove() }
@@ -106,7 +106,13 @@ package final class Preview {
         defer { if sites.last != site { try? FileManager.default.removeItem(at: site) } }
         // Pagefind may have been installed or removed since the last build.
         let outcome = try builder.write(to: site, package: package, strict: false, work: intermediates) {
-            Search(path: path, fromNpx: pagefindFromNpx)
+            let search = Search(path: path)
+            if search?.throughNpx == true, !toldAboutNpx {
+                toldAboutNpx = true
+                report("the search index comes from Pagefind through 'npx', which takes a second or so to start for each build; "
+                    + "'npm install --global pagefind@\(Search.version)' saves that time")
+            }
+            return search
         }
         if outcome.pages == 0 { return outcome }
         server.content = .init(site: site, basePath: configuration.basePath, build: site.lastPathComponent)

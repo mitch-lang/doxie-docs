@@ -12,55 +12,15 @@ private let temporary: URL = {
 func directory(_ files: [String: String]) throws -> URL {
     let root = temporary.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    // Only this user may change them, whatever the umask, as 'dxd' checks that for its copy of Pagefind.
-    for directory in [temporary, root] { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path) }
     for (path, text) in files { try write(text, to: root.appendingPathComponent(path)) }
     return root
 }
-
-/// Whether `dxd` copies Pagefind in the temporary directories of this run: not where others could replace a directory above
-/// them, as with some values of `TMPDIR`. The workflow on GitHub says where they are safe, with `DOXIEDOCS_PAGEFIND_COPIES`.
-let copiesPagefind: Bool = {
-    guard let root = try? directory([:]), let path = realPath(root.path) else { return false }
-    return Search.isSafe(path)
-}()
 
 /// A directory of shell scripts, as a value for `PATH`.
 func tools(_ scripts: [String: String]) throws -> String {
     let directory = try directory(scripts.mapValues { "#!/bin/sh\n" + $0 })
     for name in scripts.keys { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.appendingPathComponent(name).path) }
     return directory.path
-}
-
-/// Pagefind's package for this system.
-#if os(macOS) && arch(arm64)
-let pagefindPlatform = "@pagefind/darwin-arm64"
-#elseif os(macOS)
-let pagefindPlatform = "@pagefind/darwin-x64"
-#elseif arch(arm64)
-let pagefindPlatform = "@pagefind/linux-arm64"
-#else
-let pagefindPlatform = "@pagefind/linux-x64"
-#endif
-
-/// Pagefind as `npx` installs it, whose program in `platform` runs `script`, or `onVersion` for `--version`. Returns the answer
-/// to ``Search/whichPagefind``: where the launcher is, then the program.
-func pagefindPackage(
-    _ script: String, version: String = "1.6.0", platform: String = pagefindPlatform, shell: String = "/bin/sh",
-    onVersion: String = "exit 0"
-) throws -> String {
-    let modules = try directory([
-        "node_modules/pagefind/package.json": #"{"name": "pagefind", "version": "\#(version)", "type": "module"}"#,
-        "node_modules/pagefind/lib/runner/bin.cjs": "launcher",
-        "node_modules/\(platform)/package.json": #"{"name": "\#(platform)", "version": "\#(version)"}"#,
-        "node_modules/\(platform)/bin/pagefind_extended": "#!\(shell)\n[ \"$1\" = --version ] && { \(onVersion); }\n" + script,
-    ]).appendingPathComponent("node_modules")
-    let program = modules.appendingPathComponent("\(platform)/bin/pagefind_extended").path
-    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program)
-    try FileManager.default.createDirectory(at: modules.appendingPathComponent(".bin"), withIntermediateDirectories: true)
-    let launcher = modules.appendingPathComponent(".bin/pagefind")
-    try FileManager.default.createSymbolicLink(atPath: launcher.path, withDestinationPath: "../pagefind/lib/runner/bin.cjs")
-    return launcher.path + "\n" + program
 }
 
 func write(_ text: String, to url: URL) throws {
