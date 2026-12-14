@@ -94,6 +94,39 @@ private func nextChange(_ preview: Preview) throws -> String {
     #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("site").path))
 }
 
+/// 'dxd serve' says once that an installed Pagefind would make each build faster than one through 'npx'.
+@Test func previewTellsAboutNpx() throws {
+    let tip = "'npm install --global pagefind@1.6.0' saves that time"
+    for (scripts, tips) in [(["npx": "mkdir -p pagefind"], 1), (["npx": "", "pagefind": "mkdir -p pagefind"], 0)] {
+        let path = try tools(scripts)
+        let root = try directory(["doxie.yml": "site_name: A\ndocs:\n  - catalog: Guide.docc\n", "Guide.docc/Guide.md": page("First.")])
+        var reports: [String] = []
+        let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, path: path) { reports.append($0) }
+        preview.build()
+        try write(page("Second."), to: root.appendingPathComponent("Guide.docc/Guide.md"))
+        preview.build()
+        #expect(reports.filter { $0.contains(tip) }.count == tips, "\(reports)")
+        #expect(reports.filter { $0.contains("pages in") || $0.contains("page in") }.count == 2, "\(reports)")
+    }
+}
+
+/// A Pagefind that somebody installs or removes while 'dxd serve' runs counts from the next build.
+@Test func previewWhilePagefindComesAndGoes() throws {
+    let path = try tools(["other": ""])
+    let root = try directory(["doxie.yml": "site_name: A\ndocs:\n  - catalog: Guide.docc\n", "Guide.docc/Guide.md": page("First.")])
+    var problems: [String] = []
+    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, path: path) { problems.append($0) }
+    preview.build()
+    #expect(problems.contains { $0.contains("the site has no search") })
+
+    let pagefind = URL(fileURLWithPath: path).appendingPathComponent("pagefind")
+    try write("#!/bin/sh\nmkdir -p pagefind && echo > pagefind/pagefind.js\n", to: pagefind)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: pagefind.path)
+    try write(page("Second."), to: root.appendingPathComponent("Guide.docc/Guide.md"))
+    preview.build()
+    #expect(FileManager.default.fileExists(atPath: try #require(preview.server.content.site).appendingPathComponent("pagefind/pagefind.js").path))
+}
+
 /// Files that are neither in a catalog nor in a target, and a directory that is missing at first.
 @Test func previewOfFilesElsewhere() throws {
     let yaml = "site_name: A\nsearch: false\ndocs:\n  - catalog: Guide.docc\n"

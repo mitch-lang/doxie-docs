@@ -135,14 +135,16 @@ package struct SiteBuilder {
 
     /// Writes a new site. If the outcome has no pages, the site is not complete.
     ///
-    /// - Parameter work: A directory for intermediate files. A later build that uses it again does not compile the targets again.
-    func write(to site: URL, package: SwiftPackage?, strict: Bool, work: URL) throws -> Outcome {
+    /// - Parameters:
+    ///   - work: A directory for intermediate files. A later build that uses it again does not compile the targets again.
+    ///   - search: Finds what writes the search index, if the settings ask for one.
+    func write(to site: URL, package: SwiftPackage?, strict: Bool, work: URL, search: () -> Search? = { Search() }) throws -> Outcome {
         var outcome = Outcome()
         let archives = try build(in: work, package: package, strict: strict, outcome: &outcome)
         if !outcome.errors.isEmpty { return outcome }
 
         try FileManager.default.createDirectory(at: site, withIntermediateDirectories: true)
-        let search = configuration.search ? Search() : nil
+        let search = configuration.search ? search() : nil
         if configuration.search, search == nil {
             outcome.warnings.append("the site has no search, which needs 'npx' from Node.js, or 'pagefind'; install one of them, or write 'search: false'")
         }

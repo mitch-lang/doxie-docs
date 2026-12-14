@@ -10,7 +10,9 @@ import Testing
         (try tools(["npx": write, "pagefind": write]), "pagefind --quiet --site .\n"),
         (try tools(["npx": write]), "npx --yes --loglevel=error pagefind@1.6.0 --quiet --site .\n"),
     ] {
-        try #require(Search(path: "/nowhere:" + path)).index(site)
+        let search = try #require(Search(path: "/nowhere:" + path))
+        #expect(search.throughNpx == command.hasPrefix("npx"))
+        try search.index(site)
         #expect(try text(site.appendingPathComponent("called")) == command)
     }
     #expect(Search(path: try directory(["pagefind": "not a program"]).path) == nil)
@@ -24,6 +26,19 @@ import Testing
 
     let error = #expect(throws: (any Error).self) { try #require(Search(path: tools(["npx": "exit 1"]))).index(site) }
     #expect("\(try #require(error))" == "'npx' failed; see its messages above")
+}
+
+/// Without search in the settings, nothing looks for Pagefind.
+@Test func noSearchNoPagefind() throws {
+    let page = "# Guide\n\n@Metadata {\n   @TechnologyRoot\n}\n\nFirst.\n"
+    let root = try directory(["Guide.docc/Guide.md": page, "work/.keep": ""])
+    let builder = SiteBuilder(root: root, configuration: try Configuration(yaml: "site_name: A\nsearch: false\ndocs:\n  - catalog: Guide.docc\n"))
+    var looked = false
+    let outcome = try builder.write(to: root.appendingPathComponent("site"), package: nil, strict: false, work: root.appendingPathComponent("work")) {
+        looked = true
+        return nil
+    }
+    #expect(outcome.pages > 0 && !looked)
 }
 
 private let hasPagefind = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").contains {

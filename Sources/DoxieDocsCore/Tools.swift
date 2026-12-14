@@ -37,3 +37,19 @@ func docc(path: String?) -> String {
     let docc = swift.resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("docc")
     return isProgram(docc) ? docc.path : "docc"
 }
+
+/// Waits for a process to end.
+///
+/// `Process.waitUntilExit()` notices the end about 70 milliseconds late on macOS, which adds up when a build runs Git once
+/// for each file that it links to.
+package struct ProcessEnd: Sendable {
+    private let ended = DispatchSemaphore(value: 0)
+
+    /// Call this before the process runs.
+    package init(of process: Process) {
+        let ended = ended
+        process.terminationHandler = { _ in ended.signal() }
+    }
+
+    package func wait() { ended.wait() }
+}

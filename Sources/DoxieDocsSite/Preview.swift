@@ -17,14 +17,22 @@ package final class Preview {
     private var compiled: [URL: Snapshot] = [:]
     /// The new site, and the one before, which a browser may still be loading.
     private var sites: [URL] = []
+    private let path: String?
+    /// Whether the user knows that an installed Pagefind would make each build faster.
+    private var toldAboutNpx = false
 
-    /// - Parameter report: Shows a message to the user.
-    package init(configuration: URL, port: UInt16, report: @escaping (String) -> Void) throws {
+    /// - Parameters:
+    ///   - path: The directories to look for Pagefind in, as in the environment variable `PATH`.
+    ///   - report: Shows a message to the user.
+    package init(
+        configuration: URL, port: UInt16, path: String? = ProcessInfo.processInfo.environment["PATH"], report: @escaping (String) -> Void
+    ) throws {
         // The address is of no use without it, whereas a mistake in it can be corrected later.
         guard FileManager.default.fileExists(atPath: configuration.path) else {
             throw DoxieDocsError("there is no \(configuration.path); 'dxd init' creates one")
         }
         self.configuration = configuration
+        self.path = path
         self.report = report
         root = configuration.deletingLastPathComponent()
         server = try PreviewServer(port: port)
@@ -96,7 +104,16 @@ package final class Preview {
 
         let site = work.url.appendingPathComponent("site-\(UUID().uuidString)")
         defer { if sites.last != site { try? FileManager.default.removeItem(at: site) } }
-        let outcome = try builder.write(to: site, package: package, strict: false, work: intermediates)
+        // Pagefind may have been installed or removed since the last build.
+        let outcome = try builder.write(to: site, package: package, strict: false, work: intermediates) {
+            let search = Search(path: path)
+            if search?.throughNpx == true, !toldAboutNpx {
+                toldAboutNpx = true
+                report("the search index comes from Pagefind through 'npx', which takes a second or so to start for each build; "
+                    + "'npm install --global pagefind@\(Search.version)' saves that time")
+            }
+            return search
+        }
         if outcome.pages == 0 { return outcome }
         server.content = .init(site: site, basePath: configuration.basePath, build: site.lastPathComponent)
         sites.append(site)

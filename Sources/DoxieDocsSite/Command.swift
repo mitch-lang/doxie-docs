@@ -28,11 +28,12 @@ private func run<Result>(
     process.currentDirectoryURL = directory
     process.standardOutput = output
     process.standardError = log
+    let end = ProcessEnd(of: process)
     try process.run()
     RunningTool.shared.process = process
     defer { RunningTool.shared.process = nil }
     let result = read()
-    process.waitUntilExit()
+    end.wait()
     if process.terminationStatus != 0 {
         let name = [URL(fileURLWithPath: command[0]).lastPathComponent] + command.dropFirst().prefix { !$0.hasPrefix("-") && !$0.hasPrefix("/") }
         throw DoxieDocsError("'\(name.joined(separator: " "))' failed; see its messages above")
