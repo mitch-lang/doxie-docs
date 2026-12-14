@@ -167,6 +167,8 @@ private func nextChange(_ preview: Preview) throws -> String {
     #expect(try await shows("Third."))
     let third = server.content.build
     #expect(try await get("/%70agefind/pagefind.js", from: server).status == 503)
+    let alias = try #require(PreviewServer.Request("GET /./Pagefind/pagefind.js HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+    #expect(server.response(to: alias).status == "503 Service Unavailable")
     try gate("go")
     try #require(finished(built))
     #expect(server.content.build != third && !server.content.indexing)

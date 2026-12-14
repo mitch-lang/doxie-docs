@@ -208,11 +208,11 @@ extension PreviewServer {
         return response
     }
 
-    /// Whether the request is for a file in `pagefind`, read as `page` reads it.
+    /// Whether the request is for a file in `pagefind`, read as `page` reads it, also where the disk ignores case.
     private static func isInIndex(_ request: Request, _ content: Content) -> Bool {
         guard request.path.hasPrefix(content.basePath) else { return false }
-        let first = request.path.dropFirst(content.basePath.count).split(separator: "/").first
-        return first.map { $0.removingPercentEncoding ?? String($0) } == "pagefind"
+        let names = request.path.dropFirst(content.basePath.count).split(separator: "/").map { $0.removingPercentEncoding ?? String($0) }
+        return names.first { $0 != "." }?.lowercased() == "pagefind"
     }
 
     /// A browser may not try again to load a script that was not there, so a request for a file of the index waits until
@@ -226,8 +226,11 @@ extension PreviewServer {
             Thread.sleep(forTimeInterval: 0.05)
             latest = content
         }
-        if latest.indexing { lock.withLock { if current.site == latest.site { current.gaveUpOnIndex = true } } }
-        return latest
+        // Under one lock, so that the index is either done here, or 'indexed' learns that this request gave up.
+        return lock.withLock {
+            if current.indexing { current.gaveUpOnIndex = true }
+            return current
+        }
     }
 
     /// Pagefind has written the index of `site`. If a request stopped waiting for it, the browser loads the page again.
