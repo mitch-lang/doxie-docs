@@ -11,7 +11,7 @@ struct Search {
 
     /// - Parameters:
     ///   - path: The directories to look in, as in the environment variable `PATH`.
-    ///   - environment: The variables of `dxd`, which Pagefind gets as well, and in which it can find settings.
+    ///   - environment: The variables that Pagefind gets, in which it can find settings.
     /// - Returns: `nil` if neither `pagefind` nor `npx` is installed.
     init?(path: String? = ProcessInfo.processInfo.environment["PATH"], environment: [String: String] = ProcessInfo.processInfo.environment) {
         self.environment = environment
@@ -27,18 +27,25 @@ struct Search {
 
     /// Writes the index where Pagefind puts it, which is the directory `pagefind` of the site unless something tells it
     /// otherwise.
-    func index(_ site: URL, log: FileHandle = .standardError) throws { try run(command + ["--quiet", "--site", "."], in: site, log: log) }
+    func index(_ site: URL, log: FileHandle = .standardError) throws {
+        try run(command + ["--quiet", "--site", "."], in: site, environment: environment, log: log)
+    }
 
-    /// Whether `indexAside` writes the index where `index` does, as nothing can tell Pagefind to write it elsewhere: no
-    /// variable of Pagefind, whose names it reads in any case, no file of settings in the site, and no script or style sheet
-    /// in `/_pagefind/`, for which Pagefind writes the index there as well.
+    /// Whether the pages can be shown while `indexAside` writes the index, which goes where `index` writes it.
+    ///
+    /// Not if something can tell Pagefind to write the index elsewhere: a variable of Pagefind, whose names it reads in any
+    /// case, a file of settings in the site, or a script or style sheet in `/_pagefind/`, for which Pagefind writes the index
+    /// there as well. Nor if a page loads a file of the index as it opens, which would stop the page until the index is there.
     ///
     /// - Parameter resources: The addresses of the scripts and style sheets of the pages.
     func canIndexAside(_ site: URL, resources: Set<String>) -> Bool {
         guard !environment.keys.contains(where: { $0.uppercased().hasPrefix("PAGEFIND_") }) else { return false }
         let files = ["pagefind.json", "pagefind.toml", "pagefind.yaml", "pagefind.yml"]
         guard !files.contains(where: { FileManager.default.fileExists(atPath: site.appendingPathComponent($0).path) }) else { return false }
-        return !resources.contains { $0.contains("_pagefind") }
+        return !resources.contains { address in
+            let path = address.prefix { $0 != "?" && $0 != "#" }.lowercased()
+            return path.split(separator: "/").contains { $0 == "pagefind" || $0.hasPrefix("_pagefind") }
+        }
     }
 
     /// Writes the index to the directory `pagefind` of the site, as `index` does if `canIndexAside` says so.
@@ -52,7 +59,7 @@ struct Search {
         // In the site, so that it is on the same disk and goes away with it.
         let output = site.appendingPathComponent(".pagefind-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: output) }
-        try run(command + ["--quiet", "--site", ".", "--output-path", output.path], in: site, log: log)
+        try run(command + ["--quiet", "--site", ".", "--output-path", output.path], in: site, environment: environment, log: log)
         guard FileManager.default.fileExists(atPath: output.path) else { return false }
         return try move(output, into: site.appendingPathComponent("pagefind"))
     }

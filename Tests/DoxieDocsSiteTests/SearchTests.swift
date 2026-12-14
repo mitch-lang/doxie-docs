@@ -26,6 +26,13 @@ import Testing
     try #require(Search(path: relative)).index(site)
     #expect(try files(in: site).contains("found"))
 
+    // Pagefind gets the variables, and only those.
+    let variables = try tools(["pagefind": #"echo "${PAGEFIND_OUTPUT_SUBDIR-none} ${HOME-none}" > called"#])
+    try #require(Search(path: variables, environment: ["PAGEFIND_OUTPUT_SUBDIR": "search"])).index(site)
+    #expect(try text(site.appendingPathComponent("called")) == "search none\n")
+    try #require(Search(path: variables, environment: ["HOME": "/home"])).indexAside(site)
+    #expect(try text(site.appendingPathComponent("called")) == "none /home\n")
+
     let error = #expect(throws: (any Error).self) { try #require(Search(path: tools(["npx": "exit 1"]))).index(site) }
     #expect("\(try #require(error))" == "'npx' failed; see its messages above")
 }
@@ -35,13 +42,16 @@ import Testing
 @Test func searchIndexAside() throws {
     let site = try directory(["index.html": ""])
     let path = try tools(["pagefind": ""])
-    let resources: Set = ["/pagefind/pagefind-ui.js", "assets/doxiedocs.css"]
+    let resources: Set = ["assets/doxiedocs.css", "assets/custom_pagefind.css", "/pagefind.js"]
     #expect(try #require(Search(path: path, environment: ["PATH": path])).canIndexAside(site, resources: resources))
+    // A file of the index that a page loads as it opens, in any case, or Pagefind's old place for the index.
+    for resource in ["/docs/pagefind/pagefind-ui.css", "PageFind/pagefind-ui.js?v=1", "../_pagefind/pagefind-ui.js", "/_pagefind_old/a.js"] {
+        #expect(try !#require(Search(path: path, environment: ["PATH": path])).canIndexAside(site, resources: [resource]), "\(resource)")
+    }
     // Pagefind reads its variables in any case.
     for name in ["PAGEFIND_OUTPUT_SUBDIR", "PAGEFIND_output_subdir", "pagefind_bundle_dir"] {
         #expect(try !#require(Search(path: path, environment: [name: "search"])).canIndexAside(site, resources: resources))
     }
-    #expect(try !#require(Search(path: path, environment: [:])).canIndexAside(site, resources: ["../_pagefind/pagefind-ui.js"]))
     let settings = try directory(["index.html": "", "pagefind.yml": "output_subdir: search\n"])
     #expect(try !#require(Search(path: path, environment: [:])).canIndexAside(settings, resources: resources))
 

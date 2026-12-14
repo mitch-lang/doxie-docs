@@ -2,28 +2,28 @@ import DoxieDocsCore
 import Foundation
 
 /// Runs a command found in `PATH`. Whatever it prints goes to `log`.
-/// - Parameter environment: Variables to set for the command, in addition to those of this program.
-func run(_ command: [String], in directory: URL, environment: [String: String] = [:], log: FileHandle) throws {
+/// - Parameter environment: The variables of the command, which are those of this program by default.
+func run(_ command: [String], in directory: URL, environment: [String: String]? = nil, log: FileHandle) throws {
     _ = try run(command, in: directory, environment: environment, output: log, log: log) {}
 }
 
 /// Runs a command found in `PATH` and returns what it prints to standard output.
 func output(of command: [String], in directory: URL, log: FileHandle) throws -> String {
     let output = Pipe()
-    return try run(command, in: directory, environment: [:], output: output, log: log) {
+    return try run(command, in: directory, environment: nil, output: output, log: log) {
         String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     }
 }
 
 /// - Parameter read: Runs before waiting for the command to end, which otherwise gets stuck if its output does not fit in the pipe.
 private func run<Result>(
-    _ command: [String], in directory: URL, environment: [String: String], output: Any, log: FileHandle, read: () -> Result
+    _ command: [String], in directory: URL, environment: [String: String]?, output: Any, log: FileHandle, read: () -> Result
 ) throws -> Result {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
     process.arguments = command
-    if !environment.isEmpty {
-        process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
+    if let environment {
+        process.environment = environment
     }
     process.currentDirectoryURL = directory
     process.standardOutput = output

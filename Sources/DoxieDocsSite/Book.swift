@@ -431,7 +431,7 @@ struct Pandoc {
         let directories = [typst.deletingLastPathComponent().path] + [ProcessInfo.processInfo.environment["PATH"]].compactMap { $0 }
         try run(
             options + ["--pdf-engine=typst", "--output=book.pdf"], in: book,
-            environment: ["PATH": directories.joined(separator: ":")], log: log
+            environment: ProcessInfo.processInfo.environment.merging(["PATH": directories.joined(separator: ":")]) { $1 }, log: log
         )
     }
 }

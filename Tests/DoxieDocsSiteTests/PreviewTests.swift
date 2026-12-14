@@ -113,7 +113,7 @@ private func nextChange(_ preview: Preview) throws -> String {
         "doxie.yml": "site_name: A\ntheme:\n  custom_dir: theme\ndocs:\n  - catalog: Guide.docc\n", "Guide.docc/Guide.md": page("First."),
         "theme/pagefind/help.html": "<h1>Help</h1>\n",
     ])
-    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, environment: ["PATH": path]) { _ in }
+    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, environment: ["PATH": path + ":/usr/bin:/bin"]) { _ in }
     let server = preview.server
     server.start()
     /// Builds the site on another thread, like the program does, while the test looks at the server.
@@ -205,7 +205,7 @@ private func nextChange(_ preview: Preview) throws -> String {
         """
     let path = try tools(["pagefind": pagefind])
     let root = try directory(["doxie.yml": "site_name: A\ndocs:\n  - catalog: Guide.docc\n", "Guide.docc/Guide.md": page("First.")])
-    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, environment: ["PATH": path]) { _ in }
+    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, environment: ["PATH": path + ":/usr/bin:/bin"]) { _ in }
     preview.build()
     #expect(preview.server.content.site == nil && preview.server.content.problem != nil)
     preview.build()
@@ -224,7 +224,7 @@ private func nextChange(_ preview: Preview) throws -> String {
     let path = try tools(["pagefind": "for output; do :; done\nmkdir -p \"$output\" && echo index > \"$output/pagefind.js\"\n"])
     let yaml = "site_name: A\ntheme:\n  custom_dir: theme\ndocs:\n  - catalog: Guide.docc\n"
     let root = try directory(["doxie.yml": yaml, "Guide.docc/Guide.md": page("First."), "theme/pagefind/help.html": "<h1>Help</h1>\n"])
-    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, environment: ["PATH": path]) { _ in }
+    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, environment: ["PATH": path + ":/usr/bin:/bin"]) { _ in }
     preview.build()
     let first = try #require(preview.server.content.site)
     #expect(preview.server.content.build == first.lastPathComponent)
