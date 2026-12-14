@@ -230,7 +230,54 @@ import Testing
     try write("", to: URL(fileURLWithPath: real + "/npx/node_modules"))
     try FileManager.default.removeItem(atPath: try #require(fromNpx.path))
     try search.index(site)
-    #expect(try text(log).split(separator: "\n") == ["asked", "copy", "asked", "copy", "asked", "copy", "npx"])
+    // Nothing is made through a link in the place of the directory.
+    let elsewhere = try directory([:])
+    try FileManager.default.removeItem(atPath: real + "/npx")
+    try FileManager.default.createSymbolicLink(atPath: real + "/npx", withDestinationPath: elsewhere.path)
+    try search.index(site)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path) == [])
+    #expect(try text(log).split(separator: "\n") == ["asked", "copy", "asked", "copy", "asked", "copy", "npx", "npx"])
+}
+
+/// The question runs the Node that runs npm, and not a `node` that somebody put in a directory of `PATH`.
+@Test func whichPagefindRunsNpmsNode() throws {
+    let planted = try tools(["node": "echo planted", "pagefind": "true"])
+    let npms = try tools(["node": "echo \"npm's node\""])
+    func ask(node: String?) throws -> (String, Int32) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", Search.whichPagefind]
+        process.environment = ["PATH": planted + ":/usr/bin:/bin"].merging(node.map { ["npm_node_execpath": $0] } ?? [:]) { $1 }
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        try process.run()
+        let answer = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return (String(decoding: answer, as: UTF8.self), process.terminationStatus)
+    }
+    #expect(try ask(node: npms + "/node") == ("\(planted)/pagefind\nnpm's node\n", 0))
+    #expect(try ask(node: "node").1 != 0)
+    #expect(try ask(node: nil).1 != 0)
+}
+
+/// The copy is of the file that was checked, and never of a link that is there by now.
+@Test func pagefindCopy() throws {
+    let files = try directory(["program": "#!/bin/sh\n", "other": "other"])
+    let program = files.appendingPathComponent("program").path
+    let pipe = files.appendingPathComponent("pipe").path
+    #expect(mkfifo(pipe, 0o700) == 0)
+    for path in [program, pipe] { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path) }
+    try FileManager.default.createSymbolicLink(atPath: files.appendingPathComponent("link").path, withDestinationPath: program)
+    let copy = files.appendingPathComponent("copy").path
+    #expect(Search.copy(program, to: copy))
+    #expect(try text(URL(fileURLWithPath: copy)) == "#!/bin/sh\n")
+    #expect(try FileManager.default.attributesOfItem(atPath: copy)[.posixPermissions] as? Int == 0o700)
+    // A link, a file that does not run, a directory, a pipe, and a copy that is there already.
+    for (source, target) in [("link", "a"), ("other", "b"), (".", "c"), ("pipe", "d"), ("program", "copy")] {
+        #expect(!Search.copy(files.appendingPathComponent(source).path, to: files.appendingPathComponent(target).path), "\(source)")
+    }
+    #expect(Set(try FileManager.default.contentsOfDirectory(atPath: files.path)) == ["program", "other", "pipe", "link", "copy"])
+    #expect(try text(URL(fileURLWithPath: copy)) == "#!/bin/sh\n")
 }
 
 /// If neither the question nor 'npx' worked, perhaps for want of a network, 'npx' is asked again at the next build.

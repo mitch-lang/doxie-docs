@@ -57,11 +57,7 @@ struct Search {
     /// The copy is in a directory that only this user can change, and nobody else can replace. Until it is made, it is the
     /// file that `npx` would run.
     private func pagefindFromNpx(log: FileHandle) -> String? {
-        // Made again if somebody removed it. Without npm's project in it, npm could read settings from a directory above.
-        guard let npx, let fromNpx, (try? fromNpx.create()) != nil,
-            // Still where it was made, with nothing on the way that others could replace.
-            Self.safePath(fromNpx.directory.path).map({ Array($0.utf8) }) == Array(fromNpx.directory.path.utf8)
-        else { return nil }
+        guard let npx, let fromNpx, fromNpx.isReady() else { return nil }
         let directory = fromNpx.directory
         if let path = fromNpx.path, FileManager.default.isExecutableFile(atPath: path) { return path }
         guard fromNpx.path != nil || !fromNpx.asked else { return nil }
@@ -79,15 +75,18 @@ struct Search {
         let place = directory.appendingPathComponent(UUID().uuidString)
         guard mkdir(place.path, 0o700) == 0 else { return nil }
         let copy = place.appendingPathComponent(URL(fileURLWithPath: program).lastPathComponent)
-        guard (try? FileManager.default.copyItem(atPath: program, toPath: copy.path)) != nil else { return nil }
+        guard Self.copy(program, to: copy.path) else { return nil }
         fromNpx.path = copy.path
         return copy.path
     }
 
     /// Asks Pagefind's launcher, where `npx` runs it, which program it would run: it depends on settings of npm and on the
     /// processor of Node, which on a Mac with Apple silicon can also be Intel's. Writes where the launcher is, then the program.
+    ///
+    /// It runs the Node that runs npm, as npm puts the `node_modules/.bin` of each directory above in `PATH`, where somebody
+    /// else could put a `node`.
     static let whichPagefind = #"""
-        p=$(command -v pagefind) && echo "$p" && node -e 'import(require("url").pathToFileURL(require("path").join(require("fs").realpathSync(process.argv[1]), "../../resolveBinary.js"))).then(m => console.log(m.resolveBinaryPath(["pagefind_extended", "pagefind"])))' "$p"
+        case "$npm_node_execpath" in /*) ;; *) exit 1;; esac; p=$(command -v pagefind) && echo "$p" && "$npm_node_execpath" -e 'import(require("url").pathToFileURL(require("path").join(require("fs").realpathSync(process.argv[1]), "../../resolveBinary.js"))).then(m => console.log(m.resolveBinaryPath(["pagefind_extended", "pagefind"])))' "$p"
         """#
 
     /// The program that Pagefind's launcher runs, from the answer to ``whichPagefind``: if the launcher is the one of Pagefind
@@ -116,20 +115,42 @@ struct Search {
         return type == .typeRegular && FileManager.default.isExecutableFile(atPath: file) ? file : nil
     }
 
-    /// The real path of `path`, without links, if nobody but this user or the system can change what is there, or replace it
-    /// or a directory above it. Others may write to a directory with the sticky bit, such as `/tmp`, as they cannot replace
-    /// what is in it.
-    static func safePath(_ path: String) -> String? {
-        guard let real = realPath(path) else { return nil }
+    /// Copies the regular file `program` to the new file `copy`, which only this user may run. Not a link that is at `program`
+    /// by now: the file that was opened is the one that is checked and copied. Opening a pipe does not wait for a writer.
+    static func copy(_ program: String, to copy: String) -> Bool {
+        let source = open(program, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard source >= 0 else { return false }
+        let input = FileHandle(fileDescriptor: source, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(source, &info) == 0, info.st_mode & 0o170000 == 0o100000, info.st_mode & 0o111 != 0 else { return false }
+        let target = open(copy, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o700)
+        guard target >= 0 else { return false }
+        let output = FileHandle(fileDescriptor: target, closeOnDealloc: true)
+        do {
+            while let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty { try output.write(contentsOf: chunk) }
+            return true
+        } catch {
+            try? FileManager.default.removeItem(atPath: copy)
+            return false
+        }
+    }
+
+    /// Whether `path` has no links in it, and nobody but this user or the system can change what is there, or replace it or a
+    /// directory above it. Others may write to a directory with the sticky bit, such as `/tmp`, as they cannot replace what is
+    /// in it.
+    ///
+    /// - Parameter isParent: Whether `path` is only for what this user makes in it, which may also have the sticky bit.
+    static func isSafe(_ path: String, isParent: Bool = false) -> Bool {
+        guard let real = realPath(path), real.utf8.elementsEqual(path.utf8) else { return false }
         var path = real
-        var isLast = true
+        var isLast = !isParent
         while true {
             var info = stat()
             guard lstat(path, &info) == 0, info.st_uid == getuid() || info.st_uid == 0,
                 info.st_mode & 0o022 == 0 || (!isLast && info.st_mode & 0o1000 != 0), !mayHaveRulesThatAllow(path)
-            else { return nil }
+            else { return false }
             // Not by characters: a name that starts with an accent would make one of it and the slash before.
-            guard path != "/", let slash = path.unicodeScalars.lastIndex(of: "/") else { return path == "/" ? real : nil }
+            guard path != "/", let slash = path.unicodeScalars.lastIndex(of: "/") else { return path == "/" }
             path = slash == path.startIndex ? "/" : String(path.unicodeScalars[..<slash])
             isLast = false
         }
@@ -184,16 +205,20 @@ final class PagefindFromNpx {
     fileprivate(set) var asked = false
 
     init(directory: URL) throws {
-        try Self.create(directory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(at: directory.appendingPathComponent("node_modules"), withIntermediateDirectories: true)
         guard let path = realPath(directory.path) else { throw DoxieDocsError("cannot find \(directory.path)") }
         self.directory = URL(fileURLWithPath: path)
     }
 
-    /// Creates the directory, unless it is there.
-    func create() throws { try Self.create(directory) }
-
-    private static func create(_ directory: URL) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try FileManager.default.createDirectory(at: directory.appendingPathComponent("node_modules"), withIntermediateDirectories: true)
+    /// Whether the directory is still where it was made, with nothing on the way that others could replace, and npm's project
+    /// in it. Makes them again if somebody removed them, but only in a directory that is checked first, and not through a link.
+    func isReady() -> Bool {
+        let modules = directory.appendingPathComponent("node_modules").path
+        guard Search.isSafe(directory.deletingLastPathComponent().path, isParent: true), mkdir(directory.path, 0o700) == 0 || errno == EEXIST,
+            Search.isSafe(directory.path), mkdir(modules, 0o700) == 0 || errno == EEXIST
+        else { return false }
+        // Without it, npm could read settings from a directory above.
+        return (try? FileManager.default.attributesOfItem(atPath: modules))?[.type] as? FileAttributeType == .typeDirectory
     }
 }
