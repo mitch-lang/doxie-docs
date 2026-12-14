@@ -41,7 +41,7 @@ import Testing
         try #require(Search(path: path, fromNpx: fromNpx)).index(site)
         #expect(try text(site.appendingPathComponent("called")) == command)
         let question = try? text(URL(fileURLWithPath: path).appendingPathComponent("asked"))
-        #expect(question == (asks ? "--yes --loglevel=error --package=pagefind@1.6.0 -c command -v pagefind\n" : nil))
+        #expect(question == (asks ? "--yes --loglevel=error --script-shell=/bin/sh --package=pagefind@1.6.0 -c command -v pagefind\n" : nil))
         // Only for the owner, and a project of its own for npm.
         #expect(try FileManager.default.attributesOfItem(atPath: fromNpx.directory.path)[.posixPermissions] as? Int == 0o700)
         #expect(try FileManager.default.contentsOfDirectory(atPath: fromNpx.directory.path) == ["node_modules"])
@@ -52,13 +52,49 @@ import Testing
 @Test func pagefindThatOnlyRunsThroughNpx() throws {
     let site = try directory(["index.html": ""])
     for (works, runs) in [(true, ["found", "npx", "npx"]), (false, ["found", "npx", "found", "npx"])] {
-        let npx = "case \"$*\" in *' -c '*) echo \"$(dirname \"$0\")/found\";; *) echo npx >> \"$(dirname \"$0\")/runs\"; \(works ? "" : "exit 1");; esac"
-        let path = try tools(["npx": npx, "found": #"echo found >> "$(dirname "$0")/runs"; exit 1"#])
-        let search = try #require(Search(path: path, fromNpx: PagefindFromNpx(directory: directory([:]).appendingPathComponent("npx"))))
+        let log = try directory([:]).appendingPathComponent("runs")
+        let found = try pagefindPackage("echo found >> '\(log.path)'; exit 1")
+        let npx = "case \"$*\" in *' -c '*) echo '\(found)';; *) echo npx >> '\(log.path)'; \(works ? "" : "exit 1");; esac"
+        let search = try #require(Search(path: tools(["npx": npx]), fromNpx: PagefindFromNpx(directory: directory([:]).appendingPathComponent("npx"))))
         for _ in 0..<2 {
             if works { try search.index(site) } else { #expect(throws: (any Error).self) { try search.index(site) } }
         }
-        #expect(try text(URL(fileURLWithPath: path).appendingPathComponent("runs")).split(separator: "\n") == runs.map { Substring($0) })
+        #expect(try text(log).split(separator: "\n") == runs.map { Substring($0) })
+    }
+}
+
+/// What 'npx' names only runs if it is the program of Pagefind 1.6.0, in a package that this user owns and nobody else can
+/// change, before each build. Otherwise the builds go through 'npx'.
+@Test func onlyPagefindFromNpx() throws {
+    let site = try directory(["index.html": ""])
+    let log = try directory([:]).appendingPathComponent("runs")
+    let program = "echo found >> '\(log.path)'"
+    func package(_ change: (URL) throws -> Void) throws -> String {
+        let path = try pagefindPackage(program)
+        try change(URL(fileURLWithPath: path).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("pagefind"))
+        return path
+    }
+    let cases: [(String, [String])] = [
+        (try pagefindPackage(program), ["found", "found"]),
+        (try pagefindPackage(program, version: "1.5.0"), ["npx", "npx"]),
+        (try tools(["pagefind": program]) + "/pagefind", ["npx", "npx"]),
+        (try package { try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: $0.path) }, ["npx", "npx"]),
+        (try package { try write(#"{"name": "other", "version": "1.6.0"}"#, to: $0.appendingPathComponent("package.json")) }, ["npx", "npx"]),
+        // Out of the package, through the link.
+        (try package { _ in }, ["found", "npx"]),
+    ]
+    for (index, (answer, runs)) in cases.enumerated() {
+        try? FileManager.default.removeItem(at: log)
+        let npx = "case \"$*\" in *' -c '*) echo '\(answer)';; *) echo npx >> '\(log.path)';; esac"
+        let search = try #require(Search(path: tools(["npx": npx]), fromNpx: PagefindFromNpx(directory: directory([:]).appendingPathComponent("npx"))))
+        try search.index(site)
+        if index == cases.count - 1 {
+            let link = URL(fileURLWithPath: answer)
+            try FileManager.default.removeItem(at: link)
+            try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: try tools(["other": program]) + "/other")
+        }
+        try search.index(site)
+        #expect(try text(log).split(separator: "\n").map(String.init) == runs, "\(index)")
     }
 }
 

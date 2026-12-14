@@ -172,7 +172,7 @@ private final class CatFile {
         while true {
             if let newline = buffer.firstIndex(of: UInt8(ascii: "\n")) {
                 let line = Data(buffer[..<newline])
-                buffer.removeSubrange(...newline)
+                buffer = Data(buffer[buffer.index(after: newline)...])
                 return line
             }
             try fill()
@@ -182,7 +182,8 @@ private final class CatFile {
     private func bytes(_ count: Int) throws -> Data {
         while buffer.count < count { try fill() }
         let bytes = Data(buffer.prefix(count))
-        buffer.removeFirst(count)
+        // A copy of the rest, as 'removeFirst' would keep all that was read in memory.
+        buffer = Data(buffer.dropFirst(count))
         return bytes
     }
 

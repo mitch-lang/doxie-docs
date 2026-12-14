@@ -97,17 +97,18 @@ private func nextChange(_ preview: Preview) throws -> String {
 /// 'dxd serve' asks 'npx' once where Pagefind is, as starting 'npx' takes a second or so for each build. It asks when the
 /// site is there, in a directory of its own.
 @Test func previewWithPagefindFromNpx() throws {
+    let calls = try directory([:]).appendingPathComponent("calls")
+    let found = try pagefindPackage("echo \"found $*\" >> '\(calls.path)'")
     let npx = """
-        echo "npx $*" >> "$(dirname "$0")/calls"
+        echo "npx $*" >> '\(calls.path)'
         case "$*" in
         *" -c command -v pagefind")
-            echo "in $(ls -ld . | cut -c 1-10) $(ls -A)" >> "$(dirname "$0")/calls"
-            echo; echo "$(dirname "$0")/found" ;;
+            echo "in $(ls -ld . | cut -c 1-10) $(ls -A)" >> '\(calls.path)'
+            echo; echo '\(found)' ;;
         esac
 
         """
-    let path = try tools(["npx": npx, "found": #"echo "found $*" >> "$(dirname "$0")/calls""#])
-    let calls = URL(fileURLWithPath: path).appendingPathComponent("calls")
+    let path = try tools(["npx": npx])
     let root = try directory(["doxie.yml": "site_name: A\ndocs:\n  - catalog: Guide.docc\n"])
     let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, path: path) { _ in }
     preview.build()
@@ -118,11 +119,11 @@ private func nextChange(_ preview: Preview) throws -> String {
         preview.build()
     }
     let lines = try text(calls).split(separator: "\n").map(String.init)
-    let question = ["npx --yes --loglevel=error --package=pagefind@1.6.0 -c command -v pagefind", "in drwx------ node_modules"]
+    let question = ["npx --yes --loglevel=error --script-shell=/bin/sh --package=pagefind@1.6.0 -c command -v pagefind", "in drwx------ node_modules"]
     #expect(lines == question + Array(repeating: "found --quiet --site .", count: 2))
 
     // It asks again if the file is gone, and builds through 'npx' if 'npx' does not tell.
-    try FileManager.default.removeItem(at: URL(fileURLWithPath: path).appendingPathComponent("found"))
+    try FileManager.default.removeItem(at: URL(fileURLWithPath: found))
     for text in ["Third.", "Fourth."] {
         try write(page(text), to: root.appendingPathComponent("Guide.docc/Guide.md"))
         preview.build()

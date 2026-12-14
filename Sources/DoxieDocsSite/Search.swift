@@ -47,13 +47,42 @@ struct Search {
     /// file is gone. If `npx` does not tell, the builds go through it.
     private func pagefindFromNpx(log: FileHandle) -> String? {
         guard let npx, let fromNpx else { return nil }
-        if let path = fromNpx.path, FileManager.default.isExecutableFile(atPath: path) { return path }
+        if let path = fromNpx.path, Self.isPagefind(path) { return path }
         guard fromNpx.path != nil || !fromNpx.asked else { return nil }
         fromNpx.asked = true
-        let question = [npx, "--yes", "--loglevel=error", "--package=pagefind@\(Self.version)", "-c", "command -v pagefind"]
+        // npm puts the 'node_modules/.bin' of each directory above this one in 'PATH', and would look for its shell there too.
+        // Its own directory for Pagefind comes first.
+        let question = [
+            npx, "--yes", "--loglevel=error", "--script-shell=/bin/sh", "--package=pagefind@\(Self.version)", "-c", "command -v pagefind",
+        ]
         let answer = (try? output(of: question, in: fromNpx.directory, log: log))?.split(whereSeparator: \.isNewline).last.map(String.init)
-        fromNpx.path = answer.flatMap { $0.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil }
+        fromNpx.path = answer.flatMap { Self.isPagefind($0) ? $0 : nil }
         return fromNpx.path
+    }
+
+    /// Whether `path` is the program of Pagefind in a package of the right version, as `npx` installs it, which this user owns
+    /// and nobody else can change.
+    static func isPagefind(_ path: String) -> Bool {
+        let link = URL(fileURLWithPath: path)
+        let bin = link.deletingLastPathComponent()
+        let modules = bin.deletingLastPathComponent()
+        guard path.hasPrefix("/"), link.lastPathComponent == "pagefind", bin.lastPathComponent == ".bin",
+            modules.lastPathComponent == "node_modules"
+        else { return false }
+        let package = modules.appendingPathComponent("pagefind").resolvingSymlinksInPath()
+        let manifest = package.appendingPathComponent("package.json")
+        let program = link.resolvingSymlinksInPath()
+        guard program.path.hasPrefix(package.path + "/"), FileManager.default.isExecutableFile(atPath: program.path),
+            [package, manifest, program].allSatisfy(isOwnedByUser),
+            let data = try? Data(contentsOf: manifest),
+            let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return false }
+        return fields["name"] as? String == "pagefind" && fields["version"] as? String == version
+    }
+
+    private static func isOwnedByUser(_ file: URL) -> Bool {
+        var info = stat()
+        return lstat(file.path, &info) == 0 && info.st_uid == getuid() && info.st_mode & 0o002 == 0
     }
 }
 

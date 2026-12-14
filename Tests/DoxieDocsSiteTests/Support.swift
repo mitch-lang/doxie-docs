@@ -23,6 +23,19 @@ func tools(_ scripts: [String: String]) throws -> String {
     return directory.path
 }
 
+/// The program of a Pagefind package, as `npx` installs one, which runs `script`.
+func pagefindPackage(_ script: String, version: String = "1.6.0") throws -> String {
+    let modules = try directory([
+        "node_modules/pagefind/package.json": #"{"name": "pagefind", "version": "\#(version)"}"#,
+        "node_modules/pagefind/lib/bin.sh": "#!/bin/sh\n" + script,
+    ]).appendingPathComponent("node_modules")
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: modules.appendingPathComponent("pagefind/lib/bin.sh").path)
+    try FileManager.default.createDirectory(at: modules.appendingPathComponent(".bin"), withIntermediateDirectories: true)
+    let program = modules.appendingPathComponent(".bin/pagefind")
+    try FileManager.default.createSymbolicLink(atPath: program.path, withDestinationPath: "../pagefind/lib/bin.sh")
+    return program.path
+}
+
 func write(_ text: String, to url: URL) throws {
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data(text.utf8).write(to: url)
