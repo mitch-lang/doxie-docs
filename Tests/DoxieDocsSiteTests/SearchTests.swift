@@ -86,6 +86,16 @@ import Testing
         (try package { try FileManager.default.removeItem(at: $0.appendingPathComponent(platform)) }, nil),
         (try tools(["pagefind": program]) + "/pagefind", nil),
         (try package { try FileManager.default.removeItem(at: $0.appendingPathComponent(".bin/pagefind")) }, nil),
+        // Something else in the place of Pagefind's launcher.
+        (try package {
+            try FileManager.default.removeItem(at: $0.appendingPathComponent(".bin/pagefind"))
+            try write("#!/bin/sh\n", to: $0.appendingPathComponent(".bin/pagefind"))
+        }, nil),
+        (try package {
+            try write("other", to: $0.appendingPathComponent("other/bin.cjs"))
+            try FileManager.default.removeItem(at: $0.appendingPathComponent(".bin/pagefind"))
+            try FileManager.default.createSymbolicLink(atPath: $0.appendingPathComponent(".bin/pagefind").path, withDestinationPath: "../other/bin.cjs")
+        }, nil),
         // The file that a link leads to.
         (try package {
             let link = $0.appendingPathComponent("\(platform)/bin/pagefind_extended")
@@ -126,6 +136,51 @@ import Testing
     for name in ["PAGEFIND_EXTENDED_BINARY_PATH", "PAGEFIND_BINARY_PATH", "npm_config_arch"] {
         #expect(Search.program(of: answer, environment: [name: "x"]) == nil)
     }
+}
+
+/// The copy is only used where nobody else can replace it or a directory above it. Others may write to a directory with the
+/// sticky bit, as they cannot replace what is in it.
+@Test func pagefindFromNpxOnlyWhereSafe() throws {
+    let site = try directory(["index.html": ""])
+    let log = try directory([:]).appendingPathComponent("runs")
+    let answer = try pagefindPackage("echo copy >> '\(log.path)'")
+    let npx = try tools(["npx": "case \"$*\" in *' -c '*) echo '\(answer)';; *) echo npx >> '\(log.path)';; esac"])
+    var cases: [(parent: (URL) throws -> Void, runs: String)] = [
+        ({ _ in }, "copy"),
+        ({ try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: $0.path) }, "npx"),
+        ({ try FileManager.default.setAttributes([.posixPermissions: 0o775], ofItemAtPath: $0.path) }, "npx"),
+        ({ try FileManager.default.setAttributes([.posixPermissions: 0o1777], ofItemAtPath: $0.path) }, "copy"),
+    ]
+    #if os(macOS)
+    // Rules that the mode does not show.
+    cases.append(({ _ = try output(of: ["/bin/chmod", "+a", "everyone allow add_subdirectory,delete_child", $0.path], in: $0, log: .standardError) }, "npx"))
+    cases.append(({ _ = try output(of: ["/bin/chmod", "+a", "everyone deny delete", $0.path], in: $0, log: .standardError) }, "copy"))
+    #endif
+    for (index, (change, runs)) in cases.enumerated() {
+        try? FileManager.default.removeItem(at: log)
+        let parent = try directory([:])
+        let fromNpx = try PagefindFromNpx(directory: parent.appendingPathComponent("npx"))
+        try change(parent)
+        try #require(Search(path: npx, fromNpx: fromNpx, environment: [:])).index(site)
+        #expect(try text(log) == runs + "\n", "\(index)")
+    }
+}
+
+/// If neither the question nor 'npx' worked, perhaps for want of a network, 'npx' is asked again at the next build.
+@Test func pagefindFromNpxAfterAFailure() throws {
+    let site = try directory(["index.html": ""])
+    let log = try directory([:]).appendingPathComponent("runs")
+    let works = log.deletingLastPathComponent().appendingPathComponent("works")
+    let answer = try pagefindPackage("echo copy >> '\(log.path)'")
+    let npx = """
+        [ -f '\(works.path)' ] || { echo failed >> '\(log.path)'; exit 1; }
+        case "$*" in *' -c '*) echo asked >> '\(log.path)'; echo '\(answer)';; *) echo npx >> '\(log.path)';; esac
+        """
+    let search = try #require(Search(path: tools(["npx": npx]), fromNpx: PagefindFromNpx(directory: directory([:]).appendingPathComponent("npx")), environment: [:]))
+    #expect(throws: (any Error).self) { try search.index(site) }
+    try write("", to: works)
+    try search.index(site)
+    #expect(try text(log).split(separator: "\n") == ["failed", "failed", "asked", "copy"])
 }
 
 /// Without search in the settings, nothing looks for Pagefind.

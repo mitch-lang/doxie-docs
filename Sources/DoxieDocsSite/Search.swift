@@ -38,7 +38,15 @@ struct Search {
     /// Writes the index to the directory `pagefind` of the site.
     func index(_ site: URL, log: FileHandle = .standardError) throws {
         let options = ["--quiet", "--site", "."]
-        guard let pagefind = pagefindFromNpx(log: log) else { return try run(command + options, in: site, log: log) }
+        guard let pagefind = pagefindFromNpx(log: log) else {
+            do {
+                return try run(command + options, in: site, log: log)
+            } catch {
+                // 'npx' may not have been able to get Pagefind, as for the question. Then it is asked again next time.
+                if fromNpx?.path == nil { fromNpx?.asked = false }
+                throw error
+            }
+        }
         do {
             try run([pagefind] + options, in: site, log: log)
         } catch {
@@ -52,9 +60,10 @@ struct Search {
     /// A copy of the program that `npx` runs as Pagefind, as `npx` takes a second or so to start each time. `npx` tells once
     /// where it put Pagefind, and again only if the copy is gone. If `npx` does not tell, the builds go through it.
     ///
-    /// The copy is in a directory that only this user can change. Until it is made, it is the file that `npx` would run.
+    /// The copy is in a directory that only this user can change, and nobody else can replace. Until it is made, it is the
+    /// file that `npx` would run.
     private func pagefindFromNpx(log: FileHandle) -> String? {
-        guard let npx, let fromNpx else { return nil }
+        guard let npx, let fromNpx, Self.isSafe(fromNpx.directory.path) else { return nil }
         if let path = fromNpx.path, FileManager.default.isExecutableFile(atPath: path) { return path }
         guard fromNpx.path != nil || !fromNpx.asked else { return nil }
         fromNpx.asked = true
@@ -98,9 +107,11 @@ struct Search {
         let link = URL(fileURLWithPath: path)
         let bin = link.deletingLastPathComponent()
         let modules = bin.deletingLastPathComponent()
-        guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path), link.lastPathComponent == "pagefind",
-            bin.lastPathComponent == ".bin", modules.lastPathComponent == "node_modules",
+        guard path.hasPrefix("/"), link.lastPathComponent == "pagefind", bin.lastPathComponent == ".bin",
+            modules.lastPathComponent == "node_modules",
             isPackage(modules.appendingPathComponent("pagefind"), named: "pagefind"),
+            // Pagefind's own launcher, and not something else that runs in its place.
+            let launcher = realPath(path), launcher == realPath(modules.appendingPathComponent("pagefind/lib/runner/bin.cjs").path),
             let platform = platforms.map({ modules.appendingPathComponent("@pagefind/\($0)") }).first(where: {
                 isPackage($0, named: "@pagefind/\($0.lastPathComponent)")
             }),
@@ -108,12 +119,49 @@ struct Search {
             let program = ["pagefind_extended", "pagefind"].map({ platform.appendingPathComponent("bin/\($0)").path }).first(where: {
                 FileManager.default.fileExists(atPath: $0)
             }),
-            let file = realpath(program, nil)
+            let file = realPath(program)
         else { return nil }
-        defer { free(file) }
-        let path = String(cString: file)
-        let type = (try? FileManager.default.attributesOfItem(atPath: path))?[.type] as? FileAttributeType
-        return type == .typeRegular && FileManager.default.isExecutableFile(atPath: path) ? path : nil
+        let type = (try? FileManager.default.attributesOfItem(atPath: file))?[.type] as? FileAttributeType
+        return type == .typeRegular && FileManager.default.isExecutableFile(atPath: file) ? file : nil
+    }
+
+    private static func realPath(_ path: String) -> String? {
+        guard let resolved = realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
+    /// Whether nobody but this user or the system can change what is at `path`, or replace it or a directory above it. Others
+    /// may write to a directory with the sticky bit, such as `/tmp`, as they cannot replace what is in it.
+    static func isSafe(_ path: String) -> Bool {
+        guard var path = realPath(path) else { return false }
+        var isLast = true
+        while true {
+            var info = stat()
+            guard lstat(path, &info) == 0, info.st_uid == getuid() || info.st_uid == 0,
+                info.st_mode & 0o022 == 0 || (!isLast && info.st_mode & 0o1000 != 0), !hasRulesThatAllow(path)
+            else { return false }
+            guard path != "/", let slash = path.lastIndex(of: "/") else { return path == "/" }
+            path = slash == path.startIndex ? "/" : String(path[..<slash])
+            isLast = false
+        }
+    }
+
+    /// Whether macOS's access rules for `path` allow anybody anything, which its mode does not show. Linux shows its rules in
+    /// the mode.
+    private static func hasRulesThatAllow(_ path: String) -> Bool {
+        #if canImport(Darwin)
+        guard let rules = acl_get_link_np(path, ACL_TYPE_EXTENDED) else { return false }
+        defer { acl_free(UnsafeMutableRawPointer(rules)) }
+        var entry: acl_entry_t?
+        var which = ACL_FIRST_ENTRY.rawValue
+        while acl_get_entry(rules, which, &entry) == 0 {
+            var tag = ACL_UNDEFINED_TAG
+            if acl_get_tag_type(entry, &tag) == 0, tag == ACL_EXTENDED_ALLOW { return true }
+            which = ACL_NEXT_ENTRY.rawValue
+        }
+        #endif
+        return false
     }
 
     /// Whether `directory` holds the package `name` in the version that `dxd` gets.
@@ -135,7 +183,7 @@ final class PagefindFromNpx {
     let directory: URL
     /// The copy of Pagefind.
     fileprivate(set) var path: String?
-    fileprivate var asked = false
+    fileprivate(set) var asked = false
 
     init(directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
