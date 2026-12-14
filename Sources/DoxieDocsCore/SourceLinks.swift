@@ -64,10 +64,12 @@ package final class SourceLinks {
 
     /// The file at `path` in the commit, or `nil` if it has none there.
     private func committed(_ path: String) -> String? {
-        // The commit and not HEAD, which may have moved on since. Git reads one name per line, and drops a carriage return
-        // at its end.
+        // The commit and not HEAD, which may have moved on since.
         let name = "\(commit):\(path)"
-        if !catFileFailed, !path.contains(where: \.isNewline) {
+        // Git reads one name per line, and drops a carriage return at its end. On macOS, Git can also change how a name
+        // in its arguments spells an accent, such as 'e' and an accent for 'é', but it reads names as they are.
+        let decomposed = !path.unicodeScalars.elementsEqual(path.precomposedStringWithCanonicalMapping.unicodeScalars)
+        if !catFileFailed, !path.contains(where: \.isNewline), !decomposed {
             if catFile == nil { catFile = CatFile(in: repository, git: git) }
             if let catFile {
                 do {

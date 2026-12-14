@@ -57,6 +57,15 @@ private func linked(_ paths: [String], in top: URL, _ links: SourceLinks) throws
     #expect(try reads(git).filter { $0 == "--batch" }.count == 1)
 }
 
+/// Git on macOS may store 'é' as one character where the name of the file has 'e' and an accent. It only finds such a
+/// file if the name is in its arguments.
+@Test func namesWithAccents() throws {
+    let (top, git) = try repository(["cafe\u{301}.txt": "a\n", "b.txt": "b\n"])
+    let links = try SourceLinks(root: top, format: "{path}#{first}", git: git.path)
+    #expect(try linked(["cafe\u{301}.txt", "b.txt"], in: top, links) == ["cafe\u{301}.txt", "b.txt"])
+    #expect(try reads(git).filter { $0.hasPrefix("blob ") }.count == 1)
+}
+
 /// Each file gets a Git of its own if one for all of them does not start, or if it stops.
 @Test func gitForEachFileIfOneDoesNotWork() throws {
     for script in [#"case " $* " in *" --batch "*) exit 1;; esac"#, #"case " $* " in *" --batch "*) head -n 1 | git "$@"; exit;; esac"#] {
