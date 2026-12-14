@@ -60,7 +60,10 @@ the previous site in place.
 ## Search
 
 [Pagefind](https://pagefind.app) creates the index when `dxd` builds the site, and the search runs in the browser. If `pagefind`
-is not installed, `dxd` gets version 1.6.0 through `npx`, which comes with [Node.js](https://nodejs.org).
+is not installed, `dxd` gets version 1.6.0 through `npx`, which comes with [Node.js](https://nodejs.org). An installed `pagefind`
+saves the second or so that `npx` takes to start.
+
+`dxd serve` shows the new pages before it indexes them, so after a change the search works again a moment later than the page.
 
 ## Draw diagrams
 

@@ -6,6 +6,8 @@ package final class Preview {
     private let configuration: URL
     private let root: URL
     private let report: (String) -> Void
+    /// Where to look for Pagefind.
+    private let path: String?
     private let work: TemporaryDirectory
     let server: PreviewServer
 
@@ -18,14 +20,19 @@ package final class Preview {
     /// The new site, and the one before, which a browser may still be loading.
     private var sites: [URL] = []
 
-    /// - Parameter report: Shows a message to the user.
-    package init(configuration: URL, port: UInt16, report: @escaping (String) -> Void) throws {
+    /// - Parameters:
+    ///   - path: The directories to look for Pagefind in, as in the environment variable `PATH`.
+    ///   - report: Shows a message to the user.
+    package init(
+        configuration: URL, port: UInt16, path: String? = ProcessInfo.processInfo.environment["PATH"], report: @escaping (String) -> Void
+    ) throws {
         // The address is of no use without it, whereas a mistake in it can be corrected later.
         guard FileManager.default.fileExists(atPath: configuration.path) else {
             throw DoxieDocsError("there is no \(configuration.path); 'dxd init' creates one")
         }
         self.configuration = configuration
         self.report = report
+        self.path = path
         root = configuration.deletingLastPathComponent()
         server = try PreviewServer(port: port)
         work = try TemporaryDirectory()
@@ -96,12 +103,16 @@ package final class Preview {
 
         let site = work.url.appendingPathComponent("site-\(UUID().uuidString)")
         defer { if sites.last != site { try? FileManager.default.removeItem(at: site) } }
-        let outcome = try builder.write(to: site, package: package, strict: false, work: intermediates)
-        if outcome.pages == 0 { return outcome }
-        server.content = .init(site: site, basePath: configuration.basePath, build: site.lastPathComponent)
+        // The browser can load the pages while Pagefind indexes them, which takes longer than a small change does.
+        return try builder.write(to: site, package: package, strict: false, work: intermediates, path: path) { pages in
+            if pages > 0 { show(site, basePath: configuration.basePath) }
+        }
+    }
+
+    private func show(_ site: URL, basePath: String) {
+        server.content = .init(site: site, basePath: basePath, build: site.lastPathComponent)
         sites.append(site)
         if sites.count > 2 { try? FileManager.default.removeItem(at: sites.removeFirst()) }
-        return outcome
     }
 
     private func package(of builder: SiteBuilder) throws -> SwiftPackage? {

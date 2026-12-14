@@ -135,14 +135,20 @@ package struct SiteBuilder {
 
     /// Writes a new site. If the outcome has no pages, the site is not complete.
     ///
-    /// - Parameter work: A directory for intermediate files. A later build that uses it again does not compile the targets again.
-    func write(to site: URL, package: SwiftPackage?, strict: Bool, work: URL) throws -> Outcome {
+    /// - Parameters:
+    ///   - work: A directory for intermediate files. A later build that uses it again does not compile the targets again.
+    ///   - path: The directories to look for Pagefind in, as in the environment variable `PATH`.
+    ///   - written: Gets the number of pages once they are there, before the search index, which takes a moment longer.
+    func write(
+        to site: URL, package: SwiftPackage?, strict: Bool, work: URL, path: String? = ProcessInfo.processInfo.environment["PATH"],
+        written: (_ pages: Int) -> Void = { _ in }
+    ) throws -> Outcome {
         var outcome = Outcome()
         let archives = try build(in: work, package: package, strict: strict, outcome: &outcome)
         if !outcome.errors.isEmpty { return outcome }
 
         try FileManager.default.createDirectory(at: site, withIntermediateDirectories: true)
-        let search = configuration.search ? Search() : nil
+        let search = configuration.search ? Search(path: path) : nil
         if configuration.search, search == nil {
             outcome.warnings.append("the site has no search, which needs 'npx' from Node.js, or 'pagefind'; install one of them, or write 'search: false'")
         }
@@ -150,6 +156,7 @@ package struct SiteBuilder {
         let (pages, warnings, searchLinks) = try website.write(to: site, search: search != nil)
         outcome.warnings += warnings
         if strict, !outcome.warnings.isEmpty { return outcome }
+        written(pages)
         try search?.index(site, log: log)
         outcome.warnings += website.brokenSearchLinks(searchLinks, in: site)
         if strict, !outcome.warnings.isEmpty { return outcome }

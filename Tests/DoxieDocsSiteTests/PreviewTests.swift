@@ -94,6 +94,38 @@ private func nextChange(_ preview: Preview) throws -> String {
     #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("site").path))
 }
 
+/// Pagefind takes longer than a small change, so the browser shows the pages before the search index is there.
+@Test func previewBeforeTheSearchIndex() async throws {
+    let gate = try directory([:])
+    let pagefind = "while [ ! -e '\(gate.path)/go' ]; do sleep 0.05; done\nmkdir -p pagefind && echo > pagefind/pagefind.js\n"
+    let root = try directory(["doxie.yml": "site_name: A\ndocs:\n  - catalog: Guide.docc\n", "Guide.docc/Guide.md": page("First.")])
+    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, path: tools(["pagefind": pagefind])) { _ in }
+    let server = preview.server
+    server.start()
+    let built = DispatchSemaphore(value: 0)
+    nonisolated(unsafe) let building = preview
+    Thread.detachNewThread {
+        building.build()
+        built.signal()
+    }
+    // Pagefind goes on once this file is there.
+    let go = gate.appendingPathComponent("go")
+    defer { try? write("", to: go) }
+    func finished() -> Bool { built.wait(timeout: .now() + 20) == .success }
+
+    var shown = try? await get("/documentation/guide/", from: server)
+    for _ in 0..<400 where shown?.status != 200 {
+        try await Task.sleep(for: .milliseconds(50))
+        shown = try? await get("/documentation/guide/", from: server)
+    }
+    #expect(shown?.text.contains("First.") == true)
+    #expect(try await get("/pagefind/pagefind.js", from: server).status == 404)
+    try write("", to: go)
+    #expect(finished())
+    #expect(try await get("/pagefind/pagefind.js", from: server).status == 200)
+    #expect(server.content.problem == nil)
+}
+
 /// Files that are neither in a catalog nor in a target, and a directory that is missing at first.
 @Test func previewOfFilesElsewhere() throws {
     let yaml = "site_name: A\nsearch: false\ndocs:\n  - catalog: Guide.docc\n"
