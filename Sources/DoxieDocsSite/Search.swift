@@ -57,8 +57,7 @@ struct Search {
     /// The copy is in a directory that only this user can change, and nobody else can replace. Until it is made, it is the
     /// file that `npx` would run.
     private func pagefindFromNpx(log: FileHandle) -> String? {
-        guard let npx, let fromNpx, fromNpx.isReady() else { return nil }
-        let directory = fromNpx.directory
+        guard let npx, let fromNpx, fromNpx.isReady(), let directory = fromNpx.directory else { return nil }
         if let path = fromNpx.path, FileManager.default.isExecutableFile(atPath: path) { return path }
         guard fromNpx.path != nil || !fromNpx.asked else { return nil }
         fromNpx.asked = true
@@ -85,9 +84,10 @@ struct Search {
     ///
     /// npm puts the `node_modules/.bin` of each directory above in `PATH`, where somebody else could put a `node` or a
     /// `pagefind`. So it runs the Node that runs npm, and the launcher in the directory that `npx` installed the package in,
-    /// which npm puts first.
+    /// which npm puts first. Before it loads any of Pagefind's code, that Node checks that the launcher is Pagefind's own,
+    /// in the version that `dxd` gets.
     static let whichPagefind = #"""
-        case "$npm_node_execpath" in /*) ;; *) exit 1;; esac; p="${PATH%%:*}/pagefind"; case "$p" in /*) ;; *) exit 1;; esac; [ -e "$p" ] && echo "$p" && "$npm_node_execpath" -e 'import(require("url").pathToFileURL(require("path").join(require("fs").realpathSync(process.argv[1]), "../../resolveBinary.js"))).then(m => console.log(m.resolveBinaryPath(["pagefind_extended", "pagefind"])))' "$p"
+        case "$npm_node_execpath" in /*) ;; *) exit 1;; esac; p="${PATH%%:*}/pagefind"; case "$p" in /*) ;; *) exit 1;; esac; [ -e "$p" ] && echo "$p" && "$npm_node_execpath" -e 'const fs = require("fs"), path = require("path"); const pagefind = path.join(path.dirname(path.dirname(process.argv[1])), "pagefind"); const manifest = JSON.parse(fs.readFileSync(path.join(pagefind, "package.json"), "utf8")); if (manifest.name !== "pagefind" || manifest.version !== process.argv[2] || fs.realpathSync(process.argv[1]) !== fs.realpathSync(path.join(pagefind, "lib/runner/bin.cjs"))) process.exit(1); import(require("url").pathToFileURL(path.join(pagefind, "lib/resolveBinary.js"))).then(m => console.log(m.resolveBinaryPath(["pagefind_extended", "pagefind"])))' "$p" \#(version)
         """#
 
     /// The program that Pagefind's launcher runs, from the answer to ``whichPagefind``: if the launcher is the one of Pagefind
@@ -203,22 +203,25 @@ final class PagefindFromNpx {
     /// `node_modules`. An empty `node_modules` here makes this the project, so that npm does not read settings that somebody
     /// else put in a directory above, as in `/tmp`.
     ///
-    /// The path that it had when it was made, without links, which nobody else could change since.
-    let directory: URL
+    /// Its path without links: in the real path that the directory above had when this was made, which nobody else could
+    /// change since. `nil` if there was none, and then the builds go through `npx`.
+    let directory: URL?
     /// The copy of Pagefind.
     fileprivate(set) var path: String?
     fileprivate(set) var asked = false
 
-    init(directory: URL) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try FileManager.default.createDirectory(at: directory.appendingPathComponent("node_modules"), withIntermediateDirectories: true)
-        guard let path = realPath(directory.path) else { throw DoxieDocsError("cannot find \(directory.path)") }
-        self.directory = URL(fileURLWithPath: path)
+    /// Makes nothing yet: only builds that go through `npx` need the directory.
+    init(directory: URL) {
+        self.directory = realPath(directory.deletingLastPathComponent().path).map {
+            URL(fileURLWithPath: $0).appendingPathComponent(directory.lastPathComponent)
+        }
     }
 
-    /// Whether the directory is still where it was made, with nothing on the way that others could replace, and npm's project
-    /// in it. Makes them again if somebody removed them, but only in a directory that is checked first, and not through a link.
+    /// Whether the directory is in its place, with nothing on the way that others could replace, and npm's project in it.
+    /// Makes them the first time, and again if somebody removed them, but only in a directory that is checked first, and not
+    /// through a link.
     func isReady() -> Bool {
+        guard let directory else { return false }
         let modules = directory.appendingPathComponent("node_modules").path
         guard Search.isSafe(directory.deletingLastPathComponent().path, isParent: true), mkdir(directory.path, 0o700) == 0 || errno == EEXIST,
             Search.isSafe(directory.path), mkdir(modules, 0o700) == 0 || errno == EEXIST

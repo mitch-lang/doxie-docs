@@ -1,3 +1,4 @@
+import DoxieDocsCore
 @testable import DoxieDocsSite
 import Foundation
 import Testing
@@ -42,9 +43,14 @@ import Testing
         #expect(try text(site.appendingPathComponent("called")) == command)
         let question = try? text(URL(fileURLWithPath: path).appendingPathComponent("asked"))
         #expect(question == (asks && copiesPagefind ? "--yes --loglevel=error --script-shell=/bin/sh --package=pagefind@1.6.0 -c \(Search.whichPagefind)\n" : nil))
-        // Only for the owner, and a project of its own for npm.
-        #expect(try FileManager.default.attributesOfItem(atPath: fromNpx.directory.path)[.posixPermissions] as? Int == 0o700)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: fromNpx.directory.path) == ["node_modules"])
+        // Made only to ask 'npx': only for the owner, and a project of its own for npm.
+        let made = try #require(fromNpx.directory)
+        if asks && copiesPagefind {
+            #expect(try FileManager.default.attributesOfItem(atPath: made.path)[.posixPermissions] as? Int == 0o700)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: made.path) == ["node_modules"])
+        } else {
+            #expect(!FileManager.default.fileExists(atPath: made.path))
+        }
     }
 }
 
@@ -190,7 +196,8 @@ func pagefindFromNpxOnlyWhereSafe() throws {
     for (index, (under, change, runs)) in cases.enumerated() {
         try? FileManager.default.removeItem(at: log)
         let parent = try directory([:])
-        let fromNpx = try PagefindFromNpx(directory: parent.appendingPathComponent(under).appendingPathComponent("npx"))
+        try FileManager.default.createDirectory(at: parent.appendingPathComponent(under), withIntermediateDirectories: true)
+        let fromNpx = PagefindFromNpx(directory: parent.appendingPathComponent(under).appendingPathComponent("npx"))
         try change(parent)
         try #require(Search(path: npx, fromNpx: fromNpx)).index(site)
         #expect(try text(log) == runs + "\n", "\(index)")
@@ -210,7 +217,7 @@ func pagefindFromNpxThroughALink() throws {
     let other = try directory(["npx/pagefind_extended": "other"])
     let link = try directory([:]).appendingPathComponent("link")
     try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: real)
-    let fromNpx = try PagefindFromNpx(directory: link.appendingPathComponent("npx"))
+    let fromNpx = PagefindFromNpx(directory: link.appendingPathComponent("npx"))
     let kept = URL(fileURLWithPath: real + "/npx/pagefind_extended")
     try write("kept", to: kept)
     let search = try #require(Search(path: npx, fromNpx: fromNpx))
@@ -250,17 +257,7 @@ func pagefindFromNpxThroughALink() throws {
     let planted = try tools(["node": "echo planted", "pagefind": "true"])
     let npms = try tools(["node": "echo \"npm's node\""])
     func ask(node: String?, first: String = installed) throws -> (String, Int32) {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", Search.whichPagefind]
-        let path = [first, planted, "/usr/bin", "/bin"].joined(separator: ":")
-        process.environment = ["PATH": path].merging(node.map { ["npm_node_execpath": $0] } ?? [:]) { $1 }
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        try process.run()
-        let answer = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return (String(decoding: answer, as: UTF8.self), process.terminationStatus)
+        try askWhichPagefind(path: [first, planted, "/usr/bin", "/bin"].joined(separator: ":"), node: node)
     }
     #expect(try ask(node: npms + "/node") == ("\(installed)/pagefind\nnpm's node\n", 0))
     // The package has no launcher where 'npx' installed it.
@@ -268,6 +265,61 @@ func pagefindFromNpxThroughALink() throws {
     #expect(try ask(node: "node").1 != 0)
     #expect(try ask(node: nil).1 != 0)
 }
+
+/// The question checks Pagefind's launcher and package with the Node that runs npm, before it loads any of their code.
+@Test(.enabled(if: node != nil, "Node is not installed"))
+func whichPagefindChecksBeforeItLoads() throws {
+    let loaded = try directory([:]).appendingPathComponent("loaded")
+    func ask(_ change: (URL) throws -> Void) throws -> (launcher: String, answer: String, status: Int32) {
+        let launcher = String(try pagefindPackage("").prefix { $0 != "\n" })
+        let modules = URL(fileURLWithPath: launcher).deletingLastPathComponent().deletingLastPathComponent()
+        try write("""
+            import fs from "fs";
+            fs.writeFileSync("\(loaded.path)", "loaded");
+            export function resolveBinaryPath(names) { return "chosen " + names.join(" "); }
+            """, to: modules.appendingPathComponent("pagefind/lib/resolveBinary.js"))
+        try change(modules)
+        let (answer, status) = try askWhichPagefind(path: modules.appendingPathComponent(".bin").path + ":/usr/bin:/bin", node: node)
+        return (launcher, answer, status)
+    }
+    let asked = try ask { _ in }
+    #expect(asked.answer == asked.launcher + "\nchosen pagefind_extended pagefind\n" && asked.status == 0)
+    let changes: [(URL) throws -> Void] = [
+        { try write(#"{"name": "pagefind", "version": "1.5.0", "type": "module"}"#, to: $0.appendingPathComponent("pagefind/package.json")) },
+        { try write(#"{"name": "other", "version": "1.6.0", "type": "module"}"#, to: $0.appendingPathComponent("pagefind/package.json")) },
+        {
+            try FileManager.default.removeItem(at: $0.appendingPathComponent(".bin/pagefind"))
+            try write("#!/bin/sh\n", to: $0.appendingPathComponent(".bin/pagefind"))
+        },
+        {
+            try write("other", to: $0.appendingPathComponent("other/lib/runner/bin.cjs"))
+            try FileManager.default.removeItem(at: $0.appendingPathComponent(".bin/pagefind"))
+            try FileManager.default.createSymbolicLink(atPath: $0.appendingPathComponent(".bin/pagefind").path, withDestinationPath: "../other/lib/runner/bin.cjs")
+        },
+    ]
+    for (index, change) in changes.enumerated() {
+        try? FileManager.default.removeItem(at: loaded)
+        #expect(try ask(change).status != 0, "\(index)")
+        #expect(!FileManager.default.fileExists(atPath: loaded.path), "\(index)")
+    }
+}
+
+/// Runs the question to `npx` with `PATH` and the Node that runs npm.
+private func askWhichPagefind(path: String, node: String?) throws -> (String, Int32) {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = ["-c", Search.whichPagefind]
+    process.environment = ["PATH": path].merging(node.map { ["npm_node_execpath": $0] } ?? [:]) { $1 }
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    process.standardError = FileHandle.nullDevice
+    try process.run()
+    let answer = pipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    return (String(decoding: answer, as: UTF8.self), process.terminationStatus)
+}
+
+private let node = executable("node")?.path
 
 /// The copy is of the file that was checked, and never of a link that is there by now.
 @Test func pagefindCopy() throws {

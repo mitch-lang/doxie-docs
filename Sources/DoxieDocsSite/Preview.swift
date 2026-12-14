@@ -36,7 +36,7 @@ package final class Preview {
         root = configuration.deletingLastPathComponent()
         server = try PreviewServer(port: port)
         work = try TemporaryDirectory()
-        pagefindFromNpx = try PagefindFromNpx(directory: work.url.appendingPathComponent("npx"))
+        pagefindFromNpx = PagefindFromNpx(directory: work.url.appendingPathComponent("npx"))
     }
 
     deinit { work.remove() }
