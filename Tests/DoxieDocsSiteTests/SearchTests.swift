@@ -42,7 +42,7 @@ import Testing
         try #require(Search(path: path, fromNpx: fromNpx)).index(site)
         #expect(try text(site.appendingPathComponent("called")) == command)
         let question = try? text(URL(fileURLWithPath: path).appendingPathComponent("asked"))
-        #expect(question == (asks && copiesPagefind ? "--yes --loglevel=error --script-shell=/bin/sh --package=pagefind@1.6.0 -c \(Search.whichPagefind)\n" : nil))
+        #expect(question == (asks && copiesPagefind ? "--yes --loglevel=error --workspaces=false --script-shell=/bin/sh --package=pagefind@1.6.0 -c \(Search.whichPagefind)\n" : nil))
         // Made only to ask 'npx': only for the owner, and a project of its own for npm.
         let made = try #require(fromNpx.directory)
         if asks && copiesPagefind {
@@ -88,7 +88,8 @@ func pagefindThatOnlyRunsThroughNpx() throws {
 }
 
 /// The builds run a copy of the program that Pagefind 1.6.0's launcher chooses where 'npx' runs it, in a directory of their
-/// own, so that changes to npm's files no longer count. The copy is made again if it is gone. Anything else goes through 'npx'.
+/// own, so that changes to npm's files no longer count. The copy is made again if it is gone or no longer runs, and nothing is
+/// left of the old one. Anything else goes through 'npx'.
 @Test func pagefindFromNpxIsACopy() throws {
     let site = try directory(["index.html": ""])
     let log = try directory([:]).appendingPathComponent("runs")
@@ -181,17 +182,13 @@ func pagefindThatOnlyRunsThroughNpx() throws {
         try search.index(site)
         let copy = fromNpx.path
         #expect(copy.map { URL(fileURLWithPath: $0).lastPathComponent } == copied, "\(answer)")
-        if let copy { try FileManager.default.removeItem(atPath: copy) }
+        if let copy { try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy) }
         try search.index(site)
+        if copy != nil { #expect(try FileManager.default.contentsOfDirectory(atPath: try #require(fromNpx.directory).path).count == 2) }
         let runs = copy.map { ["asked", $0, $0, "asked", "changed"] } ?? (copiesPagefind ? ["asked"] : []) + ["npx", "npx", "npx"]
-        // Foundation starts a program in '/private/var' as one in '/var', which leads there on macOS. The directory of a
-        // copy is still there when the copy is gone.
-        let logged = try text(log).split(separator: "\n").map(String.init).map { line in
-            let file = URL(fileURLWithPath: line)
-            guard line.hasPrefix("/"), let place = realPath(file.deletingLastPathComponent().path) else { return line }
-            return place + "/" + file.lastPathComponent
-        }
-        #expect(logged == runs, "\(answer)")
+        // Foundation starts a program in '/private/var' as one in '/var', which leads there on macOS.
+        func plain(_ line: String) -> String { line.hasPrefix("/private/var/") ? String(line.dropFirst("/private".count)) : line }
+        #expect(try text(log).split(separator: "\n").map { plain(String($0)) } == runs.map(plain), "\(answer)")
     }
 }
 
@@ -271,6 +268,13 @@ func pagefindFromNpxThroughALink() throws {
     try search.index(site)
     #expect(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path) == [])
     #expect(try text(log).split(separator: "\n") == ["asked", "copy", "asked", "copy", "asked", "copy", "npx", "npx"])
+}
+
+/// Where the workflow on GitHub says that the temporary directory is safe for a copy of Pagefind, 'dxd' copies it, so that a
+/// mistake that keeps it from ever copying fails there.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["DOXIEDOCS_PAGEFIND_COPIES"] != nil))
+func copiesPagefindWhereTheWorkflowSays() {
+    #expect(copiesPagefind)
 }
 
 /// The question runs the Node that runs npm, and the launcher in the directory that npm puts first in `PATH`, where `npx`

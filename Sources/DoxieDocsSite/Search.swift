@@ -61,11 +61,14 @@ struct Search {
         if let path = fromNpx.path, FileManager.default.isExecutableFile(atPath: path) { return path }
         guard fromNpx.path != nil || !fromNpx.asked else { return nil }
         fromNpx.asked = true
-        fromNpx.path = nil
+        // Gone, or no longer a program: nothing is left of it.
+        fromNpx.retire()
         // npm puts the 'node_modules/.bin' of each directory above this one in 'PATH', and would look for its shell there too.
-        // Its own directory for Pagefind comes first.
+        // Its own directory for Pagefind comes first. It would also look in the directories above for a workspace, and fail at
+        // a broken one.
         let question = [
-            npx, "--yes", "--loglevel=error", "--script-shell=/bin/sh", "--package=pagefind@\(Self.version)", "-c", Self.whichPagefind,
+            npx, "--yes", "--loglevel=error", "--workspaces=false", "--script-shell=/bin/sh", "--package=pagefind@\(Self.version)",
+            "-c", Self.whichPagefind,
         ]
         guard let answer = try? output(of: question, in: directory, log: log), let program = Self.program(of: answer) else {
             return nil
@@ -228,10 +231,15 @@ final class PagefindFromNpx {
         }
     }
 
-    /// Removes the copy, which does not run here, and makes no more.
-    fileprivate func cannotCopy() {
+    /// Removes the copy, and its directory.
+    fileprivate func retire() {
         if let path { try? FileManager.default.removeItem(at: URL(fileURLWithPath: path).deletingLastPathComponent()) }
         path = nil
+    }
+
+    /// Removes the copy, which does not run here, and makes no more.
+    fileprivate func cannotCopy() {
+        retire()
         copies = false
     }
 

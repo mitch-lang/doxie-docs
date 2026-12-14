@@ -19,9 +19,8 @@ func directory(_ files: [String: String]) throws -> URL {
 }
 
 /// Whether `dxd` copies Pagefind in the temporary directories of this run: not where others could replace a directory above
-/// them, as with some values of `TMPDIR`. They are safe on CI, which then fails if `dxd` never copies it.
+/// them, as with some values of `TMPDIR`. The workflow on GitHub says where they are safe, with `DOXIEDOCS_PAGEFIND_COPIES`.
 let copiesPagefind: Bool = {
-    if ProcessInfo.processInfo.environment["CI"] == "true" { return true }
     guard let root = try? directory([:]), let path = realPath(root.path) else { return false }
     return Search.isSafe(path)
 }()
