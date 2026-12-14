@@ -93,9 +93,10 @@ private func git(_ arguments: [String], in directory: URL) -> String? {
     let output = Pipe()
     process.standardOutput = output
     process.standardError = FileHandle.nullDevice
+    let end = ProcessEnd(of: process)
     guard (try? process.run()) != nil else { return nil }
     let data = output.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
+    end.wait()
     guard process.terminationStatus == 0 else { return nil }
     let text = String(decoding: data, as: UTF8.self)
     return arguments.first != "cat-file" && text.hasSuffix("\n") ? String(text.dropLast()) : text

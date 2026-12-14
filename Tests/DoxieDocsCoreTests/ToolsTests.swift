@@ -29,3 +29,16 @@ import Testing
     let relative = String(repeating: "../", count: FileManager.default.currentDirectoryPath.split(separator: "/").count) + root.path.dropFirst() + "/other"
     #expect(docc(path: relative) == root.appendingPathComponent("other/docc").path)
 }
+
+@Test func waitingForAProcess() throws {
+    let root = try temporaryDirectory([:])
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    // The file is there only at the end, which comes after a moment.
+    process.arguments = ["-c", "sleep 0.2; touch '\(root.path)/done'; exit 3"]
+    let end = ProcessEnd(of: process)
+    try process.run()
+    end.wait()
+    #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("done").path))
+    #expect(process.terminationStatus == 3)
+}
