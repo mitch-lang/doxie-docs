@@ -30,15 +30,15 @@ struct Search {
     func index(_ site: URL, log: FileHandle = .standardError) throws { try run(command + ["--quiet", "--site", "."], in: site, log: log) }
 
     /// Whether `indexAside` writes the index where `index` does, as nothing can tell Pagefind to write it elsewhere: no
-    /// variable of Pagefind, whose names it reads in any case, no file of settings in the site, and no address in
-    /// `/_pagefind/` in a page, for which Pagefind writes the index there as well.
-    func canIndexAside(_ site: URL) -> Bool {
+    /// variable of Pagefind, whose names it reads in any case, no file of settings in the site, and no script or style sheet
+    /// in `/_pagefind/`, for which Pagefind writes the index there as well.
+    ///
+    /// - Parameter resources: The addresses of the scripts and style sheets of the pages.
+    func canIndexAside(_ site: URL, resources: Set<String>) -> Bool {
         guard !environment.keys.contains(where: { $0.uppercased().hasPrefix("PAGEFIND_") }) else { return false }
         let files = ["pagefind.json", "pagefind.toml", "pagefind.yaml", "pagefind.yml"]
         guard !files.contains(where: { FileManager.default.fileExists(atPath: site.appendingPathComponent($0).path) }) else { return false }
-        let old = Data("/_pagefind".utf8)
-        let pages = FileManager.default.enumerator(at: site, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
-        return !pages.contains { $0.pathExtension.lowercased() == "html" && (try? Data(contentsOf: $0))?.range(of: old) != nil }
+        return !resources.contains { $0.contains("_pagefind") }
     }
 
     /// Writes the index to the directory `pagefind` of the site, as `index` does if `canIndexAside` says so.

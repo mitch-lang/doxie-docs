@@ -9,6 +9,8 @@ struct HTMLScanner {
     private(set) var links: [String] = []
     /// The address in the first `<base>`, which the links are relative to.
     private(set) var base: String?
+    /// The addresses of the scripts and of what `<link>` loads, such as style sheets.
+    private(set) var resources: [String] = []
 
     private var rest: ArraySlice<UInt8>
 
@@ -49,6 +51,8 @@ struct HTMLScanner {
             } else if attribute == "href", tag == "a" || tag == "area" || tag == "base" {
                 let url = Self.decode(value).trimmingCharacters(in: .whitespacesAndNewlines)
                 if tag != "base" { links.append(url) } else if base == nil { base = url }
+            } else if attribute == "src" && tag == "script" || attribute == "href" && tag == "link" {
+                resources.append(Self.decode(value).trimmingCharacters(in: .whitespacesAndNewlines))
             }
         }
         // These contain only text, up to their own end.

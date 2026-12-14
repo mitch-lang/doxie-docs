@@ -139,11 +139,11 @@ package struct SiteBuilder {
     ///
     /// - Parameters:
     ///   - work: A directory for intermediate files. A later build that uses it again does not compile the targets again.
-    ///   - path: The directories to look for Pagefind in, as in the environment variable `PATH`.
+    ///   - environment: The variables of `dxd`, with the directories to look for Pagefind in, and settings of Pagefind.
     ///   - written: Gets the number of pages once they are there. That is before the search index, which takes a moment
     ///     longer, if Pagefind can write it to another directory first. Pagefind does so only for this.
     func write(
-        to site: URL, package: SwiftPackage?, strict: Bool, work: URL, path: String? = ProcessInfo.processInfo.environment["PATH"],
+        to site: URL, package: SwiftPackage?, strict: Bool, work: URL, environment: [String: String] = ProcessInfo.processInfo.environment,
         written: ((_ pages: Int) -> Void)? = nil
     ) throws -> Outcome {
         var outcome = Outcome()
@@ -151,15 +151,15 @@ package struct SiteBuilder {
         if !outcome.errors.isEmpty { return outcome }
 
         try FileManager.default.createDirectory(at: site, withIntermediateDirectories: true)
-        let search = configuration.search ? Search(path: path) : nil
+        let search = configuration.search ? Search(path: environment["PATH"], environment: environment) : nil
         if configuration.search, search == nil {
             outcome.warnings.append("the site has no search, which needs 'npx' from Node.js, or 'pagefind'; install one of them, or write 'search: false'")
         }
         let website = try Site(configuration, root: root, archives: archives)
-        let (pages, warnings, searchLinks) = try website.write(to: site, search: search != nil)
+        let (pages, warnings, searchLinks, resources) = try website.write(to: site, search: search != nil)
         outcome.warnings += warnings
         if strict, !outcome.warnings.isEmpty { return outcome }
-        if let written, search?.canIndexAside(site) ?? true {
+        if let written, search?.canIndexAside(site, resources: resources) ?? true {
             written(pages)
             outcome.searchReplacedFiles = try search?.indexAside(site, log: log) ?? false
         } else {

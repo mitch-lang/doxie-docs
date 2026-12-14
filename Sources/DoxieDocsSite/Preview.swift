@@ -7,7 +7,7 @@ package final class Preview {
     private let root: URL
     private let report: (String) -> Void
     /// Where to look for Pagefind.
-    private let path: String?
+    private let environment: [String: String]
     private let work: TemporaryDirectory
     let server: PreviewServer
 
@@ -22,10 +22,11 @@ package final class Preview {
     private var sites: [URL] = []
 
     /// - Parameters:
-    ///   - path: The directories to look for Pagefind in, as in the environment variable `PATH`.
+    ///   - environment: The variables of `dxd`, with the directories to look for Pagefind in, and settings of Pagefind.
     ///   - report: Shows a message to the user.
     package init(
-        configuration: URL, port: UInt16, path: String? = ProcessInfo.processInfo.environment["PATH"], report: @escaping (String) -> Void
+        configuration: URL, port: UInt16, environment: [String: String] = ProcessInfo.processInfo.environment,
+        report: @escaping (String) -> Void
     ) throws {
         // The address is of no use without it, whereas a mistake in it can be corrected later.
         guard FileManager.default.fileExists(atPath: configuration.path) else {
@@ -33,7 +34,7 @@ package final class Preview {
         }
         self.configuration = configuration
         self.report = report
-        self.path = path
+        self.environment = environment
         root = configuration.deletingLastPathComponent()
         server = try PreviewServer(port: port)
         work = try TemporaryDirectory()
@@ -107,7 +108,7 @@ package final class Preview {
         let previous = server.content
         do {
             // The browser can load the pages while Pagefind indexes them, which takes longer than a small change does.
-            let outcome = try builder.write(to: site, package: package, strict: false, work: intermediates, path: path) { pages in
+            let outcome = try builder.write(to: site, package: package, strict: false, work: intermediates, environment: environment) { pages in
                 if pages > 0 { self.show(site, basePath: configuration.basePath) }
             }
             // A browser may have loaded a file of the theme that Pagefind replaced since.

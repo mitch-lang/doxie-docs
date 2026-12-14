@@ -33,39 +33,37 @@ import Testing
 /// Pagefind writes the index to another directory first only for the preview, and only if nothing can tell it to write the
 /// index elsewhere.
 @Test func searchIndexAside() throws {
-    let site = try directory(["index.html": "<script src=\"/pagefind/pagefind.js\"></script>"])
+    let site = try directory(["index.html": ""])
     let path = try tools(["pagefind": ""])
-    #expect(try #require(Search(path: path, environment: ["PATH": path])).canIndexAside(site))
+    let resources: Set = ["/pagefind/pagefind-ui.js", "assets/doxiedocs.css"]
+    #expect(try #require(Search(path: path, environment: ["PATH": path])).canIndexAside(site, resources: resources))
     // Pagefind reads its variables in any case.
     for name in ["PAGEFIND_OUTPUT_SUBDIR", "PAGEFIND_output_subdir", "pagefind_bundle_dir"] {
-        #expect(try !#require(Search(path: path, environment: [name: "search"])).canIndexAside(site))
+        #expect(try !#require(Search(path: path, environment: [name: "search"])).canIndexAside(site, resources: resources))
     }
-    for (name, text) in [("pagefind.yml", "output_subdir: search\n"), ("guide/index.html", "<script src=\"/_pagefind/pagefind.js\"></script>")] {
-        let site = try directory(["index.html": "", name: text])
-        #expect(try !#require(Search(path: path, environment: [:])).canIndexAside(site))
-    }
+    #expect(try !#require(Search(path: path, environment: [:])).canIndexAside(site, resources: ["../_pagefind/pagefind-ui.js"]))
+    let settings = try directory(["index.html": "", "pagefind.yml": "output_subdir: search\n"])
+    #expect(try !#require(Search(path: path, environment: [:])).canIndexAside(settings, resources: resources))
 
-    // Then the pages are there only after the index, as they always are for 'dxd build'.
-    let pagefind = """
-        case "$*" in
-        *--output-path*) for output; do :; done; mkdir -p "$output" && echo > "$output/pagefind.js" ;;
-        *) mkdir -p search && echo > search/pagefind.js && echo "$*" > called ;;
-        esac
-
-        """
-    let page = "# Guide\n\n@Metadata {\n   @TechnologyRoot\n}\n\nFirst.\n"
-    let root = try directory(["Guide.docc/Guide.md": page, "theme/pagefind.yml": "output_subdir: search\n", "work/.keep": ""])
-    let work = root.appendingPathComponent("work")
-    for (theme, written) in [("theme:\n  custom_dir: theme\n", true), ("", false)] {
-        let builder = SiteBuilder(root: root, configuration: try Configuration(yaml: "site_name: A\n\(theme)docs:\n  - catalog: Guide.docc\n"))
-        let site = root.appendingPathComponent("site-\(written)")
+    // Otherwise the pages are there only after the index, as they always are for 'dxd build'.
+    let page = "# Guide\n\n@Metadata {\n   @TechnologyRoot\n}\n\nPagefind 1.0 no longer writes to `/_pagefind/`.\n"
+    let legacy = "<script src=\"/_pagefind/pagefind-ui.js\"></script>\n"
+    for (theme, written, aside) in [
+        (["pagefind.yml": "output_subdir: search\n"], true, false), ([:], false, false), (["old.html": legacy], true, false), ([:], true, true),
+    ] {
+        let files = theme.reduce(into: ["Guide.docc/Guide.md": page, "theme/.keep": "", "work/.keep": ""]) { $0["theme/" + $1.key] = $1.value }
+        let root = try directory(files)
+        let yaml = "site_name: A\ntheme:\n  custom_dir: theme\ndocs:\n  - catalog: Guide.docc\n"
+        let builder = SiteBuilder(root: root, configuration: try Configuration(yaml: yaml))
+        let site = root.appendingPathComponent("site")
+        let environment = ["PATH": try tools(["pagefind": "echo \"$*\" > called\n"])]
         var indexedFirst: Bool?
-        let outcome = try builder.write(to: site, package: nil, strict: false, work: work, path: tools(["pagefind": pagefind]), written: written ? { _ in
-            indexedFirst = FileManager.default.fileExists(atPath: site.appendingPathComponent("search/pagefind.js").path)
+        let outcome = try builder.write(to: site, package: nil, strict: false, work: root.appendingPathComponent("work"), environment: environment, written: written ? { _ in
+            indexedFirst = FileManager.default.fileExists(atPath: site.appendingPathComponent("called").path)
         } : nil)
-        #expect(outcome.errors.isEmpty && indexedFirst == (written ? true : nil))
-        #expect(try text(site.appendingPathComponent("called")) == "--quiet --site .\n")
-        #expect(try !files(in: site).contains("pagefind/pagefind.js"))
+        #expect(outcome.errors.isEmpty && indexedFirst == (written ? !aside : nil), "\(theme) \(written)")
+        let called = try text(site.appendingPathComponent("called"))
+        #expect(aside ? called.hasPrefix("--quiet --site . --output-path ") : called == "--quiet --site .\n", "\(theme) \(written)")
     }
 }
 
