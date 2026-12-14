@@ -101,7 +101,7 @@ private func nextChange(_ preview: Preview) throws -> String {
         echo "npx $*" >> "$(dirname "$0")/calls"
         case "$*" in
         *" -c command -v pagefind")
-            [ "$(cd "$2" && pwd -P)" = "$(pwd -P)" ] && echo "in $2" >> "$(dirname "$0")/calls"
+            echo "in $(ls -ld . | cut -c 1-10) $(ls -A)" >> "$(dirname "$0")/calls"
             echo; echo "$(dirname "$0")/found" ;;
         esac
 
@@ -117,9 +117,9 @@ private func nextChange(_ preview: Preview) throws -> String {
         try write(page(text), to: root.appendingPathComponent("Guide.docc/Guide.md"))
         preview.build()
     }
-    let lines = try text(calls).split(separator: "\n")
-    let prefix = try #require(lines.first?.split(separator: " ").dropFirst(2).first)
-    #expect(lines == ["npx --prefix \(prefix) --yes --loglevel=error --package=pagefind@1.6.0 -c command -v pagefind", "in \(prefix)"] + Array(repeating: "found --quiet --site .", count: 2))
+    let lines = try text(calls).split(separator: "\n").map(String.init)
+    let question = ["npx --yes --loglevel=error --package=pagefind@1.6.0 -c command -v pagefind", "in drwx------ node_modules"]
+    #expect(lines == question + Array(repeating: "found --quiet --site .", count: 2))
 
     // It asks again if the file is gone, and builds through 'npx' if 'npx' does not tell.
     try FileManager.default.removeItem(at: URL(fileURLWithPath: path).appendingPathComponent("found"))
@@ -127,8 +127,8 @@ private func nextChange(_ preview: Preview) throws -> String {
         try write(page(text), to: root.appendingPathComponent("Guide.docc/Guide.md"))
         preview.build()
     }
-    let run = "npx --prefix \(prefix) --yes --loglevel=error pagefind@1.6.0 --quiet --site ."
-    #expect(try Array(text(calls).split(separator: "\n").dropFirst(4)) == [lines[0], lines[1], Substring(run), Substring(run)])
+    let run = "npx --yes --loglevel=error pagefind@1.6.0 --quiet --site ."
+    #expect(try text(calls).split(separator: "\n").dropFirst(4).map(String.init) == question + [run, run])
 }
 
 /// A Pagefind that somebody installs or removes while 'dxd serve' runs counts from the next build.

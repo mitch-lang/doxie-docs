@@ -22,7 +22,7 @@ struct Search {
             command = [pagefind.path]
             npx = nil
         } else if let npx = executable("npx", path: path) {
-            command = [npx.path] + (fromNpx?.options ?? []) + ["--yes", "--loglevel=error", "pagefind@\(Self.version)"]
+            command = [npx.path, "--yes", "--loglevel=error", "pagefind@\(Self.version)"]
             self.npx = npx.path
         } else {
             return nil
@@ -41,7 +41,7 @@ struct Search {
         if let path = fromNpx.path, FileManager.default.isExecutableFile(atPath: path) { return path }
         guard fromNpx.path != nil || !fromNpx.asked else { return nil }
         fromNpx.asked = true
-        let question = [npx] + fromNpx.options + ["--yes", "--loglevel=error", "--package=pagefind@\(Self.version)", "-c", "command -v pagefind"]
+        let question = [npx, "--yes", "--loglevel=error", "--package=pagefind@\(Self.version)", "-c", "command -v pagefind"]
         let answer = (try? output(of: question, in: fromNpx.directory, log: log))?.split(whereSeparator: \.isNewline).last.map(String.init)
         fromNpx.path = answer.flatMap { $0.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil }
         return fromNpx.path
@@ -50,16 +50,18 @@ struct Search {
 
 /// Where `npx` put Pagefind, which `dxd serve` keeps from one build to the next.
 final class PagefindFromNpx {
-    /// A directory of its own for `npx`, so that settings of npm that somebody else wrote in a directory above do not count.
+    /// A directory of its own to ask `npx` in, which only this user can write to.
+    ///
+    /// npm reads the settings of the project that it runs in, which is the first directory upwards with `package.json` or
+    /// `node_modules`. An empty `node_modules` here makes this the project, so that npm does not read settings that somebody
+    /// else put in a directory above, as in `/tmp`.
     let directory: URL
     fileprivate var path: String?
     fileprivate var asked = false
 
     init(directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(at: directory.appendingPathComponent("node_modules"), withIntermediateDirectories: true)
         self.directory = directory
     }
-
-    /// Without it, npm looks for its settings in the directories above the one it runs in.
-    fileprivate var options: [String] { ["--prefix", directory.path] }
 }

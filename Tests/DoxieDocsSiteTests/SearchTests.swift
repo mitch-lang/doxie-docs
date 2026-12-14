@@ -30,18 +30,35 @@ import Testing
 @Test func pagefindFromNpx() throws {
     let site = try directory(["index.html": ""])
     let write = #"echo "$(basename "$0") $*" > called"#
-    let fromNpx = try PagefindFromNpx(directory: directory([:]).appendingPathComponent("npx"))
-    let npx = "npx --prefix \(fromNpx.directory.path) --yes --loglevel=error pagefind@1.6.0 --quiet --site .\n"
-    for (path, command) in [
-        (try tools(["npx": "exit 1", "pagefind": write]), "pagefind --quiet --site .\n"),
-        (try tools(["npx": "case \"$*\" in *' -c '*) echo pagefind;; *) \(write);; esac"]), npx),
-        (try tools(["npx": "case \"$*\" in *' -c '*) exit 1;; *) \(write);; esac"]), npx),
+    let asked = #"echo "$*" > "$(dirname "$0")/asked""#
+    let npx = "npx --yes --loglevel=error pagefind@1.6.0 --quiet --site .\n"
+    for (path, command, asks) in [
+        (try tools(["npx": "exit 1", "pagefind": write]), "pagefind --quiet --site .\n", false),
+        (try tools(["npx": "case \"$*\" in *' -c '*) \(asked); echo pagefind;; *) \(write);; esac"]), npx, true),
+        (try tools(["npx": "case \"$*\" in *' -c '*) \(asked); exit 1;; *) \(write);; esac"]), npx, true),
     ] {
+        let fromNpx = try PagefindFromNpx(directory: directory([:]).appendingPathComponent("npx"))
         try #require(Search(path: path, fromNpx: fromNpx)).index(site)
         #expect(try text(site.appendingPathComponent("called")) == command)
+        let question = try? text(URL(fileURLWithPath: path).appendingPathComponent("asked"))
+        #expect(question == (asks ? "--yes --loglevel=error --package=pagefind@1.6.0 -c command -v pagefind\n" : nil))
+        // Only for the owner, and a project of its own for npm.
+        #expect(try FileManager.default.attributesOfItem(atPath: fromNpx.directory.path)[.posixPermissions] as? Int == 0o700)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fromNpx.directory.path) == ["node_modules"])
     }
-    // Only for the owner, so that nobody else can put settings of npm there.
-    #expect(try FileManager.default.attributesOfItem(atPath: fromNpx.directory.path)[.posixPermissions] as? Int == 0o700)
+}
+
+/// Without search in the settings, nothing looks for Pagefind.
+@Test func noSearchNoPagefind() throws {
+    let page = "# Guide\n\n@Metadata {\n   @TechnologyRoot\n}\n\nFirst.\n"
+    let root = try directory(["Guide.docc/Guide.md": page, "work/.keep": ""])
+    let builder = SiteBuilder(root: root, configuration: try Configuration(yaml: "site_name: A\nsearch: false\ndocs:\n  - catalog: Guide.docc\n"))
+    var looked = false
+    let outcome = try builder.write(to: root.appendingPathComponent("site"), package: nil, strict: false, work: root.appendingPathComponent("work")) {
+        looked = true
+        return nil
+    }
+    #expect(outcome.pages > 0 && !looked)
 }
 
 private let hasPagefind = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").contains {

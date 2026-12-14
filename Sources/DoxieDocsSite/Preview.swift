@@ -105,8 +105,9 @@ package final class Preview {
         let site = work.url.appendingPathComponent("site-\(UUID().uuidString)")
         defer { if sites.last != site { try? FileManager.default.removeItem(at: site) } }
         // Pagefind may have been installed or removed since the last build.
-        let search = Search(path: path, fromNpx: pagefindFromNpx)
-        let outcome = try builder.write(to: site, package: package, strict: false, work: intermediates, search: search)
+        let outcome = try builder.write(to: site, package: package, strict: false, work: intermediates) {
+            Search(path: path, fromNpx: pagefindFromNpx)
+        }
         if outcome.pages == 0 { return outcome }
         server.content = .init(site: site, basePath: configuration.basePath, build: site.lastPathComponent)
         sites.append(site)
