@@ -200,8 +200,13 @@ extension PreviewServer {
         var content = content
         if content.indexing, Self.isInIndex(request, content) {
             content = waitForTheIndex()
-            // Pagefind may be writing the file.
-            if content.indexing { return Response(status: "503 Service Unavailable", headers: ["Retry-After": "1"]) }
+            // Pagefind may be writing the file. A page loads again once the index is there.
+            if content.indexing {
+                let page = "<!DOCTYPE html>\n<meta charset=\"utf-8\">\n<title>dxd</title>\n<body><p>The search index is not ready yet.</p>\n"
+                var response = Self.html(Data(page.utf8), status: "503 Service Unavailable", content)
+                response.headers["Retry-After"] = "1"
+                return response
+            }
         }
         var response = request.path == "/.dxd/status" ? Self.status(content) : Self.page(request, content)
         response.isHead = request.method == "HEAD"
@@ -216,13 +221,16 @@ extension PreviewServer {
         return first == "pagefind" || first.lowercased() == "pagefind" && ignoresCase(site)
     }
 
-    /// Whether the disk finds a file by its name in another case, as the ones of macOS usually do.
-    private static func ignoresCase(_ directory: URL) -> Bool {
-        #if canImport(Darwin)
-        (try? directory.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames) == false
-        #else
-        false
-        #endif
+    /// Whether the disk of the site finds a file by its name in another case, as the ones of macOS usually do.
+    private static func ignoresCase(_ site: URL) -> Bool {
+        let other = site.deletingLastPathComponent().appendingPathComponent(site.lastPathComponent.uppercased())
+        return other != site && FileManager.default.fileExists(atPath: other.path)
+    }
+
+    /// A page with the script that loads it again after a change.
+    private static func html(_ data: Data, status: String = "200 OK", _ content: Content) -> Response {
+        let script = "<script data-build=\"\(content.build)\">\(String(decoding: PackageResources.preview_js, as: UTF8.self))</script>\n"
+        return Response(status: status, headers: ["Content-Type": "text/html; charset=utf-8"], body: .data(data + Data(script.utf8)))
     }
 
     /// A browser may not try again to load a script that was not there, so a request for a file of the index waits until
@@ -262,10 +270,7 @@ extension PreviewServer {
     }
 
     private static func page(_ request: Request, _ content: Content) -> Response {
-        func html(_ data: Data, status: String = "200 OK") -> Response {
-            let script = "<script data-build=\"\(content.build)\">\(String(decoding: PackageResources.preview_js, as: UTF8.self))</script>\n"
-            return Response(status: status, headers: ["Content-Type": "text/html; charset=utf-8"], body: .data(data + Data(script.utf8)))
-        }
+        func html(_ data: Data, status: String = "200 OK") -> Response { Self.html(data, status: status, content) }
         func redirect(to address: String) -> Response { Response(status: "302 Found", headers: ["Location": address]) }
 
         guard let site = content.site else {

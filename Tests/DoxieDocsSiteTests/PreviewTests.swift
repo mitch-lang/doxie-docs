@@ -166,7 +166,8 @@ private func nextChange(_ preview: Preview) throws -> String {
     built = build()
     #expect(try await shows("Third."))
     let third = server.content.build
-    #expect(try await get("/%70agefind/pagefind.js", from: server).status == 503)
+    let notReady = try await get("/%70agefind/pagefind.js", from: server)
+    #expect(notReady.status == 503 && notReady.text.contains("<script data-build=\"\(third)\">"))
     func status(_ path: String) throws -> String {
         server.response(to: try #require(PreviewServer.Request("GET \(path) HTTP/1.1\r\nHost: localhost\r\n\r\n"))).status
     }
