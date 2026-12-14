@@ -94,146 +94,30 @@ private func nextChange(_ preview: Preview) throws -> String {
     #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("site").path))
 }
 
-/// Pagefind takes longer than a small change, so the browser shows the pages before the search index is there.
-@Test func previewBeforeTheSearchIndex() async throws {
-    // This Pagefind waits for a file 'go' next to it, and fails if there is a file 'fail'.
-    let pagefind = """
-        while [ ! -e "$(dirname "$0")/go" ]; do sleep 0.05; done
-        if [ -e "$(dirname "$0")/fail" ]; then exit 1; fi
-        for output; do :; done
-        mkdir -p "$output" && echo > "$output/pagefind.js"
+/// 'dxd serve' asks 'npx' once where Pagefind is, as starting 'npx' takes a second or so for each build.
+@Test func previewWithPagefindFromNpx() throws {
+    let npx = """
+        echo "npx $*" >> "$(dirname "$0")/calls"
+        case "$*" in
+        *" -c command -v pagefind") echo; echo "$(dirname "$0")/found" ;;
+        esac
+
         """
-    let path = try tools(["pagefind": pagefind])
-    func gate(_ name: String, open: Bool = true) throws {
-        let file = URL(fileURLWithPath: path).appendingPathComponent(name)
-        if open { try write("", to: file) } else { try FileManager.default.removeItem(at: file) }
-    }
-    defer { try? gate("go") }
-    let root = try directory([
-        "doxie.yml": "site_name: A\ntheme:\n  custom_dir: theme\ndocs:\n  - catalog: Guide.docc\n", "Guide.docc/Guide.md": page("First."),
-        "theme/pagefind/help.html": "<h1>Help</h1>\n",
-    ])
-    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, environment: ["PATH": path + ":/usr/bin:/bin"]) { _ in }
-    let server = preview.server
-    server.start()
-    /// Builds the site on another thread, like the program does, while the test looks at the server.
-    func build() -> DispatchSemaphore {
-        let built = DispatchSemaphore(value: 0)
-        nonisolated(unsafe) let preview = preview
-        Thread.detachNewThread {
-            preview.build()
-            built.signal()
-        }
-        return built
-    }
-    func finished(_ built: DispatchSemaphore) -> Bool { built.wait(timeout: .now() + 20) == .success }
-    /// Waits for the page to show `text`, but not forever.
-    func shows(_ text: String) async throws -> Bool {
-        for _ in 0..<400 {
-            if let answer = try? await get("/documentation/guide/", from: server), answer.text.contains(text) { return true }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        return false
-    }
-
-    var built = build()
-    #expect(try await shows("First."))
-    // A request for the index waits for it, because a browser may not try again.
-    let index = Task { try await get("/pagefind/pagefind.js", from: server) }
-    for _ in 0..<400 where server.requestsWaitingForTheIndex == 0 { try await Task.sleep(for: .milliseconds(50)) }
-    #expect(server.requestsWaitingForTheIndex == 1)
-    try gate("go")
-    #expect(try await index.value.status == 200)
-    try #require(finished(built))
-    #expect(server.content.problem == nil)
-
-    // If Pagefind fails, the last site that worked stays, with its search.
-    let first = server.content.build
-    try gate("fail")
-    try write(page("Second."), to: root.appendingPathComponent("Guide.docc/Guide.md"))
-    built = build()
-    try #require(finished(built))
-    // The site is the one before, but a browser that loaded files of the new one loads the page again.
-    #expect(server.content.site?.lastPathComponent == first && server.content.build != first)
-    #expect(server.content.problem?.hasSuffix("'pagefind' failed; see its messages above") == true)
-    #expect(try await get("/documentation/guide/", from: server).text.contains("First."))
-    #expect(try await get("/%70agefind/pagefind.js", from: server).status == 200)
-    // A browser may still load the site that failed, so it stays until the next one.
-    let sites = try #require(server.content.site).deletingLastPathComponent()
-    #expect(try FileManager.default.contentsOfDirectory(atPath: sites.path).filter { $0.hasPrefix("site-") }.count == 2)
-
-    // A request that stops waiting for the index makes the page load again once the index is there.
-    try gate("fail", open: false)
-    try gate("go", open: false)
-    server.indexWait = .milliseconds(200)
-    try write(page("Third."), to: root.appendingPathComponent("Guide.docc/Guide.md"))
-    built = build()
-    #expect(try await shows("Third."))
-    let third = server.content.build
-    let notReady = try await get("/%70agefind/pagefind.js", from: server)
-    #expect(notReady.status == 503 && notReady.text.contains("<script data-build=\"\(third)\">"))
-    func response(_ path: String, method: String = "GET") throws -> PreviewServer.Response {
-        server.response(to: try #require(PreviewServer.Request("\(method) \(path) HTTP/1.1\r\nHost: localhost\r\n\r\n")))
-    }
-    #expect(try response("/./pagefind/pagefind.js").status == "503 Service Unavailable")
-    // Another directory, unless the disk ignores case, and files elsewhere do not wait.
-    let site = try #require(server.content.site)
-    let ignoresCase = FileManager.default.fileExists(atPath: site.deletingLastPathComponent().appendingPathComponent(site.lastPathComponent.uppercased()).path)
-    #expect(try response("/Pagefind/pagefind.js").status == (ignoresCase ? "503 Service Unavailable" : "404 Not Found"))
-    #expect(try response("/documentation/missing/").status == "404 Not Found")
-    // At once, as for any address that cannot be a file of the site, and for the theme's files.
-    #expect(try response("/pagefind/../index.html").status == "404 Not Found")
-    #expect(try response("/pagefind/help.html").status == "200 OK")
-    var head = Data()
-    try response("/pagefind/pagefind.js", method: "HEAD").write { head.append(contentsOf: $0); return true }
-    #expect(String(decoding: head, as: UTF8.self).hasPrefix("HTTP/1.1 503") && String(decoding: head, as: UTF8.self).hasSuffix("\r\n\r\n"))
-    try gate("go")
-    try #require(finished(built))
-    #expect(server.content.build != third && !server.content.indexing)
-    #expect(try await get("/pagefind/pagefind.js", from: server).status == 200)
-    #expect(try FileManager.default.contentsOfDirectory(atPath: sites.path).filter { $0.hasPrefix("site-") }.count == 2)
-}
-
-/// Before a site has worked, one that Pagefind failed on is the newest, and stays until two newer ones replace it.
-@Test func previewWhilePagefindFails() throws {
-    // This Pagefind writes down where it runs, and works once there is a file 'works' next to it.
-    let pagefind = """
-        pwd >> "$(dirname "$0")/sites"
-        if [ ! -e "$(dirname "$0")/works" ]; then exit 1; fi
-        for output; do :; done
-        mkdir -p "$output" && echo > "$output/pagefind.js"
-        """
-    let path = try tools(["pagefind": pagefind])
+    let path = try tools(["npx": npx, "found": #"echo "found $*" >> "$(dirname "$0")/calls""#])
+    let calls = URL(fileURLWithPath: path).appendingPathComponent("calls")
     let root = try directory(["doxie.yml": "site_name: A\ndocs:\n  - catalog: Guide.docc\n", "Guide.docc/Guide.md": page("First.")])
-    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, environment: ["PATH": path + ":/usr/bin:/bin"]) { _ in }
+    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, path: path) { _ in }
     preview.build()
-    #expect(preview.server.content.site == nil && preview.server.content.problem != nil)
+    try write(page("Second."), to: root.appendingPathComponent("Guide.docc/Guide.md"))
     preview.build()
-    try write("", to: URL(fileURLWithPath: path).appendingPathComponent("works"))
-    preview.build()
-    #expect(preview.server.content.problem == nil)
+    let question = "npx --yes --loglevel=error --package=pagefind@1.6.0 -c command -v pagefind\n"
+    #expect(try text(calls) == question + "found --quiet --site .\n" + "found --quiet --site .\n")
 
-    let sites = try text(URL(fileURLWithPath: path).appendingPathComponent("sites")).split(separator: "\n").map { URL(fileURLWithPath: String($0)).lastPathComponent }
-    let directory = try #require(preview.server.content.site).deletingLastPathComponent()
-    #expect(sites.count == 3)
-    #expect(Set(try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasPrefix("site-") }) == Set(sites.suffix(2)))
-}
-
-/// A browser may load a file of the theme in 'pagefind' before Pagefind replaces it, so the page loads again after.
-@Test func previewOfAThemeFileThatPagefindReplaces() throws {
-    let path = try tools(["pagefind": "for output; do :; done\nmkdir -p \"$output\" && echo index > \"$output/pagefind.js\"\n"])
-    let yaml = "site_name: A\ntheme:\n  custom_dir: theme\ndocs:\n  - catalog: Guide.docc\n"
-    let root = try directory(["doxie.yml": yaml, "Guide.docc/Guide.md": page("First."), "theme/pagefind/help.html": "<h1>Help</h1>\n"])
-    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, environment: ["PATH": path + ":/usr/bin:/bin"]) { _ in }
+    // Unless 'npx' has removed it since.
+    try FileManager.default.removeItem(at: URL(fileURLWithPath: path).appendingPathComponent("found"))
+    try write(page("Third."), to: root.appendingPathComponent("Guide.docc/Guide.md"))
     preview.build()
-    let first = try #require(preview.server.content.site)
-    #expect(preview.server.content.build == first.lastPathComponent)
-
-    try write("the theme's copy\n", to: root.appendingPathComponent("theme/pagefind/pagefind.js"))
-    preview.build()
-    let second = try #require(preview.server.content.site)
-    #expect(second != first && preview.server.content.build != second.lastPathComponent)
-    #expect(try text(second.appendingPathComponent("pagefind/pagefind.js")) == "index\n")
+    #expect(try text(calls).hasSuffix("found --quiet --site .\nnpx --yes --loglevel=error pagefind@1.6.0 --quiet --site .\n"))
 }
 
 /// Files that are neither in a catalog nor in a target, and a directory that is missing at first.

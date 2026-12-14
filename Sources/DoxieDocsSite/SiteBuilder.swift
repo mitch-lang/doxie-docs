@@ -32,8 +32,6 @@ package struct SiteBuilder {
         /// Problems in articles that make the result wrong. There is no new site in this case.
         package var errors: [String] = []
         package var warnings: [String] = []
-        /// Whether a file of the search index replaced one that the site had before, such as one of the theme.
-        package var searchReplacedFiles = false
     }
 
     /// Replaces the site in `output`. If anything fails, the previous site stays as it is.
@@ -139,33 +137,22 @@ package struct SiteBuilder {
     ///
     /// - Parameters:
     ///   - work: A directory for intermediate files. A later build that uses it again does not compile the targets again.
-    ///   - environment: The variables of `dxd`, with the directories to look for Pagefind in, and settings of Pagefind.
-    ///   - written: Gets the number of pages once they are there. That is before the search index, which takes a moment
-    ///     longer, if Pagefind can write it to another directory first. Pagefind does so only for this.
-    func write(
-        to site: URL, package: SwiftPackage?, strict: Bool, work: URL, environment: [String: String] = ProcessInfo.processInfo.environment,
-        written: ((_ pages: Int) -> Void)? = nil
-    ) throws -> Outcome {
+    ///   - search: What writes the search index, if the settings ask for one.
+    func write(to site: URL, package: SwiftPackage?, strict: Bool, work: URL, search: Search? = Search()) throws -> Outcome {
         var outcome = Outcome()
         let archives = try build(in: work, package: package, strict: strict, outcome: &outcome)
         if !outcome.errors.isEmpty { return outcome }
 
         try FileManager.default.createDirectory(at: site, withIntermediateDirectories: true)
-        let search = configuration.search ? Search(path: environment["PATH"], environment: environment) : nil
+        let search = configuration.search ? search : nil
         if configuration.search, search == nil {
             outcome.warnings.append("the site has no search, which needs 'npx' from Node.js, or 'pagefind'; install one of them, or write 'search: false'")
         }
         let website = try Site(configuration, root: root, archives: archives)
-        let (pages, warnings, searchLinks, resources) = try website.write(to: site, search: search != nil)
+        let (pages, warnings, searchLinks) = try website.write(to: site, search: search != nil)
         outcome.warnings += warnings
         if strict, !outcome.warnings.isEmpty { return outcome }
-        if let written, search?.canIndexAside(site, resources: resources) ?? true {
-            written(pages)
-            outcome.searchReplacedFiles = try search?.indexAside(site, log: log) ?? false
-        } else {
-            try search?.index(site, log: log)
-            written?(pages)
-        }
+        try search?.index(site, log: log)
         outcome.warnings += website.brokenSearchLinks(searchLinks, in: site)
         if strict, !outcome.warnings.isEmpty { return outcome }
         outcome.pages = pages

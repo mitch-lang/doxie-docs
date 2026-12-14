@@ -6,8 +6,6 @@ package final class Preview {
     private let configuration: URL
     private let root: URL
     private let report: (String) -> Void
-    /// Where to look for Pagefind.
-    private let environment: [String: String]
     private let work: TemporaryDirectory
     let server: PreviewServer
 
@@ -17,24 +15,25 @@ package final class Preview {
     private var names: Snapshot?
     /// The state of the code that the compiled symbols are from.
     private var compiled: [URL: Snapshot] = [:]
-    /// The new site, and the one before, which a browser may still be loading. One that failed after the browser got it goes
-    /// before the site that worked, so that the next new site replaces it.
+    /// The new site, and the one before, which a browser may still be loading.
     private var sites: [URL] = []
+    private let path: String?
+    /// Pagefind, found once for all builds.
+    private lazy var search = Search(path: path)?.withoutNpx()
 
     /// - Parameters:
-    ///   - environment: The variables of `dxd`, with the directories to look for Pagefind in, and settings of Pagefind.
+    ///   - path: The directories to look for Pagefind in, as in the environment variable `PATH`.
     ///   - report: Shows a message to the user.
     package init(
-        configuration: URL, port: UInt16, environment: [String: String] = ProcessInfo.processInfo.environment,
-        report: @escaping (String) -> Void
+        configuration: URL, port: UInt16, path: String? = ProcessInfo.processInfo.environment["PATH"], report: @escaping (String) -> Void
     ) throws {
         // The address is of no use without it, whereas a mistake in it can be corrected later.
         guard FileManager.default.fileExists(atPath: configuration.path) else {
             throw DoxieDocsError("there is no \(configuration.path); 'dxd init' creates one")
         }
         self.configuration = configuration
+        self.path = path
         self.report = report
-        self.environment = environment
         root = configuration.deletingLastPathComponent()
         server = try PreviewServer(port: port)
         work = try TemporaryDirectory()
@@ -104,36 +103,13 @@ package final class Preview {
         try FileManager.default.createDirectory(at: intermediates, withIntermediateDirectories: true)
 
         let site = work.url.appendingPathComponent("site-\(UUID().uuidString)")
-        defer { if !sites.contains(site) { try? FileManager.default.removeItem(at: site) } }
-        let previous = server.content
-        do {
-            // The browser can load the pages while Pagefind indexes them, which takes longer than a small change does.
-            let outcome = try builder.write(to: site, package: package, strict: false, work: intermediates, environment: environment) { pages in
-                if pages > 0 { self.show(site, basePath: configuration.basePath) }
-            }
-            // A browser may have loaded a file of the theme that Pagefind replaced since.
-            server.indexed(site, replacedFiles: outcome.searchReplacedFiles)
-            return outcome
-        } catch {
-            // As after any build that fails, the last site that worked stays, with its search. A browser may have loaded some
-            // of the new site's files, so it loads the page again.
-            if sites.last == site {
-                if previous.site != nil {
-                    sites.removeLast()
-                    sites.insert(site, at: 0)
-                }
-                var restored = previous
-                restored.build = "again-\(UUID().uuidString)"
-                server.content = restored
-            }
-            throw error
-        }
-    }
-
-    private func show(_ site: URL, basePath: String) {
-        server.content = .init(site: site, basePath: basePath, build: site.lastPathComponent, indexing: true)
+        defer { if sites.last != site { try? FileManager.default.removeItem(at: site) } }
+        let outcome = try builder.write(to: site, package: package, strict: false, work: intermediates, search: configuration.search ? search : nil)
+        if outcome.pages == 0 { return outcome }
+        server.content = .init(site: site, basePath: configuration.basePath, build: site.lastPathComponent)
         sites.append(site)
         if sites.count > 2 { try? FileManager.default.removeItem(at: sites.removeFirst()) }
+        return outcome
     }
 
     private func package(of builder: SiteBuilder) throws -> SwiftPackage? {

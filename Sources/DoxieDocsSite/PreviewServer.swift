@@ -14,17 +14,7 @@ final class PreviewServer: @unchecked Sendable {
         var build = ""
         /// Why there is no newer site.
         var problem: String?
-        /// Whether Pagefind is still writing the search index of `site`.
-        var indexing = false
-        /// Whether a request for a file of the index stopped waiting before Pagefind was done.
-        var gaveUpOnIndex = false
     }
-
-    /// How long a request for a file of the search index waits for Pagefind. Set it before `start()`.
-    var indexWait: Duration = .seconds(60)
-    /// How many requests wait for the index now.
-    private var waiting = 0
-    var requestsWaitingForTheIndex: Int { lock.withLock { waiting } }
 
     let port: UInt16
     private let listener: Int32
@@ -197,78 +187,10 @@ extension PreviewServer {
         guard ["127.0.0.1", "localhost"].contains(host) else { return Response(status: "403 Forbidden") }
         guard ["GET", "HEAD"].contains(request.method) else { return Response(status: "405 Method Not Allowed", headers: ["Allow": "GET, HEAD"]) }
 
-        var response = request.path == "/.dxd/status" ? Self.status(content) : pageAfterTheIndex(request)
+        let content = content
+        var response = request.path == "/.dxd/status" ? Self.status(content) : Self.page(request, content)
         response.isHead = request.method == "HEAD"
         return response
-    }
-
-    /// The page. While Pagefind works, a file in `pagefind` that is not there yet can be one of the index, so the request waits
-    /// for it.
-    private func pageAfterTheIndex(_ request: Request) -> Response {
-        let content = content
-        let response = Self.page(request, content)
-        guard content.indexing, response.status == "404 Not Found", Self.isInIndex(request, content) else { return response }
-        let latest = waitForTheIndex()
-        guard latest.indexing else { return Self.page(request, latest) }
-        // A page loads again once the index is there.
-        let page = "<!DOCTYPE html>\n<meta charset=\"utf-8\">\n<title>dxd</title>\n<body><p>The search index is not ready yet.</p>\n"
-        var notReady = Self.html(Data(page.utf8), status: "503 Service Unavailable", latest)
-        notReady.headers["Retry-After"] = "1"
-        return notReady
-    }
-
-    /// Whether the address can name a file in `pagefind`, the only directory that Pagefind writes to, read as `page` reads it.
-    private static func isInIndex(_ request: Request, _ content: Content) -> Bool {
-        guard let site = content.site, let first = names(in: request, below: content.basePath)?.first(where: { $0 != "." }) else { return false }
-        return first == "pagefind" || first.lowercased() == "pagefind" && ignoresCase(site)
-    }
-
-    /// Whether the disk of the site finds a file by its name in another case, as the ones of macOS usually do.
-    private static func ignoresCase(_ site: URL) -> Bool {
-        let other = site.deletingLastPathComponent().appendingPathComponent(site.lastPathComponent.uppercased())
-        return other != site && FileManager.default.fileExists(atPath: other.path)
-    }
-
-    /// The directories and the file that the address names below the top of the site, or `nil` if it cannot be a file there.
-    private static func names(in request: Request, below basePath: String) -> [String]? {
-        guard request.path.hasPrefix(basePath) else { return nil }
-        let names = request.path.dropFirst(basePath.count).split(separator: "/").map { $0.removingPercentEncoding ?? String($0) }
-        return names.contains(where: { $0 == ".." || $0.contains("/") || $0.contains("\0") }) ? nil : names
-    }
-
-    /// A page with the script that loads it again after a change.
-    private static func html(_ data: Data, status: String = "200 OK", _ content: Content) -> Response {
-        let script = "<script data-build=\"\(content.build)\">\(String(decoding: PackageResources.preview_js, as: UTF8.self))</script>\n"
-        return Response(status: status, headers: ["Content-Type": "text/html; charset=utf-8"], body: .data(data + Data(script.utf8)))
-    }
-
-    /// A browser may not try again to load a script that was not there, so a request waits until Pagefind is done. If that
-    /// takes too long, the page loads again once the index is there.
-    private func waitForTheIndex() -> Content {
-        lock.withLock { waiting += 1 }
-        defer { lock.withLock { waiting -= 1 } }
-        let deadline = ContinuousClock.now + indexWait
-        var latest = content
-        while latest.indexing, ContinuousClock.now < deadline {
-            Thread.sleep(forTimeInterval: 0.05)
-            latest = content
-        }
-        // Under one lock, so that the index is either done here, or 'indexed' learns that this request gave up.
-        return lock.withLock {
-            if current.indexing { current.gaveUpOnIndex = true }
-            return current
-        }
-    }
-
-    /// Pagefind has written the index of `site`. If a request stopped waiting for it, or Pagefind replaced a file that the
-    /// browser may have loaded, the browser loads the page again.
-    func indexed(_ site: URL, replacedFiles: Bool = false) {
-        lock.withLock {
-            guard current.site == site else { return }
-            current.indexing = false
-            if current.gaveUpOnIndex || replacedFiles { current.build += "-indexed" }
-            current.gaveUpOnIndex = false
-        }
     }
 
     private static func status(_ content: Content) -> Response {
@@ -280,7 +202,10 @@ extension PreviewServer {
     }
 
     private static func page(_ request: Request, _ content: Content) -> Response {
-        func html(_ data: Data, status: String = "200 OK") -> Response { Self.html(data, status: status, content) }
+        func html(_ data: Data, status: String = "200 OK") -> Response {
+            let script = "<script data-build=\"\(content.build)\">\(String(decoding: PackageResources.preview_js, as: UTF8.self))</script>\n"
+            return Response(status: status, headers: ["Content-Type": "text/html; charset=utf-8"], body: .data(data + Data(script.utf8)))
+        }
         func redirect(to address: String) -> Response { Response(status: "302 Found", headers: ["Location": address]) }
 
         guard let site = content.site else {
@@ -295,7 +220,8 @@ extension PreviewServer {
             html((try? Data(contentsOf: site.appendingPathComponent("404.html"))) ?? Data("Not found".utf8), status: "404 Not Found")
         }
 
-        guard let names = names(in: request, below: content.basePath) else { return notFound() }
+        let names = request.path.dropFirst(content.basePath.count).split(separator: "/").map { $0.removingPercentEncoding ?? String($0) }
+        if names.contains(where: { $0 == ".." || $0.contains("/") || $0.contains("\0") }) { return notFound() }
         var file = names.reduce(site) { $0.appendingPathComponent($1) }
         if isDirectory(file) {
             // Otherwise, the links on the page would lead elsewhere.
