@@ -12,6 +12,8 @@ private let temporary: URL = {
 func directory(_ files: [String: String]) throws -> URL {
     let root = temporary.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    // Only this user may change them, whatever the umask, as 'dxd' checks that for its copy of Pagefind.
+    for directory in [temporary, root] { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path) }
     for (path, text) in files { try write(text, to: root.appendingPathComponent(path)) }
     return root
 }

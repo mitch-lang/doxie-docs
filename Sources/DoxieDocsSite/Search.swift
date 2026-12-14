@@ -63,8 +63,15 @@ struct Search {
     /// The copy is in a directory that only this user can change, and nobody else can replace. Until it is made, it is the
     /// file that `npx` would run.
     private func pagefindFromNpx(log: FileHandle) -> String? {
-        guard let npx, let fromNpx, Self.isSafe(fromNpx.directory.path) else { return nil }
-        if let path = fromNpx.path, FileManager.default.isExecutableFile(atPath: path) { return path }
+        guard let npx, let fromNpx else { return nil }
+        // Again, if somebody removed it.
+        try? fromNpx.create()
+        // The path that was checked, and not one that leads there now.
+        guard let path = Self.safePath(fromNpx.directory.path) else { return nil }
+        let directory = URL(fileURLWithPath: path)
+        if let path = fromNpx.path, path.hasPrefix(directory.path + "/"), FileManager.default.isExecutableFile(atPath: path) {
+            return path
+        }
         guard fromNpx.path != nil || !fromNpx.asked else { return nil }
         fromNpx.asked = true
         fromNpx.path = nil
@@ -73,9 +80,9 @@ struct Search {
         let question = [
             npx, "--yes", "--loglevel=error", "--script-shell=/bin/sh", "--package=pagefind@\(Self.version)", "-c", "command -v pagefind",
         ]
-        let answer = (try? output(of: question, in: fromNpx.directory, log: log))?.split(whereSeparator: \.isNewline).last.map(String.init)
+        let answer = (try? output(of: question, in: directory, log: log))?.split(whereSeparator: \.isNewline).last.map(String.init)
         guard let program = answer.flatMap({ Self.program(of: $0, environment: environment) }) else { return nil }
-        let copy = fromNpx.directory.appendingPathComponent(URL(fileURLWithPath: program).lastPathComponent)
+        let copy = directory.appendingPathComponent(URL(fileURLWithPath: program).lastPathComponent)
         try? FileManager.default.removeItem(at: copy)
         guard (try? FileManager.default.copyItem(atPath: program, toPath: copy.path)) != nil else { return nil }
         fromNpx.path = copy.path
@@ -131,27 +138,30 @@ struct Search {
         return String(cString: resolved)
     }
 
-    /// Whether nobody but this user or the system can change what is at `path`, or replace it or a directory above it. Others
-    /// may write to a directory with the sticky bit, such as `/tmp`, as they cannot replace what is in it.
-    static func isSafe(_ path: String) -> Bool {
-        guard var path = realPath(path) else { return false }
+    /// The real path of `path`, without links, if nobody but this user or the system can change what is there, or replace it
+    /// or a directory above it. Others may write to a directory with the sticky bit, such as `/tmp`, as they cannot replace
+    /// what is in it.
+    static func safePath(_ path: String) -> String? {
+        guard let real = realPath(path) else { return nil }
+        var path = real
         var isLast = true
         while true {
             var info = stat()
             guard lstat(path, &info) == 0, info.st_uid == getuid() || info.st_uid == 0,
-                info.st_mode & 0o022 == 0 || (!isLast && info.st_mode & 0o1000 != 0), !hasRulesThatAllow(path)
-            else { return false }
-            guard path != "/", let slash = path.lastIndex(of: "/") else { return path == "/" }
+                info.st_mode & 0o022 == 0 || (!isLast && info.st_mode & 0o1000 != 0), !mayHaveRulesThatAllow(path)
+            else { return nil }
+            guard path != "/", let slash = path.lastIndex(of: "/") else { return path == "/" ? real : nil }
             path = slash == path.startIndex ? "/" : String(path[..<slash])
             isLast = false
         }
     }
 
-    /// Whether macOS's access rules for `path` allow anybody anything, which its mode does not show. Linux shows its rules in
-    /// the mode.
-    private static func hasRulesThatAllow(_ path: String) -> Bool {
+    /// Whether macOS's access rules for `path` allow anybody anything, which its mode does not show, or cannot be read. Linux
+    /// shows its rules in the mode.
+    private static func mayHaveRulesThatAllow(_ path: String) -> Bool {
         #if canImport(Darwin)
-        guard let rules = acl_get_link_np(path, ACL_TYPE_EXTENDED) else { return false }
+        // Only 'ENOENT' says that there are none.
+        guard let rules = acl_get_link_np(path, ACL_TYPE_EXTENDED) else { return errno != ENOENT }
         defer { acl_free(UnsafeMutableRawPointer(rules)) }
         var entry: acl_entry_t?
         var which = ACL_FIRST_ENTRY.rawValue
@@ -186,8 +196,13 @@ final class PagefindFromNpx {
     fileprivate(set) var asked = false
 
     init(directory: URL) throws {
+        self.directory = directory
+        try create()
+    }
+
+    /// Creates the directory, unless it is there.
+    func create() throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try FileManager.default.createDirectory(at: directory.appendingPathComponent("node_modules"), withIntermediateDirectories: true)
-        self.directory = directory
     }
 }

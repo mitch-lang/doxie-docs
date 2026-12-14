@@ -125,7 +125,9 @@ import Testing
         try search.index(site)
         try? FileManager.default.removeItem(at: fromNpx.directory.appendingPathComponent(copied ?? "none"))
         try search.index(site)
-        let copy = fromNpx.directory.appendingPathComponent(copied ?? "none").path
+        // Where the checked path leads.
+        let real = try #require(realpath(fromNpx.directory.path, nil).map { String(cString: $0) })
+        let copy = real + "/" + (copied ?? "none")
         let runs = copied == nil ? ["asked", "npx", "npx", "npx"] : ["asked", copy, copy, "asked", "changed"]
         #expect(try text(log).split(separator: "\n").map(String.init) == runs, "\(answer)")
     }
@@ -164,6 +166,26 @@ import Testing
         try #require(Search(path: npx, fromNpx: fromNpx, environment: [:])).index(site)
         #expect(try text(log) == runs + "\n", "\(index)")
     }
+}
+
+/// The copy is made where the checked path leads, and not through a link that somebody could change. Its directory is made
+/// again if somebody removes it.
+@Test func pagefindFromNpxThroughALink() throws {
+    let site = try directory(["index.html": ""])
+    let log = try directory([:]).appendingPathComponent("runs")
+    let answer = try pagefindPackage("echo copy >> '\(log.path)'")
+    let npx = try tools(["npx": "case \"$*\" in *' -c '*) echo asked >> '\(log.path)'; echo '\(answer)';; *) echo npx >> '\(log.path)';; esac"])
+    let real = try directory([:])
+    let links = try directory([:])
+    try FileManager.default.createSymbolicLink(atPath: links.appendingPathComponent("link").path, withDestinationPath: real.path)
+    let fromNpx = try PagefindFromNpx(directory: links.appendingPathComponent("link/npx"))
+    let search = try #require(Search(path: npx, fromNpx: fromNpx, environment: [:]))
+    try search.index(site)
+    let copy = try #require(fromNpx.path)
+    #expect(copy.hasPrefix(try #require(realpath(real.path, nil).map { String(cString: $0) }) + "/npx/"))
+    try FileManager.default.removeItem(at: real.appendingPathComponent("npx"))
+    try search.index(site)
+    #expect(try text(log).split(separator: "\n") == ["asked", "copy", "asked", "copy"])
 }
 
 /// If neither the question nor 'npx' worked, perhaps for want of a network, 'npx' is asked again at the next build.
