@@ -83,10 +83,11 @@ struct Search {
     /// Asks Pagefind's launcher, where `npx` runs it, which program it would run: it depends on settings of npm and on the
     /// processor of Node, which on a Mac with Apple silicon can also be Intel's. Writes where the launcher is, then the program.
     ///
-    /// It runs the Node that runs npm, as npm puts the `node_modules/.bin` of each directory above in `PATH`, where somebody
-    /// else could put a `node`.
+    /// npm puts the `node_modules/.bin` of each directory above in `PATH`, where somebody else could put a `node` or a
+    /// `pagefind`. So it runs the Node that runs npm, and the launcher in the directory that `npx` installed the package in,
+    /// which npm puts first.
     static let whichPagefind = #"""
-        case "$npm_node_execpath" in /*) ;; *) exit 1;; esac; p=$(command -v pagefind) && echo "$p" && "$npm_node_execpath" -e 'import(require("url").pathToFileURL(require("path").join(require("fs").realpathSync(process.argv[1]), "../../resolveBinary.js"))).then(m => console.log(m.resolveBinaryPath(["pagefind_extended", "pagefind"])))' "$p"
+        case "$npm_node_execpath" in /*) ;; *) exit 1;; esac; p="${PATH%%:*}/pagefind"; case "$p" in /*) ;; *) exit 1;; esac; [ -e "$p" ] && echo "$p" && "$npm_node_execpath" -e 'import(require("url").pathToFileURL(require("path").join(require("fs").realpathSync(process.argv[1]), "../../resolveBinary.js"))).then(m => console.log(m.resolveBinaryPath(["pagefind_extended", "pagefind"])))' "$p"
         """#
 
     /// The program that Pagefind's launcher runs, from the answer to ``whichPagefind``: if the launcher is the one of Pagefind
@@ -123,6 +124,10 @@ struct Search {
         let input = FileHandle(fileDescriptor: source, closeOnDealloc: true)
         var info = stat()
         guard fstat(source, &info) == 0, info.st_mode & 0o170000 == 0o100000, info.st_mode & 0o111 != 0 else { return false }
+        #if canImport(Darwin)
+        // macOS checks a program with this mark when it runs, which it would not do for the copy.
+        guard fgetxattr(source, "com.apple.quarantine", nil, 0, 0, 0) < 0, errno == ENOATTR || errno == ENOTSUP else { return false }
+        #endif
         let target = open(copy, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o700)
         guard target >= 0 else { return false }
         let output = FileHandle(fileDescriptor: target, closeOnDealloc: true)

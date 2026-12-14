@@ -41,7 +41,7 @@ import Testing
         try #require(Search(path: path, fromNpx: fromNpx)).index(site)
         #expect(try text(site.appendingPathComponent("called")) == command)
         let question = try? text(URL(fileURLWithPath: path).appendingPathComponent("asked"))
-        #expect(question == (asks ? "--yes --loglevel=error --script-shell=/bin/sh --package=pagefind@1.6.0 -c \(Search.whichPagefind)\n" : nil))
+        #expect(question == (asks && copiesPagefind ? "--yes --loglevel=error --script-shell=/bin/sh --package=pagefind@1.6.0 -c \(Search.whichPagefind)\n" : nil))
         // Only for the owner, and a project of its own for npm.
         #expect(try FileManager.default.attributesOfItem(atPath: fromNpx.directory.path)[.posixPermissions] as? Int == 0o700)
         #expect(try FileManager.default.contentsOfDirectory(atPath: fromNpx.directory.path) == ["node_modules"])
@@ -49,7 +49,8 @@ import Testing
 }
 
 /// If Pagefind from 'npx' does not run without 'npx', the builds go through 'npx', unless Pagefind fails there as well.
-@Test func pagefindThatOnlyRunsThroughNpx() throws {
+@Test(.enabled(if: copiesPagefind, "the temporary directory is not safe for a copy"))
+func pagefindThatOnlyRunsThroughNpx() throws {
     let site = try directory(["index.html": ""])
     for (works, runs) in [(true, ["found", "npx", "npx"]), (false, ["found", "npx", "found", "npx"])] {
         let log = try directory([:]).appendingPathComponent("runs")
@@ -145,13 +146,14 @@ import Testing
             return nil
         }, nil),
     ]
-    for (answer, copied) in cases {
+    for (answer, copiedIfSafe) in cases {
+        let copied = copiesPagefind ? copiedIfSafe : nil
         try? FileManager.default.removeItem(at: log)
         let npx = "case \"$*\" in *' -c '*) echo asked >> '\(log.path)'; echo '\(answer)';; *) echo npx >> '\(log.path)';; esac"
         let fromNpx = try PagefindFromNpx(directory: directory([:]).appendingPathComponent("npx"))
         let search = try #require(Search(path: tools(["npx": npx]), fromNpx: fromNpx))
         let source = Search.program(of: answer)
-        #expect((source != nil) == (copied != nil), "\(answer)")
+        #expect((source != nil) == (copiedIfSafe != nil), "\(answer)")
         try search.index(site)
         if let source { try write("#!/bin/sh\necho changed >> '\(log.path)'\n", to: URL(fileURLWithPath: source)) }
         try search.index(site)
@@ -159,14 +161,15 @@ import Testing
         #expect(copy.map { URL(fileURLWithPath: $0).lastPathComponent } == copied, "\(answer)")
         if let copy { try FileManager.default.removeItem(atPath: copy) }
         try search.index(site)
-        let runs = copy.map { ["asked", $0, $0, "asked", "changed"] } ?? ["asked", "npx", "npx", "npx"]
+        let runs = copy.map { ["asked", $0, $0, "asked", "changed"] } ?? (copiesPagefind ? ["asked"] : []) + ["npx", "npx", "npx"]
         #expect(try text(log).split(separator: "\n").map(String.init) == runs, "\(answer)")
     }
 }
 
 /// The copy is only used where nobody else can replace it or a directory above it. Others may write to a directory with the
 /// sticky bit, as they cannot replace what is in it.
-@Test func pagefindFromNpxOnlyWhereSafe() throws {
+@Test(.enabled(if: copiesPagefind, "the temporary directory is not safe for a copy"))
+func pagefindFromNpxOnlyWhereSafe() throws {
     let site = try directory(["index.html": ""])
     let log = try directory([:]).appendingPathComponent("runs")
     let answer = try pagefindPackage("echo copy >> '\(log.path)'")
@@ -197,7 +200,8 @@ import Testing
 /// The copy is made where the path of its directory led when the preview started, and not through a link that somebody could
 /// change since. It replaces nothing. The directory is made again if somebody removes it, but without npm's project in it, the
 /// builds go through 'npx'.
-@Test func pagefindFromNpxThroughALink() throws {
+@Test(.enabled(if: copiesPagefind, "the temporary directory is not safe for a copy"))
+func pagefindFromNpxThroughALink() throws {
     let site = try directory(["index.html": ""])
     let log = try directory([:]).appendingPathComponent("runs")
     let answer = try pagefindPackage("echo copy >> '\(log.path)'")
@@ -239,15 +243,18 @@ import Testing
     #expect(try text(log).split(separator: "\n") == ["asked", "copy", "asked", "copy", "asked", "copy", "npx", "npx"])
 }
 
-/// The question runs the Node that runs npm, and not a `node` that somebody put in a directory of `PATH`.
+/// The question runs the Node that runs npm, and the launcher in the directory that npm puts first in `PATH`, where `npx`
+/// installed the package. Not a `node` or a `pagefind` that somebody put in another directory of `PATH`.
 @Test func whichPagefindRunsNpmsNode() throws {
+    let installed = try tools(["node": "echo planted", "pagefind": "true"])
     let planted = try tools(["node": "echo planted", "pagefind": "true"])
     let npms = try tools(["node": "echo \"npm's node\""])
-    func ask(node: String?) throws -> (String, Int32) {
+    func ask(node: String?, first: String = installed) throws -> (String, Int32) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", Search.whichPagefind]
-        process.environment = ["PATH": planted + ":/usr/bin:/bin"].merging(node.map { ["npm_node_execpath": $0] } ?? [:]) { $1 }
+        let path = [first, planted, "/usr/bin", "/bin"].joined(separator: ":")
+        process.environment = ["PATH": path].merging(node.map { ["npm_node_execpath": $0] } ?? [:]) { $1 }
         let pipe = Pipe()
         process.standardOutput = pipe
         try process.run()
@@ -255,7 +262,9 @@ import Testing
         process.waitUntilExit()
         return (String(decoding: answer, as: UTF8.self), process.terminationStatus)
     }
-    #expect(try ask(node: npms + "/node") == ("\(planted)/pagefind\nnpm's node\n", 0))
+    #expect(try ask(node: npms + "/node") == ("\(installed)/pagefind\nnpm's node\n", 0))
+    // The package has no launcher where 'npx' installed it.
+    #expect(try ask(node: npms + "/node", first: directory([:]).path) == ("", 1))
     #expect(try ask(node: "node").1 != 0)
     #expect(try ask(node: nil).1 != 0)
 }
@@ -278,10 +287,18 @@ import Testing
     }
     #expect(Set(try FileManager.default.contentsOfDirectory(atPath: files.path)) == ["program", "other", "pipe", "link", "copy"])
     #expect(try text(URL(fileURLWithPath: copy)) == "#!/bin/sh\n")
+
+    #if os(macOS)
+    // macOS would check it when it runs, but not the copy.
+    let mark = "0081;00000000;Test;"
+    #expect(setxattr(program, "com.apple.quarantine", mark, mark.utf8.count, 0, 0) == 0)
+    #expect(!Search.copy(program, to: files.appendingPathComponent("marked").path))
+    #endif
 }
 
 /// If neither the question nor 'npx' worked, perhaps for want of a network, 'npx' is asked again at the next build.
-@Test func pagefindFromNpxAfterAFailure() throws {
+@Test(.enabled(if: copiesPagefind, "the temporary directory is not safe for a copy"))
+func pagefindFromNpxAfterAFailure() throws {
     let site = try directory(["index.html": ""])
     let log = try directory([:]).appendingPathComponent("runs")
     let works = log.deletingLastPathComponent().appendingPathComponent("works")

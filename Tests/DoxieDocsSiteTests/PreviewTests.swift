@@ -96,7 +96,8 @@ private func nextChange(_ preview: Preview) throws -> String {
 
 /// 'dxd serve' asks 'npx' once where Pagefind is, as starting 'npx' takes a second or so for each build. It asks when the
 /// site is there, in a directory of its own.
-@Test func previewWithPagefindFromNpx() throws {
+@Test(.enabled(if: copiesPagefind, "the temporary directory is not safe for a copy"))
+func previewWithPagefindFromNpx() throws {
     let calls = try directory([:]).appendingPathComponent("calls")
     let found = try pagefindPackage("echo \"found $*\" >> '\(calls.path)'")
     let npx = """

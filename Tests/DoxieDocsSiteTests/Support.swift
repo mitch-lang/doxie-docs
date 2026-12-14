@@ -18,6 +18,13 @@ func directory(_ files: [String: String]) throws -> URL {
     return root
 }
 
+/// Whether `dxd` copies Pagefind in the temporary directories of this run: not where others could replace a directory above
+/// them, as with some values of `TMPDIR`.
+let copiesPagefind: Bool = {
+    guard let root = try? directory([:]), let path = realPath(root.path) else { return false }
+    return Search.isSafe(path)
+}()
+
 /// A directory of shell scripts, as a value for `PATH`.
 func tools(_ scripts: [String: String]) throws -> String {
     let directory = try directory(scripts.mapValues { "#!/bin/sh\n" + $0 })
