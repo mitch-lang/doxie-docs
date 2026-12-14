@@ -41,7 +41,7 @@ import Testing
         try #require(Search(path: path, fromNpx: fromNpx)).index(site)
         #expect(try text(site.appendingPathComponent("called")) == command)
         let question = try? text(URL(fileURLWithPath: path).appendingPathComponent("asked"))
-        #expect(question == (asks ? "--yes --loglevel=error --script-shell=/bin/sh --package=pagefind@1.6.0 -c command -v pagefind\n" : nil))
+        #expect(question == (asks ? "--yes --loglevel=error --script-shell=/bin/sh --package=pagefind@1.6.0 -c \(Search.whichPagefind)\n" : nil))
         // Only for the owner, and a project of its own for npm.
         #expect(try FileManager.default.attributesOfItem(atPath: fromNpx.directory.path)[.posixPermissions] as? Int == 0o700)
         #expect(try FileManager.default.contentsOfDirectory(atPath: fromNpx.directory.path) == ["node_modules"])
@@ -56,7 +56,7 @@ import Testing
         let found = try pagefindPackage("echo found >> '\(log.path)'; exit 1")
         let npx = "case \"$*\" in *' -c '*) echo '\(found)';; *) echo npx >> '\(log.path)'; \(works ? "" : "exit 1");; esac"
         let fromNpx = try PagefindFromNpx(directory: directory([:]).appendingPathComponent("npx"))
-        let search = try #require(Search(path: tools(["npx": npx]), fromNpx: fromNpx, environment: [:]))
+        let search = try #require(Search(path: tools(["npx": npx]), fromNpx: fromNpx))
         for _ in 0..<2 {
             if works { try search.index(site) } else { #expect(throws: (any Error).self) { try search.index(site) } }
         }
@@ -64,79 +64,103 @@ import Testing
     }
 }
 
-/// The builds run a copy of the program that 'npx' runs as Pagefind 1.6.0, in a directory of their own, so that changes to
-/// npm's files no longer count. The copy is made again if it is gone. Anything else goes through 'npx'.
+/// The builds run a copy of the program that Pagefind 1.6.0's launcher chooses where 'npx' runs it, in a directory of their
+/// own, so that changes to npm's files no longer count. The copy is made again if it is gone. Anything else goes through 'npx'.
 @Test func pagefindFromNpxIsACopy() throws {
     let site = try directory(["index.html": ""])
     let log = try directory([:]).appendingPathComponent("runs")
     let program = #"echo "$0" >> '\#(log.path)'"#
-    func package(_ change: (URL) throws -> Void) throws -> String {
-        let path = try pagefindPackage(program)
-        try change(URL(fileURLWithPath: path).deletingLastPathComponent().deletingLastPathComponent())
-        return path
+    /// The answer for Pagefind as `npx` installs it, after `change` to its `node_modules`, which can return another program.
+    func package(_ change: (URL) throws -> String? = { _ in nil }) throws -> String {
+        let lines = try pagefindPackage(program).split(separator: "\n").map(String.init)
+        let chosen = try change(URL(fileURLWithPath: lines[0]).deletingLastPathComponent().deletingLastPathComponent())
+        return lines[0] + "\n" + (chosen ?? lines[1])
     }
     let platform = pagefindPlatform
-    var cases: [(answer: String, copied: String?)] = [
-        (try pagefindPackage(program), "pagefind_extended"),
-        (try package { try FileManager.default.moveItem(at: $0.appendingPathComponent("\(platform)/bin/pagefind_extended"),
-                                                        to: $0.appendingPathComponent("\(platform)/bin/pagefind")) }, "pagefind"),
+    let elsewhere = try tools(["pagefind": program, "pagefind_extended": program])
+    let cases: [(answer: String, copied: String?)] = [
+        (try package(), "pagefind_extended"),
+        (try package {
+            let program = $0.appendingPathComponent("\(platform)/bin/pagefind")
+            try FileManager.default.moveItem(at: $0.appendingPathComponent("\(platform)/bin/pagefind_extended"), to: program)
+            return program.path
+        }, "pagefind"),
+        // A package of Pagefind's for another system, which Node's processor or npm's settings can choose.
+        (try package {
+            let other = $0.appendingPathComponent("@pagefind/other-x64")
+            try write(#"{"name": "@pagefind/other-x64", "version": "1.6.0"}"#, to: other.appendingPathComponent("package.json"))
+            try FileManager.default.copyItem(at: $0.appendingPathComponent("\(platform)/bin"), to: other.appendingPathComponent("bin"))
+            return other.appendingPathComponent("bin/pagefind_extended").path
+        }, "pagefind_extended"),
         (try pagefindPackage(program, version: "1.5.0"), nil),
-        (try package { try write(#"{"name": "other", "version": "1.6.0"}"#, to: $0.appendingPathComponent("pagefind/package.json")) }, nil),
-        (try package { try write(#"{"name": "\#(platform)", "version": "1.5.0"}"#, to: $0.appendingPathComponent("\(platform)/package.json")) }, nil),
-        (try package { try FileManager.default.removeItem(at: $0.appendingPathComponent(platform)) }, nil),
-        (try tools(["pagefind": program]) + "/pagefind", nil),
-        (try package { try FileManager.default.removeItem(at: $0.appendingPathComponent(".bin/pagefind")) }, nil),
+        (try package {
+            try write(#"{"name": "other", "version": "1.6.0"}"#, to: $0.appendingPathComponent("pagefind/package.json"))
+            return nil
+        }, nil),
+        (try package {
+            try write(#"{"name": "\#(platform)", "version": "1.5.0"}"#, to: $0.appendingPathComponent("\(platform)/package.json"))
+            return nil
+        }, nil),
+        (try package { try FileManager.default.removeItem(at: $0.appendingPathComponent(platform)); return nil }, nil),
+        ("\(elsewhere)/pagefind\n\(elsewhere)/pagefind_extended", nil),
+        (try package { try FileManager.default.removeItem(at: $0.appendingPathComponent(".bin/pagefind")); return nil }, nil),
         // Something else in the place of Pagefind's launcher.
         (try package {
             try FileManager.default.removeItem(at: $0.appendingPathComponent(".bin/pagefind"))
             try write("#!/bin/sh\n", to: $0.appendingPathComponent(".bin/pagefind"))
+            return nil
         }, nil),
         (try package {
             try write("other", to: $0.appendingPathComponent("other/bin.cjs"))
             try FileManager.default.removeItem(at: $0.appendingPathComponent(".bin/pagefind"))
             try FileManager.default.createSymbolicLink(atPath: $0.appendingPathComponent(".bin/pagefind").path, withDestinationPath: "../other/bin.cjs")
+            return nil
         }, nil),
+        // Something other than a program of a package of Pagefind's next to it.
+        (try package { _ in elsewhere + "/pagefind_extended" }, nil),
+        (try package {
+            let other = $0.appendingPathComponent("\(platform)/bin/other")
+            try FileManager.default.copyItem(at: $0.appendingPathComponent("\(platform)/bin/pagefind_extended"), to: other)
+            return other.path
+        }, nil),
+        (try package {
+            let nested = $0.appendingPathComponent("pagefind/node_modules/\(platform)")
+            try FileManager.default.createDirectory(at: nested.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: $0.appendingPathComponent(platform), to: nested)
+            return nested.appendingPathComponent("bin/pagefind_extended").path
+        }, nil),
+        (String(try package().prefix { $0 != "\n" }), nil),
         // The file that a link leads to.
         (try package {
             let link = $0.appendingPathComponent("\(platform)/bin/pagefind_extended")
-            let elsewhere = try tools(["real": program]) + "/real"
+            let real = try tools(["real": program]) + "/real"
             try FileManager.default.removeItem(at: link)
-            try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: elsewhere)
+            try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: real)
+            return nil
         }, "real"),
         (try package {
             let directory = $0.appendingPathComponent("\(platform)/bin/pagefind_extended")
             try FileManager.default.removeItem(at: directory)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            return nil
         }, nil),
     ]
-    #if os(macOS) && arch(arm64)
-    // Node for Intel processors, under Rosetta.
-    cases.append((try pagefindPackage(program, platform: "@pagefind/darwin-x64"), "pagefind_extended"))
-    #endif
     for (answer, copied) in cases {
         try? FileManager.default.removeItem(at: log)
         let npx = "case \"$*\" in *' -c '*) echo asked >> '\(log.path)'; echo '\(answer)';; *) echo npx >> '\(log.path)';; esac"
         let fromNpx = try PagefindFromNpx(directory: directory([:]).appendingPathComponent("npx"))
-        let search = try #require(Search(path: tools(["npx": npx]), fromNpx: fromNpx, environment: [:]))
-        let source = Search.program(of: answer, environment: [:])
+        let search = try #require(Search(path: tools(["npx": npx]), fromNpx: fromNpx))
+        let source = Search.program(of: answer)
         #expect((source != nil) == (copied != nil), "\(answer)")
         try search.index(site)
         if let source { try write("#!/bin/sh\necho changed >> '\(log.path)'\n", to: URL(fileURLWithPath: source)) }
         try search.index(site)
-        try? FileManager.default.removeItem(at: fromNpx.directory.appendingPathComponent(copied ?? "none"))
+        let copy = fromNpx.path
+        #expect(copy.map { URL(fileURLWithPath: $0).lastPathComponent } == copied, "\(answer)")
+        if let copy { try FileManager.default.removeItem(atPath: copy) }
         try search.index(site)
-        // Where the checked path leads.
-        let real = try #require(realpath(fromNpx.directory.path, nil).map { String(cString: $0) })
-        let copy = real + "/" + (copied ?? "none")
-        let runs = copied == nil ? ["asked", "npx", "npx", "npx"] : ["asked", copy, copy, "asked", "changed"]
+        let runs = copy.map { ["asked", $0, $0, "asked", "changed"] } ?? ["asked", "npx", "npx", "npx"]
         #expect(try text(log).split(separator: "\n").map(String.init) == runs, "\(answer)")
-    }
-
-    // Pagefind's launcher would run another program.
-    let answer = try pagefindPackage(program)
-    #expect(Search.program(of: answer, environment: [:]) != nil)
-    for name in ["PAGEFIND_EXTENDED_BINARY_PATH", "PAGEFIND_BINARY_PATH", "npm_config_arch"] {
-        #expect(Search.program(of: answer, environment: [name: "x"]) == nil)
     }
 }
 
@@ -147,45 +171,66 @@ import Testing
     let log = try directory([:]).appendingPathComponent("runs")
     let answer = try pagefindPackage("echo copy >> '\(log.path)'")
     let npx = try tools(["npx": "case \"$*\" in *' -c '*) echo '\(answer)';; *) echo npx >> '\(log.path)';; esac"])
-    var cases: [(parent: (URL) throws -> Void, runs: String)] = [
-        ({ _ in }, "copy"),
-        ({ try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: $0.path) }, "npx"),
-        ({ try FileManager.default.setAttributes([.posixPermissions: 0o775], ofItemAtPath: $0.path) }, "npx"),
-        ({ try FileManager.default.setAttributes([.posixPermissions: 0o1777], ofItemAtPath: $0.path) }, "copy"),
+    var cases: [(under: String, parent: (URL) throws -> Void, runs: String)] = [
+        ("", { _ in }, "copy"),
+        ("", { try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: $0.path) }, "npx"),
+        ("", { try FileManager.default.setAttributes([.posixPermissions: 0o775], ofItemAtPath: $0.path) }, "npx"),
+        ("", { try FileManager.default.setAttributes([.posixPermissions: 0o1777], ofItemAtPath: $0.path) }, "copy"),
+        // A name that starts with an accent, which makes one character of it and the slash before.
+        ("\u{301}x", { try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: $0.path) }, "npx"),
     ]
     #if os(macOS)
     // Rules that the mode does not show.
-    cases.append(({ _ = try output(of: ["/bin/chmod", "+a", "everyone allow add_subdirectory,delete_child", $0.path], in: $0, log: .standardError) }, "npx"))
-    cases.append(({ _ = try output(of: ["/bin/chmod", "+a", "everyone deny delete", $0.path], in: $0, log: .standardError) }, "copy"))
+    cases.append(("", { _ = try output(of: ["/bin/chmod", "+a", "everyone allow add_subdirectory,delete_child", $0.path], in: $0, log: .standardError) }, "npx"))
+    cases.append(("", { _ = try output(of: ["/bin/chmod", "+a", "everyone deny delete", $0.path], in: $0, log: .standardError) }, "copy"))
     #endif
-    for (index, (change, runs)) in cases.enumerated() {
+    for (index, (under, change, runs)) in cases.enumerated() {
         try? FileManager.default.removeItem(at: log)
         let parent = try directory([:])
-        let fromNpx = try PagefindFromNpx(directory: parent.appendingPathComponent("npx"))
+        let fromNpx = try PagefindFromNpx(directory: parent.appendingPathComponent(under).appendingPathComponent("npx"))
         try change(parent)
-        try #require(Search(path: npx, fromNpx: fromNpx, environment: [:])).index(site)
+        try #require(Search(path: npx, fromNpx: fromNpx)).index(site)
         #expect(try text(log) == runs + "\n", "\(index)")
     }
 }
 
-/// The copy is made where the checked path leads, and not through a link that somebody could change. Its directory is made
-/// again if somebody removes it.
+/// The copy is made where the path of its directory led when the preview started, and not through a link that somebody could
+/// change since. It replaces nothing. The directory is made again if somebody removes it, but without npm's project in it, the
+/// builds go through 'npx'.
 @Test func pagefindFromNpxThroughALink() throws {
     let site = try directory(["index.html": ""])
     let log = try directory([:]).appendingPathComponent("runs")
     let answer = try pagefindPackage("echo copy >> '\(log.path)'")
     let npx = try tools(["npx": "case \"$*\" in *' -c '*) echo asked >> '\(log.path)'; echo '\(answer)';; *) echo npx >> '\(log.path)';; esac"])
-    let real = try directory([:])
-    let links = try directory([:])
-    try FileManager.default.createSymbolicLink(atPath: links.appendingPathComponent("link").path, withDestinationPath: real.path)
-    let fromNpx = try PagefindFromNpx(directory: links.appendingPathComponent("link/npx"))
-    let search = try #require(Search(path: npx, fromNpx: fromNpx, environment: [:]))
+    let real = try #require(realPath(directory([:]).path))
+    let other = try directory(["npx/pagefind_extended": "other"])
+    let link = try directory([:]).appendingPathComponent("link")
+    try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: real)
+    let fromNpx = try PagefindFromNpx(directory: link.appendingPathComponent("npx"))
+    let kept = URL(fileURLWithPath: real + "/npx/pagefind_extended")
+    try write("kept", to: kept)
+    let search = try #require(Search(path: npx, fromNpx: fromNpx))
     try search.index(site)
-    let copy = try #require(fromNpx.path)
-    #expect(copy.hasPrefix(try #require(realpath(real.path, nil).map { String(cString: $0) }) + "/npx/"))
-    try FileManager.default.removeItem(at: real.appendingPathComponent("npx"))
+    #expect(try #require(fromNpx.path).hasPrefix(real + "/npx/"))
+
+    // The link leads elsewhere now, and the copy is gone.
+    try FileManager.default.removeItem(at: link)
+    try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: other.path)
+    try FileManager.default.removeItem(atPath: try #require(fromNpx.path))
     try search.index(site)
-    #expect(try text(log).split(separator: "\n") == ["asked", "copy", "asked", "copy"])
+    #expect(try #require(fromNpx.path).hasPrefix(real + "/npx/"))
+    #expect(try text(other.appendingPathComponent("npx/pagefind_extended")) == "other")
+    #expect(try FileManager.default.contentsOfDirectory(atPath: other.appendingPathComponent("npx").path) == ["pagefind_extended"])
+    #expect(try text(kept) == "kept")
+
+    try FileManager.default.removeItem(atPath: real + "/npx")
+    try search.index(site)
+    // npm would look for its project in the directories above.
+    try FileManager.default.removeItem(atPath: real + "/npx/node_modules")
+    try write("", to: URL(fileURLWithPath: real + "/npx/node_modules"))
+    try FileManager.default.removeItem(atPath: try #require(fromNpx.path))
+    try search.index(site)
+    #expect(try text(log).split(separator: "\n") == ["asked", "copy", "asked", "copy", "asked", "copy", "npx"])
 }
 
 /// If neither the question nor 'npx' worked, perhaps for want of a network, 'npx' is asked again at the next build.
@@ -198,7 +243,7 @@ import Testing
         [ -f '\(works.path)' ] || { echo failed >> '\(log.path)'; exit 1; }
         case "$*" in *' -c '*) echo asked >> '\(log.path)'; echo '\(answer)';; *) echo npx >> '\(log.path)';; esac
         """
-    let search = try #require(Search(path: tools(["npx": npx]), fromNpx: PagefindFromNpx(directory: directory([:]).appendingPathComponent("npx")), environment: [:]))
+    let search = try #require(Search(path: tools(["npx": npx]), fromNpx: PagefindFromNpx(directory: directory([:]).appendingPathComponent("npx"))))
     #expect(throws: (any Error).self) { try search.index(site) }
     try write("", to: works)
     try search.index(site)

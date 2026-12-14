@@ -18,16 +18,13 @@ package final class Preview {
     /// The new site, and the one before, which a browser may still be loading.
     private var sites: [URL] = []
     private let path: String?
-    private let environment: [String: String]
     let pagefindFromNpx: PagefindFromNpx
 
     /// - Parameters:
     ///   - path: The directories to look for Pagefind in, as in the environment variable `PATH`.
-    ///   - environment: What Pagefind's launcher would see.
     ///   - report: Shows a message to the user.
     package init(
-        configuration: URL, port: UInt16, path: String? = ProcessInfo.processInfo.environment["PATH"],
-        environment: [String: String] = ProcessInfo.processInfo.environment, report: @escaping (String) -> Void
+        configuration: URL, port: UInt16, path: String? = ProcessInfo.processInfo.environment["PATH"], report: @escaping (String) -> Void
     ) throws {
         // The address is of no use without it, whereas a mistake in it can be corrected later.
         guard FileManager.default.fileExists(atPath: configuration.path) else {
@@ -35,7 +32,6 @@ package final class Preview {
         }
         self.configuration = configuration
         self.path = path
-        self.environment = environment
         self.report = report
         root = configuration.deletingLastPathComponent()
         server = try PreviewServer(port: port)
@@ -110,7 +106,7 @@ package final class Preview {
         defer { if sites.last != site { try? FileManager.default.removeItem(at: site) } }
         // Pagefind may have been installed or removed since the last build.
         let outcome = try builder.write(to: site, package: package, strict: false, work: intermediates) {
-            Search(path: path, fromNpx: pagefindFromNpx, environment: environment)
+            Search(path: path, fromNpx: pagefindFromNpx)
         }
         if outcome.pages == 0 { return outcome }
         server.content = .init(site: site, basePath: configuration.basePath, build: site.lastPathComponent)

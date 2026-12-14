@@ -36,7 +36,8 @@ let pagefindPlatform = "@pagefind/linux-arm64"
 let pagefindPlatform = "@pagefind/linux-x64"
 #endif
 
-/// The launcher of Pagefind as `npx` installs it, whose program in `platform` runs `script`.
+/// Pagefind as `npx` installs it, whose program in `platform` runs `script`. Returns the answer to ``Search/whichPagefind``:
+/// where the launcher is, then the program.
 func pagefindPackage(_ script: String, version: String = "1.6.0", platform: String = pagefindPlatform) throws -> String {
     let modules = try directory([
         "node_modules/pagefind/package.json": #"{"name": "pagefind", "version": "\#(version)"}"#,
@@ -49,7 +50,7 @@ func pagefindPackage(_ script: String, version: String = "1.6.0", platform: Stri
     try FileManager.default.createDirectory(at: modules.appendingPathComponent(".bin"), withIntermediateDirectories: true)
     let launcher = modules.appendingPathComponent(".bin/pagefind")
     try FileManager.default.createSymbolicLink(atPath: launcher.path, withDestinationPath: "../pagefind/lib/runner/bin.cjs")
-    return launcher.path
+    return launcher.path + "\n" + program
 }
 
 func write(_ text: String, to url: URL) throws {

@@ -102,7 +102,7 @@ private func nextChange(_ preview: Preview) throws -> String {
     let npx = """
         echo "npx $*" >> '\(calls.path)'
         case "$*" in
-        *" -c command -v pagefind")
+        *" -c "*)
             echo "in $(ls -ld . | cut -c 1-10) $(ls -A)" >> '\(calls.path)'
             echo; echo '\(found)' ;;
         esac
@@ -110,7 +110,7 @@ private func nextChange(_ preview: Preview) throws -> String {
         """
     let path = try tools(["npx": npx])
     let root = try directory(["doxie.yml": "site_name: A\ndocs:\n  - catalog: Guide.docc\n"])
-    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, path: path, environment: [:]) { _ in }
+    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, path: path) { _ in }
     preview.build()
     #expect(!FileManager.default.fileExists(atPath: calls.path))
 
@@ -119,12 +119,12 @@ private func nextChange(_ preview: Preview) throws -> String {
         preview.build()
     }
     let lines = try text(calls).split(separator: "\n").map(String.init)
-    let question = ["npx --yes --loglevel=error --script-shell=/bin/sh --package=pagefind@1.6.0 -c command -v pagefind", "in drwx------ node_modules"]
+    let question = ["npx --yes --loglevel=error --script-shell=/bin/sh --package=pagefind@1.6.0 -c " + Search.whichPagefind, "in drwx------ node_modules"]
     #expect(lines == question + Array(repeating: "found --quiet --site .", count: 2))
 
     // It asks again if the copy is gone, and builds through 'npx' if 'npx' does not tell.
-    try FileManager.default.removeItem(atPath: try #require(preview.pagefindFromNpx.path))
-    try FileManager.default.removeItem(at: URL(fileURLWithPath: found))
+    try FileManager.default.removeItem(at: URL(fileURLWithPath: try #require(preview.pagefindFromNpx.path)).deletingLastPathComponent())
+    try FileManager.default.removeItem(atPath: String(found.prefix { $0 != "\n" }))
     for text in ["Third.", "Fourth."] {
         try write(page(text), to: root.appendingPathComponent("Guide.docc/Guide.md"))
         preview.build()

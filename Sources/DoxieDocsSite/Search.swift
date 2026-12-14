@@ -10,19 +10,13 @@ struct Search {
     /// `npx`, if Pagefind comes through it.
     private let npx: String?
     private let fromNpx: PagefindFromNpx?
-    private let environment: [String: String]
 
     /// - Parameters:
     ///   - path: The directories to look in, as in the environment variable `PATH`.
     ///   - fromNpx: Where `npx` put Pagefind, which `dxd serve` keeps from one build to the next.
-    ///   - environment: What Pagefind's launcher would see.
     /// - Returns: `nil` if neither `pagefind` nor `npx` is installed.
-    init?(
-        path: String? = ProcessInfo.processInfo.environment["PATH"], fromNpx: PagefindFromNpx? = nil,
-        environment: [String: String] = ProcessInfo.processInfo.environment
-    ) {
+    init?(path: String? = ProcessInfo.processInfo.environment["PATH"], fromNpx: PagefindFromNpx? = nil) {
         self.fromNpx = fromNpx
-        self.environment = environment
         // Absolute, because the program runs in the directory of the site.
         if let pagefind = executable("pagefind", path: path) {
             command = [pagefind.path]
@@ -63,79 +57,63 @@ struct Search {
     /// The copy is in a directory that only this user can change, and nobody else can replace. Until it is made, it is the
     /// file that `npx` would run.
     private func pagefindFromNpx(log: FileHandle) -> String? {
-        guard let npx, let fromNpx else { return nil }
-        // Again, if somebody removed it.
-        try? fromNpx.create()
-        // The path that was checked, and not one that leads there now.
-        guard let path = Self.safePath(fromNpx.directory.path) else { return nil }
-        let directory = URL(fileURLWithPath: path)
-        if let path = fromNpx.path, path.hasPrefix(directory.path + "/"), FileManager.default.isExecutableFile(atPath: path) {
-            return path
-        }
+        // Made again if somebody removed it. Without npm's project in it, npm could read settings from a directory above.
+        guard let npx, let fromNpx, (try? fromNpx.create()) != nil,
+            // Still where it was made, with nothing on the way that others could replace.
+            Self.safePath(fromNpx.directory.path).map({ Array($0.utf8) }) == Array(fromNpx.directory.path.utf8)
+        else { return nil }
+        let directory = fromNpx.directory
+        if let path = fromNpx.path, FileManager.default.isExecutableFile(atPath: path) { return path }
         guard fromNpx.path != nil || !fromNpx.asked else { return nil }
         fromNpx.asked = true
         fromNpx.path = nil
         // npm puts the 'node_modules/.bin' of each directory above this one in 'PATH', and would look for its shell there too.
         // Its own directory for Pagefind comes first.
         let question = [
-            npx, "--yes", "--loglevel=error", "--script-shell=/bin/sh", "--package=pagefind@\(Self.version)", "-c", "command -v pagefind",
+            npx, "--yes", "--loglevel=error", "--script-shell=/bin/sh", "--package=pagefind@\(Self.version)", "-c", Self.whichPagefind,
         ]
-        let answer = (try? output(of: question, in: directory, log: log))?.split(whereSeparator: \.isNewline).last.map(String.init)
-        guard let program = answer.flatMap({ Self.program(of: $0, environment: environment) }) else { return nil }
-        let copy = directory.appendingPathComponent(URL(fileURLWithPath: program).lastPathComponent)
-        try? FileManager.default.removeItem(at: copy)
+        guard let answer = try? output(of: question, in: directory, log: log), let program = Self.program(of: answer) else {
+            return nil
+        }
+        // A new directory for each copy, so that it replaces nothing.
+        let place = directory.appendingPathComponent(UUID().uuidString)
+        guard mkdir(place.path, 0o700) == 0 else { return nil }
+        let copy = place.appendingPathComponent(URL(fileURLWithPath: program).lastPathComponent)
         guard (try? FileManager.default.copyItem(atPath: program, toPath: copy.path)) != nil else { return nil }
         fromNpx.path = copy.path
         return copy.path
     }
 
-    /// Pagefind's packages for the system that `dxd` runs on, in the order to look for them. npm installs the one for Node's
-    /// processor, which on a Mac with Apple silicon can also be Intel's.
-    #if os(macOS) && arch(arm64)
-    private static let platforms = ["darwin-arm64", "darwin-x64"]
-    #elseif os(macOS) && arch(x86_64)
-    private static let platforms = ["darwin-x64"]
-    #elseif os(Linux) && arch(arm64)
-    private static let platforms = ["linux-arm64"]
-    #elseif os(Linux) && arch(x86_64)
-    private static let platforms = ["linux-x64"]
-    #else
-    private static let platforms: [String] = []
-    #endif
+    /// Asks Pagefind's launcher, where `npx` runs it, which program it would run: it depends on settings of npm and on the
+    /// processor of Node, which on a Mac with Apple silicon can also be Intel's. Writes where the launcher is, then the program.
+    static let whichPagefind = #"""
+        p=$(command -v pagefind) && echo "$p" && node -e 'import(require("url").pathToFileURL(require("path").join(require("fs").realpathSync(process.argv[1]), "../../resolveBinary.js"))).then(m => console.log(m.resolveBinaryPath(["pagefind_extended", "pagefind"])))' "$p"
+        """#
 
-    /// The program that Pagefind's launcher at `path` runs, if `path` is the launcher of Pagefind in `node_modules/.bin`, as
-    /// `npx` installs it: the one in the package `@pagefind/<system>-<processor>` next to Pagefind's. The file itself, as a link
-    /// could lead elsewhere later.
-    static func program(of path: String, environment: [String: String]) -> String? {
-        // The launcher would run another program.
-        if ["PAGEFIND_EXTENDED_BINARY_PATH", "PAGEFIND_BINARY_PATH", "npm_config_arch"].contains(where: { environment[$0] != nil }) {
-            return nil
-        }
-        let link = URL(fileURLWithPath: path)
+    /// The program that Pagefind's launcher runs, from the answer to ``whichPagefind``: if the launcher is the one of Pagefind
+    /// in `node_modules/.bin`, as `npx` installs it, and the program is in a package `@pagefind/<system>-<processor>` next to
+    /// Pagefind's. The file itself, as a link could lead elsewhere later.
+    static func program(of answer: String) -> String? {
+        let lines = answer.split(whereSeparator: \.isNewline).suffix(2).map(String.init)
+        guard lines.count == 2, lines.allSatisfy({ $0.hasPrefix("/") }) else { return nil }
+        let link = URL(fileURLWithPath: lines[0])
         let bin = link.deletingLastPathComponent()
         let modules = bin.deletingLastPathComponent()
-        guard path.hasPrefix("/"), link.lastPathComponent == "pagefind", bin.lastPathComponent == ".bin",
-            modules.lastPathComponent == "node_modules",
+        let chosen = URL(fileURLWithPath: lines[1])
+        let platform = chosen.deletingLastPathComponent().deletingLastPathComponent()
+        guard link.lastPathComponent == "pagefind", bin.lastPathComponent == ".bin", modules.lastPathComponent == "node_modules",
             isPackage(modules.appendingPathComponent("pagefind"), named: "pagefind"),
             // Pagefind's own launcher, and not something else that runs in its place.
-            let launcher = realPath(path), launcher == realPath(modules.appendingPathComponent("pagefind/lib/runner/bin.cjs").path),
-            let platform = platforms.map({ modules.appendingPathComponent("@pagefind/\($0)") }).first(where: {
-                isPackage($0, named: "@pagefind/\($0.lastPathComponent)")
-            }),
-            // The launcher's order.
-            let program = ["pagefind_extended", "pagefind"].map({ platform.appendingPathComponent("bin/\($0)").path }).first(where: {
-                FileManager.default.fileExists(atPath: $0)
-            }),
-            let file = realPath(program)
+            let launcher = realPath(link.path), launcher == realPath(modules.appendingPathComponent("pagefind/lib/runner/bin.cjs").path),
+            // One of Pagefind's programs, in a package of Pagefind's for a system, next to Pagefind's.
+            ["pagefind_extended", "pagefind"].contains(chosen.lastPathComponent), chosen.deletingLastPathComponent().lastPathComponent == "bin",
+            platform.deletingLastPathComponent().lastPathComponent == "@pagefind",
+            let place = realPath(platform.deletingLastPathComponent().deletingLastPathComponent().path), place == realPath(modules.path),
+            isPackage(platform, named: "@pagefind/\(platform.lastPathComponent)"),
+            let file = realPath(chosen.path)
         else { return nil }
         let type = (try? FileManager.default.attributesOfItem(atPath: file))?[.type] as? FileAttributeType
         return type == .typeRegular && FileManager.default.isExecutableFile(atPath: file) ? file : nil
-    }
-
-    private static func realPath(_ path: String) -> String? {
-        guard let resolved = realpath(path, nil) else { return nil }
-        defer { free(resolved) }
-        return String(cString: resolved)
     }
 
     /// The real path of `path`, without links, if nobody but this user or the system can change what is there, or replace it
@@ -150,8 +128,9 @@ struct Search {
             guard lstat(path, &info) == 0, info.st_uid == getuid() || info.st_uid == 0,
                 info.st_mode & 0o022 == 0 || (!isLast && info.st_mode & 0o1000 != 0), !mayHaveRulesThatAllow(path)
             else { return nil }
-            guard path != "/", let slash = path.lastIndex(of: "/") else { return path == "/" ? real : nil }
-            path = slash == path.startIndex ? "/" : String(path[..<slash])
+            // Not by characters: a name that starts with an accent would make one of it and the slash before.
+            guard path != "/", let slash = path.unicodeScalars.lastIndex(of: "/") else { return path == "/" ? real : nil }
+            path = slash == path.startIndex ? "/" : String(path.unicodeScalars[..<slash])
             isLast = false
         }
     }
@@ -183,6 +162,13 @@ struct Search {
     }
 }
 
+/// The path that `path` leads to, without links.
+func realPath(_ path: String) -> String? {
+    guard let resolved = realpath(path, nil) else { return nil }
+    defer { free(resolved) }
+    return String(cString: resolved)
+}
+
 /// Where `npx` put Pagefind, which `dxd serve` keeps from one build to the next.
 final class PagefindFromNpx {
     /// A directory of its own to ask `npx` in, and for the copy of Pagefind, which only this user can write to.
@@ -190,18 +176,23 @@ final class PagefindFromNpx {
     /// npm reads the settings of the project that it runs in, which is the first directory upwards with `package.json` or
     /// `node_modules`. An empty `node_modules` here makes this the project, so that npm does not read settings that somebody
     /// else put in a directory above, as in `/tmp`.
+    ///
+    /// The path that it had when it was made, without links, which nobody else could change since.
     let directory: URL
     /// The copy of Pagefind.
     fileprivate(set) var path: String?
     fileprivate(set) var asked = false
 
     init(directory: URL) throws {
-        self.directory = directory
-        try create()
+        try Self.create(directory)
+        guard let path = realPath(directory.path) else { throw DoxieDocsError("cannot find \(directory.path)") }
+        self.directory = URL(fileURLWithPath: path)
     }
 
     /// Creates the directory, unless it is there.
-    func create() throws {
+    func create() throws { try Self.create(directory) }
+
+    private static func create(_ directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try FileManager.default.createDirectory(at: directory.appendingPathComponent("node_modules"), withIntermediateDirectories: true)
     }
