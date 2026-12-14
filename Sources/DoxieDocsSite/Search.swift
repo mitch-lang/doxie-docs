@@ -42,10 +42,10 @@ struct Search {
             }
         }
         do {
-            try run([pagefind] + options, in: site, log: log)
-        } catch {
-            // If Pagefind works through 'npx' but not alone, the builds go through 'npx' from now on. Otherwise Pagefind itself
-            // failed.
+            try run([pagefind] + options, in: site, directly: true, log: log)
+        } catch is CommandDidNotRun {
+            // The copy cannot run here, as in a directory where programs may not run. If Pagefind works through 'npx', the
+            // builds go through it from now on. A copy that runs and fails is Pagefind failing, which 'npx' would repeat.
             try run(command + options, in: site, log: log)
             fromNpx?.path = nil
         }

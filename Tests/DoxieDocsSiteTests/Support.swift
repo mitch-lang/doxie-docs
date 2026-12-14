@@ -19,8 +19,9 @@ func directory(_ files: [String: String]) throws -> URL {
 }
 
 /// Whether `dxd` copies Pagefind in the temporary directories of this run: not where others could replace a directory above
-/// them, as with some values of `TMPDIR`.
+/// them, as with some values of `TMPDIR`. They are safe on CI, which then fails if `dxd` never copies it.
 let copiesPagefind: Bool = {
+    if ProcessInfo.processInfo.environment["CI"] == "true" { return true }
     guard let root = try? directory([:]), let path = realPath(root.path) else { return false }
     return Search.isSafe(path)
 }()
@@ -45,12 +46,14 @@ let pagefindPlatform = "@pagefind/linux-x64"
 
 /// Pagefind as `npx` installs it, whose program in `platform` runs `script`. Returns the answer to ``Search/whichPagefind``:
 /// where the launcher is, then the program.
-func pagefindPackage(_ script: String, version: String = "1.6.0", platform: String = pagefindPlatform) throws -> String {
+func pagefindPackage(
+    _ script: String, version: String = "1.6.0", platform: String = pagefindPlatform, shell: String = "/bin/sh"
+) throws -> String {
     let modules = try directory([
         "node_modules/pagefind/package.json": #"{"name": "pagefind", "version": "\#(version)", "type": "module"}"#,
         "node_modules/pagefind/lib/runner/bin.cjs": "launcher",
         "node_modules/\(platform)/package.json": #"{"name": "\#(platform)", "version": "\#(version)"}"#,
-        "node_modules/\(platform)/bin/pagefind_extended": "#!/bin/sh\n" + script,
+        "node_modules/\(platform)/bin/pagefind_extended": "#!\(shell)\n" + script,
     ]).appendingPathComponent("node_modules")
     let program = modules.appendingPathComponent("\(platform)/bin/pagefind_extended").path
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program)

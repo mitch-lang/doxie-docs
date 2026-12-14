@@ -54,20 +54,33 @@ import Testing
     }
 }
 
-/// If Pagefind from 'npx' does not run without 'npx', the builds go through 'npx', unless Pagefind fails there as well.
+/// If the copy of Pagefind does not start here, the builds go through 'npx' from then on. If it runs and fails, so does the
+/// build, without indexing again through 'npx'.
 @Test(.enabled(if: copiesPagefind, "the temporary directory is not safe for a copy"))
 func pagefindThatOnlyRunsThroughNpx() throws {
     let site = try directory(["index.html": ""])
-    for (works, runs) in [(true, ["found", "npx", "npx"]), (false, ["found", "npx", "found", "npx"])] {
+    var cases = [
+        (starts: false, works: true, runs: ["npx", "npx"]), (false, false, ["npx", "npx"]), (true, true, ["found", "found"]),
+    ]
+    #if os(macOS)
+    // As macOS stops a program that it does not trust.
+    cases.append((true, true, ["killed", "npx", "npx"]))
+    #endif
+    for (starts, works, runs) in cases {
         let log = try directory([:]).appendingPathComponent("runs")
-        let found = try pagefindPackage("echo found >> '\(log.path)'; exit 1")
+        let script = runs[0] == "killed" ? "echo killed >> '\(log.path)'; kill -KILL $$" : "echo found >> '\(log.path)'; exit 1"
+        let found = try pagefindPackage(script, shell: starts ? "/bin/sh" : "/nowhere/sh")
         let npx = "case \"$*\" in *' -c '*) echo '\(found)';; *) echo npx >> '\(log.path)'; \(works ? "" : "exit 1");; esac"
         let fromNpx = try PagefindFromNpx(directory: directory([:]).appendingPathComponent("npx"))
         let search = try #require(Search(path: tools(["npx": npx]), fromNpx: fromNpx))
         for _ in 0..<2 {
-            if works { try search.index(site) } else { #expect(throws: (any Error).self) { try search.index(site) } }
+            if works && (!starts || runs[0] == "killed") {
+                try search.index(site)
+            } else {
+                #expect(throws: (any Error).self) { try search.index(site) }
+            }
         }
-        #expect(try text(log).split(separator: "\n") == runs.map { Substring($0) })
+        #expect(try text(log).split(separator: "\n") == runs.map { Substring($0) }, "\(starts) \(works)")
     }
 }
 
@@ -168,7 +181,14 @@ func pagefindThatOnlyRunsThroughNpx() throws {
         if let copy { try FileManager.default.removeItem(atPath: copy) }
         try search.index(site)
         let runs = copy.map { ["asked", $0, $0, "asked", "changed"] } ?? (copiesPagefind ? ["asked"] : []) + ["npx", "npx", "npx"]
-        #expect(try text(log).split(separator: "\n").map(String.init) == runs, "\(answer)")
+        // Foundation starts a program in '/private/var' as one in '/var', which leads there on macOS. The directory of a
+        // copy is still there when the copy is gone.
+        let logged = try text(log).split(separator: "\n").map(String.init).map { line in
+            let file = URL(fileURLWithPath: line)
+            guard line.hasPrefix("/"), let place = realPath(file.deletingLastPathComponent().path) else { return line }
+            return place + "/" + file.lastPathComponent
+        }
+        #expect(logged == runs, "\(answer)")
     }
 }
 
