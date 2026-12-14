@@ -21,7 +21,10 @@ final class PreviewServer: @unchecked Sendable {
     }
 
     /// How long a request for a file of the search index waits for Pagefind. Set it before `start()`.
-    var indexWait: TimeInterval = 60
+    var indexWait: Duration = .seconds(60)
+    /// How many requests wait for the index now.
+    private var waiting = 0
+    var requestsWaitingForTheIndex: Int { lock.withLock { waiting } }
 
     let port: UInt16
     private let listener: Int32
@@ -195,7 +198,11 @@ extension PreviewServer {
         guard ["GET", "HEAD"].contains(request.method) else { return Response(status: "405 Method Not Allowed", headers: ["Allow": "GET, HEAD"]) }
 
         var content = content
-        if content.indexing, Self.isInIndex(request, content) { content = waitForTheIndex() }
+        if content.indexing, Self.isInIndex(request, content) {
+            content = waitForTheIndex()
+            // Pagefind may be writing the file.
+            if content.indexing { return Response(status: "503 Service Unavailable", headers: ["Retry-After": "1"]) }
+        }
         var response = request.path == "/.dxd/status" ? Self.status(content) : Self.page(request, content)
         response.isHead = request.method == "HEAD"
         return response
@@ -211,9 +218,11 @@ extension PreviewServer {
     /// A browser may not try again to load a script that was not there, so a request for a file of the index waits until
     /// Pagefind has written it. If that takes too long, the page loads again once the index is there.
     private func waitForTheIndex() -> Content {
-        let deadline = Date() + indexWait
+        lock.withLock { waiting += 1 }
+        defer { lock.withLock { waiting -= 1 } }
+        let deadline = ContinuousClock.now + indexWait
         var latest = content
-        while latest.indexing, Date() < deadline {
+        while latest.indexing, ContinuousClock.now < deadline {
             Thread.sleep(forTimeInterval: 0.05)
             latest = content
         }

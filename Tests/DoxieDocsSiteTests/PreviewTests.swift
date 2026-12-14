@@ -135,12 +135,11 @@ private func nextChange(_ preview: Preview) throws -> String {
     var built = build()
     #expect(try await shows("First."))
     // A request for the index waits for it, because a browser may not try again.
-    let index = Task { (try await get("/pagefind/pagefind.js", from: server), Date()) }
-    try await Task.sleep(for: .milliseconds(300))
-    let released = Date()
+    let index = Task { try await get("/pagefind/pagefind.js", from: server) }
+    for _ in 0..<400 where server.requestsWaitingForTheIndex == 0 { try await Task.sleep(for: .milliseconds(50)) }
+    #expect(server.requestsWaitingForTheIndex == 1)
     try gate("go")
-    let (answer, answered) = try await index.value
-    #expect(answer.status == 200 && answered >= released)
+    #expect(try await index.value.status == 200)
     try #require(finished(built))
     #expect(server.content.problem == nil)
 
@@ -150,7 +149,8 @@ private func nextChange(_ preview: Preview) throws -> String {
     try write(page("Second."), to: root.appendingPathComponent("Guide.docc/Guide.md"))
     built = build()
     try #require(finished(built))
-    #expect(server.content.build == first)
+    // The site is the one before, but a browser that loaded files of the new one loads the page again.
+    #expect(server.content.site != nil && server.content.build.hasPrefix(first) && server.content.build != first)
     #expect(server.content.problem?.hasSuffix("'pagefind' failed; see its messages above") == true)
     #expect(try await get("/documentation/guide/", from: server).text.contains("First."))
     #expect(try await get("/%70agefind/pagefind.js", from: server).status == 200)
@@ -161,12 +161,12 @@ private func nextChange(_ preview: Preview) throws -> String {
     // A request that stops waiting for the index makes the page load again once the index is there.
     try gate("fail", open: false)
     try gate("go", open: false)
-    server.indexWait = 0.2
+    server.indexWait = .milliseconds(200)
     try write(page("Third."), to: root.appendingPathComponent("Guide.docc/Guide.md"))
     built = build()
     #expect(try await shows("Third."))
     let third = server.content.build
-    #expect(try await get("/%70agefind/pagefind.js", from: server).status == 404)
+    #expect(try await get("/%70agefind/pagefind.js", from: server).status == 503)
     try gate("go")
     try #require(finished(built))
     #expect(server.content.build != third && !server.content.indexing)

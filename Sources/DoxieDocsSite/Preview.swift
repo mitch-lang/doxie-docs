@@ -113,11 +113,14 @@ package final class Preview {
             server.indexed(site)
             return outcome
         } catch {
-            // As after any build that fails, the last site that worked stays, with its search.
+            // As after any build that fails, the last site that worked stays, with its search. A browser may have loaded some
+            // of the new site's files, so it loads the page again.
             if sites.last == site {
                 sites.removeLast()
                 sites.insert(site, at: 0)
-                server.content = previous
+                var restored = previous
+                restored.build += "-again-\(UUID().uuidString)"
+                server.content = restored
             }
             throw error
         }
