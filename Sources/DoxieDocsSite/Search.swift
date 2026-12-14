@@ -47,7 +47,7 @@ struct Search {
     /// file is gone. If `npx` does not tell, the builds go through it.
     private func pagefindFromNpx(log: FileHandle) -> String? {
         guard let npx, let fromNpx else { return nil }
-        if let path = fromNpx.path, Self.isPagefind(path) { return path }
+        if let path = fromNpx.path, let program = Self.pagefind(at: path) { return program }
         guard fromNpx.path != nil || !fromNpx.asked else { return nil }
         fromNpx.asked = true
         // npm puts the 'node_modules/.bin' of each directory above this one in 'PATH', and would look for its shell there too.
@@ -56,33 +56,50 @@ struct Search {
             npx, "--yes", "--loglevel=error", "--script-shell=/bin/sh", "--package=pagefind@\(Self.version)", "-c", "command -v pagefind",
         ]
         let answer = (try? output(of: question, in: fromNpx.directory, log: log))?.split(whereSeparator: \.isNewline).last.map(String.init)
-        fromNpx.path = answer.flatMap { Self.isPagefind($0) ? $0 : nil }
-        return fromNpx.path
+        let program = answer.flatMap(Self.pagefind)
+        fromNpx.path = program == nil ? nil : answer
+        return program
     }
 
-    /// Whether `path` is the program of Pagefind in a package of the right version, as `npx` installs it, which this user owns
-    /// and nobody else can change.
-    static func isPagefind(_ path: String) -> Bool {
+    /// The file that `path` leads to, if `path` is the program of Pagefind in a package of the right version, as `npx` installs
+    /// it, and nobody but this user or the system can change it.
+    ///
+    /// The file and not `path`, which could lead elsewhere by the time it runs.
+    static func pagefind(at path: String) -> String? {
         let link = URL(fileURLWithPath: path)
         let bin = link.deletingLastPathComponent()
         let modules = bin.deletingLastPathComponent()
         guard path.hasPrefix("/"), link.lastPathComponent == "pagefind", bin.lastPathComponent == ".bin",
-            modules.lastPathComponent == "node_modules"
-        else { return false }
-        let package = modules.appendingPathComponent("pagefind").resolvingSymlinksInPath()
-        let manifest = package.appendingPathComponent("package.json")
-        let program = link.resolvingSymlinksInPath()
-        guard program.path.hasPrefix(package.path + "/"), FileManager.default.isExecutableFile(atPath: program.path),
-            [package, manifest, program].allSatisfy(isOwnedByUser),
-            let data = try? Data(contentsOf: manifest),
+            modules.lastPathComponent == "node_modules",
+            let package = realPath(modules.appendingPathComponent("pagefind").path), let program = realPath(path),
+            program.hasPrefix(package + "/"), FileManager.default.isExecutableFile(atPath: program),
+            isSafe(program), isSafe(package + "/package.json"),
+            let data = FileManager.default.contents(atPath: package + "/package.json"),
             let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return false }
-        return fields["name"] as? String == "pagefind" && fields["version"] as? String == version
+        else { return nil }
+        return fields["name"] as? String == "pagefind" && fields["version"] as? String == version ? program : nil
     }
 
-    private static func isOwnedByUser(_ file: URL) -> Bool {
-        var info = stat()
-        return lstat(file.path, &info) == 0 && info.st_uid == getuid() && info.st_mode & 0o002 == 0
+    private static func realPath(_ path: String) -> String? {
+        guard let resolved = realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
+    /// Whether only this user or the system can change the file at the real path `path`, or replace it or a directory above
+    /// it. Others may write to a directory with the sticky bit, such as `/tmp`, as they cannot replace what is in it.
+    private static func isSafe(_ path: String) -> Bool {
+        var path = path
+        var isFile = true
+        while true {
+            var info = stat()
+            guard lstat(path, &info) == 0, info.st_uid == getuid() || info.st_uid == 0,
+                info.st_mode & 0o022 == 0 || (!isFile && info.st_mode & 0o1000 != 0)
+            else { return false }
+            guard path != "/", let slash = path.lastIndex(of: "/") else { return path == "/" }
+            path = slash == path.startIndex ? "/" : String(path[..<slash])
+            isFile = false
+        }
     }
 }
 

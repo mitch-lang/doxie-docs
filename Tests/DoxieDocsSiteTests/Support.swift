@@ -31,6 +31,11 @@ func pagefindPackage(_ script: String, version: String = "1.6.0") throws -> Stri
     ]).appendingPathComponent("node_modules")
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: modules.appendingPathComponent("pagefind/lib/bin.sh").path)
     try FileManager.default.createDirectory(at: modules.appendingPathComponent(".bin"), withIntermediateDirectories: true)
+    // Only for this user to change, whatever the umask.
+    for directory in ["pagefind/lib", "pagefind", ".bin", "", "..", "../.."] {
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: modules.appendingPathComponent(directory).path)
+    }
+    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: modules.appendingPathComponent("pagefind/package.json").path)
     let program = modules.appendingPathComponent(".bin/pagefind")
     try FileManager.default.createSymbolicLink(atPath: program.path, withDestinationPath: "../pagefind/lib/bin.sh")
     return program.path

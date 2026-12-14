@@ -63,25 +63,34 @@ import Testing
     }
 }
 
-/// What 'npx' names only runs if it is the program of Pagefind 1.6.0, in a package that this user owns and nobody else can
-/// change, before each build. Otherwise the builds go through 'npx'.
+/// What 'npx' names only runs if it is the program of Pagefind 1.6.0, in a package that nobody but this user or the system
+/// can change, before each build. Otherwise the builds go through 'npx'. It runs the file that the link leads to.
 @Test func onlyPagefindFromNpx() throws {
     let site = try directory(["index.html": ""])
     let log = try directory([:]).appendingPathComponent("runs")
-    let program = "echo found >> '\(log.path)'"
+    let program = #"basename "$0" >> '\#(log.path)'"#
     func package(_ change: (URL) throws -> Void) throws -> String {
         let path = try pagefindPackage(program)
         try change(URL(fileURLWithPath: path).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("pagefind"))
         return path
     }
+    func mode(_ mode: Int, _ path: String) -> (URL) throws -> Void {
+        { try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: $0.appendingPathComponent(path).path) }
+    }
     let cases: [(String, [String])] = [
-        (try pagefindPackage(program), ["found", "found"]),
+        (try pagefindPackage(program), ["bin.sh", "bin.sh"]),
         (try pagefindPackage(program, version: "1.5.0"), ["npx", "npx"]),
         (try tools(["pagefind": program]) + "/pagefind", ["npx", "npx"]),
-        (try package { try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: $0.path) }, ["npx", "npx"]),
         (try package { try write(#"{"name": "other", "version": "1.6.0"}"#, to: $0.appendingPathComponent("package.json")) }, ["npx", "npx"]),
+        (try package(mode(0o777, "")), ["npx", "npx"]),
+        (try package(mode(0o775, "lib/bin.sh")), ["npx", "npx"]),
+        (try package(mode(0o664, "package.json")), ["npx", "npx"]),
+        (try package(mode(0o775, "lib")), ["npx", "npx"]),
+        (try package(mode(0o777, "../..")), ["npx", "npx"]),
+        // Nobody can replace what others put in a directory with the sticky bit.
+        (try package(mode(0o1777, "../..")), ["bin.sh", "bin.sh"]),
         // Out of the package, through the link.
-        (try package { _ in }, ["found", "npx"]),
+        (try package { _ in }, ["bin.sh", "npx"]),
     ]
     for (index, (answer, runs)) in cases.enumerated() {
         try? FileManager.default.removeItem(at: log)
