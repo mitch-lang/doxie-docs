@@ -11,7 +11,7 @@ struct Search {
 
     /// - Parameters:
     ///   - path: The directories to look in, as in the environment variable `PATH`.
-    ///   - environment: The variables of `dxd`, which Pagefind gets as well.
+    ///   - environment: The variables of `dxd`, which Pagefind gets as well, and in which it can find settings.
     /// - Returns: `nil` if neither `pagefind` nor `npx` is installed.
     init?(path: String? = ProcessInfo.processInfo.environment["PATH"], environment: [String: String] = ProcessInfo.processInfo.environment) {
         self.environment = environment
@@ -25,28 +25,30 @@ struct Search {
         }
     }
 
-    /// Whether Pagefind writes the index to another directory first, from which each file moves to `pagefind` at once, so that
-    /// someone who reads the site while Pagefind works gets whole files.
-    ///
-    /// Not if a setting of Pagefind says where the index goes, such as `PAGEFIND_OUTPUT_SUBDIR` or a file `pagefind.yml` that
-    /// a theme puts in the site. Only Pagefind knows how to read them all, so it writes the index there itself.
-    func movesTheIndex(in site: URL) -> Bool {
-        let variables = ["PAGEFIND_OUTPUT_PATH", "PAGEFIND_OUTPUT_SUBDIR", "PAGEFIND_BUNDLE_DIR"]
+    /// Writes the index where Pagefind puts it, which is the directory `pagefind` of the site unless something tells it
+    /// otherwise.
+    func index(_ site: URL, log: FileHandle = .standardError) throws { try run(command + ["--quiet", "--site", "."], in: site, log: log) }
+
+    /// Whether `indexAside` writes the index where `index` does, as nothing can tell Pagefind to write it elsewhere: no
+    /// variable of Pagefind, whose names it reads in any case, no file of settings in the site, and no address in
+    /// `/_pagefind/` in a page, for which Pagefind writes the index there as well.
+    func canIndexAside(_ site: URL) -> Bool {
+        guard !environment.keys.contains(where: { $0.uppercased().hasPrefix("PAGEFIND_") }) else { return false }
         let files = ["pagefind.json", "pagefind.toml", "pagefind.yaml", "pagefind.yml"]
-        return !variables.contains { environment[$0] != nil }
-            && !files.contains { FileManager.default.fileExists(atPath: site.appendingPathComponent($0).path) }
+        guard !files.contains(where: { FileManager.default.fileExists(atPath: site.appendingPathComponent($0).path) }) else { return false }
+        let old = Data("/_pagefind".utf8)
+        let pages = FileManager.default.enumerator(at: site, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
+        return !pages.contains { $0.pathExtension.lowercased() == "html" && (try? Data(contentsOf: $0))?.range(of: old) != nil }
     }
 
-    /// Writes the index, to the directory `pagefind` of the site unless a setting of Pagefind says otherwise.
+    /// Writes the index to the directory `pagefind` of the site, as `index` does if `canIndexAside` says so.
     ///
-    /// - Returns: Whether a file of the index replaced one that was there before, such as one of the theme, when the index
-    ///   moved to its place.
+    /// Pagefind writes it to another directory first, from which each file moves to its place at once, so that someone who
+    /// reads the site while Pagefind works gets whole files.
+    ///
+    /// - Returns: Whether a file of the index replaced one that was there before, such as one of the theme.
     @discardableResult
-    func index(_ site: URL, log: FileHandle = .standardError) throws -> Bool {
-        guard movesTheIndex(in: site) else {
-            try run(command + ["--quiet", "--site", "."], in: site, log: log)
-            return false
-        }
+    func indexAside(_ site: URL, log: FileHandle = .standardError) throws -> Bool {
         // In the site, so that it is on the same disk and goes away with it.
         let output = site.appendingPathComponent(".pagefind-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: output) }

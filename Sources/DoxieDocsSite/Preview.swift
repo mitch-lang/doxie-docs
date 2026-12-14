@@ -108,7 +108,7 @@ package final class Preview {
         do {
             // The browser can load the pages while Pagefind indexes them, which takes longer than a small change does.
             let outcome = try builder.write(to: site, package: package, strict: false, work: intermediates, path: path) { pages in
-                if pages > 0 { show(site, basePath: configuration.basePath) }
+                if pages > 0 { self.show(site, basePath: configuration.basePath) }
             }
             // A browser may have loaded a file of the theme that Pagefind replaced since.
             server.indexed(site, replacedFiles: outcome.searchReplacedFiles)
