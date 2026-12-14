@@ -32,6 +32,8 @@ package struct SiteBuilder {
         /// Problems in articles that make the result wrong. There is no new site in this case.
         package var errors: [String] = []
         package var warnings: [String] = []
+        /// Whether a file of the search index replaced one that the site had before, such as one of the theme.
+        package var searchReplacedFiles = false
     }
 
     /// Replaces the site in `output`. If anything fails, the previous site stays as it is.
@@ -157,7 +159,7 @@ package struct SiteBuilder {
         outcome.warnings += warnings
         if strict, !outcome.warnings.isEmpty { return outcome }
         written(pages)
-        try search?.index(site, log: log)
+        outcome.searchReplacedFiles = try search?.index(site, log: log) ?? false
         outcome.warnings += website.brokenSearchLinks(searchLinks, in: site)
         if strict, !outcome.warnings.isEmpty { return outcome }
         outcome.pages = pages

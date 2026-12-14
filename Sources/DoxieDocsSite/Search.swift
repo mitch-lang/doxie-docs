@@ -25,26 +25,38 @@ struct Search {
     ///
     /// Pagefind writes it to another directory first, from which each file moves to its place at once, so that someone who
     /// reads the site while Pagefind works gets whole files: `dxd serve` shows the pages before the index is there.
-    func index(_ site: URL, log: FileHandle = .standardError) throws {
+    ///
+    /// - Returns: Whether a file of the index replaced one that was there before, such as one of the theme.
+    @discardableResult
+    func index(_ site: URL, log: FileHandle = .standardError) throws -> Bool {
         // In the site, so that it is on the same disk and goes away with it.
         let output = site.appendingPathComponent(".pagefind-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: output) }
         try run(command + ["--quiet", "--site", ".", "--output-path", output.path], in: site, log: log)
-        if FileManager.default.fileExists(atPath: output.path) { try move(output, into: site.appendingPathComponent("pagefind")) }
+        guard FileManager.default.fileExists(atPath: output.path) else { return false }
+        return try move(output, into: site.appendingPathComponent("pagefind"))
     }
 }
 
 /// Moves what is in `source` into `destination`, next to what is there already. A file of the same name gets replaced at once,
 /// so that a reader finds either the old file or the new one.
-private func move(_ source: URL, into destination: URL) throws {
+///
+/// - Returns: Whether it replaced a file.
+private func move(_ source: URL, into destination: URL) throws -> Bool {
     try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+    var replaced = false
     for name in try FileManager.default.contentsOfDirectory(atPath: source.path) {
         let from = source.appendingPathComponent(name)
         let to = destination.appendingPathComponent(name)
-        if isDirectory(from), FileManager.default.fileExists(atPath: to.path) {
-            try move(from, into: to)
-        } else if rename(from.path, to.path) != 0 {
+        let exists = FileManager.default.fileExists(atPath: to.path)
+        if isDirectory(from), exists {
+            replaced = try move(from, into: to) || replaced
+            continue
+        }
+        guard rename(from.path, to.path) == 0 else {
             throw DoxieDocsError("cannot move \(from.path) to \(to.path): \(String(cString: strerror(errno)))")
         }
+        replaced = replaced || exists
     }
+    return replaced
 }

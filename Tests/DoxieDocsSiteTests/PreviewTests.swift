@@ -176,8 +176,11 @@ private func nextChange(_ preview: Preview) throws -> String {
         server.response(to: try #require(PreviewServer.Request("\(method) \(path) HTTP/1.1\r\nHost: localhost\r\n\r\n")))
     }
     #expect(try response("/./pagefind/pagefind.js").status == "503 Service Unavailable")
-    // Any file that is not there yet waits, as the disk may ignore case.
-    #expect(try response("/Pagefind/pagefind.js").status == "503 Service Unavailable")
+    // Another directory, unless the disk ignores case, and files elsewhere do not wait.
+    let site = try #require(server.content.site)
+    let ignoresCase = FileManager.default.fileExists(atPath: site.deletingLastPathComponent().appendingPathComponent(site.lastPathComponent.uppercased()).path)
+    #expect(try response("/Pagefind/pagefind.js").status == (ignoresCase ? "503 Service Unavailable" : "404 Not Found"))
+    #expect(try response("/documentation/missing/").status == "404 Not Found")
     // At once, as for any address that cannot be a file of the site, and for the theme's files.
     #expect(try response("/pagefind/../index.html").status == "404 Not Found")
     #expect(try response("/pagefind/help.html").status == "200 OK")

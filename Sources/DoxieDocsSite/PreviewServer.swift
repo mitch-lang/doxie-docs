@@ -202,11 +202,12 @@ extension PreviewServer {
         return response
     }
 
-    /// The page. While Pagefind works, a file that is not there yet can be one of the index, so the request waits for it.
+    /// The page. While Pagefind works, a file in `pagefind` that is not there yet can be one of the index, so the request waits
+    /// for it.
     private func pageAfterTheIndex(_ request: Request) -> Response {
         let content = content
         let response = Self.page(request, content)
-        guard content.indexing, response.status == "404 Not Found", Self.names(in: request, below: content.basePath) != nil else { return response }
+        guard content.indexing, response.status == "404 Not Found", Self.isInIndex(request, content) else { return response }
         let latest = waitForTheIndex()
         guard latest.indexing else { return Self.page(request, latest) }
         // A page loads again once the index is there.
@@ -214,6 +215,18 @@ extension PreviewServer {
         var notReady = Self.html(Data(page.utf8), status: "503 Service Unavailable", latest)
         notReady.headers["Retry-After"] = "1"
         return notReady
+    }
+
+    /// Whether the address can name a file in `pagefind`, the only directory that Pagefind writes to, read as `page` reads it.
+    private static func isInIndex(_ request: Request, _ content: Content) -> Bool {
+        guard let site = content.site, let first = names(in: request, below: content.basePath)?.first(where: { $0 != "." }) else { return false }
+        return first == "pagefind" || first.lowercased() == "pagefind" && ignoresCase(site)
+    }
+
+    /// Whether the disk of the site finds a file by its name in another case, as the ones of macOS usually do.
+    private static func ignoresCase(_ site: URL) -> Bool {
+        let other = site.deletingLastPathComponent().appendingPathComponent(site.lastPathComponent.uppercased())
+        return other != site && FileManager.default.fileExists(atPath: other.path)
     }
 
     /// The directories and the file that the address names below the top of the site, or `nil` if it cannot be a file there.
@@ -247,13 +260,13 @@ extension PreviewServer {
         }
     }
 
-    /// Pagefind has written the index of `site`. If a request stopped waiting for it, or Pagefind replaced a file of the theme
-    /// that the browser may have loaded, the browser loads the page again.
-    func indexed(_ site: URL, replacedThemeFiles: Bool = false) {
+    /// Pagefind has written the index of `site`. If a request stopped waiting for it, or Pagefind replaced a file that the
+    /// browser may have loaded, the browser loads the page again.
+    func indexed(_ site: URL, replacedFiles: Bool = false) {
         lock.withLock {
             guard current.site == site else { return }
             current.indexing = false
-            if current.gaveUpOnIndex || replacedThemeFiles { current.build += "-indexed" }
+            if current.gaveUpOnIndex || replacedFiles { current.build += "-indexed" }
             current.gaveUpOnIndex = false
         }
     }

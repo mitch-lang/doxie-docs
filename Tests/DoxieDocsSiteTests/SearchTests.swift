@@ -30,10 +30,13 @@ import Testing
 @Test func movingTheSearchIndex() throws {
     let site = try directory(["index.html": "", "pagefind/help.html": "theme", "pagefind/pagefind.js": "theme"])
     let pagefind = "for output; do :; done\nmkdir -p \"$output/fragment\" && echo index > \"$output/pagefind.js\" && echo a > \"$output/fragment/a\"\n"
-    try #require(Search(path: tools(["pagefind": pagefind]))).index(site)
+    #expect(try #require(Search(path: tools(["pagefind": pagefind]))).index(site))
     #expect(try files(in: site) == ["index.html", "pagefind/help.html", "pagefind/pagefind.js", "pagefind/fragment/a"])
     #expect(try text(site.appendingPathComponent("pagefind/pagefind.js")) == "index\n")
     #expect(try text(site.appendingPathComponent("pagefind/help.html")) == "theme")
+    // Without a file of the same name, nothing is replaced.
+    try FileManager.default.removeItem(at: site.appendingPathComponent("pagefind"))
+    #expect(try !#require(Search(path: tools(["pagefind": pagefind]))).index(site))
 }
 
 private let hasPagefind = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").contains {
