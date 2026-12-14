@@ -23,22 +23,31 @@ func tools(_ scripts: [String: String]) throws -> String {
     return directory.path
 }
 
-/// The program of a Pagefind package, as `npx` installs one, which runs `script`.
+/// Pagefind's package for this system.
+#if os(macOS) && arch(arm64)
+let pagefindPlatform = "@pagefind/darwin-arm64"
+#elseif os(macOS)
+let pagefindPlatform = "@pagefind/darwin-x64"
+#elseif arch(arm64)
+let pagefindPlatform = "@pagefind/linux-arm64"
+#else
+let pagefindPlatform = "@pagefind/linux-x64"
+#endif
+
+/// The launcher of Pagefind as `npx` installs it, whose program for this system runs `script`.
 func pagefindPackage(_ script: String, version: String = "1.6.0") throws -> String {
     let modules = try directory([
         "node_modules/pagefind/package.json": #"{"name": "pagefind", "version": "\#(version)"}"#,
-        "node_modules/pagefind/lib/bin.sh": "#!/bin/sh\n" + script,
+        "node_modules/pagefind/lib/runner/bin.cjs": "launcher",
+        "node_modules/\(pagefindPlatform)/package.json": #"{"name": "\#(pagefindPlatform)", "version": "\#(version)"}"#,
+        "node_modules/\(pagefindPlatform)/bin/pagefind_extended": "#!/bin/sh\n" + script,
     ]).appendingPathComponent("node_modules")
-    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: modules.appendingPathComponent("pagefind/lib/bin.sh").path)
+    let program = modules.appendingPathComponent("\(pagefindPlatform)/bin/pagefind_extended").path
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program)
     try FileManager.default.createDirectory(at: modules.appendingPathComponent(".bin"), withIntermediateDirectories: true)
-    // Only for this user to change, whatever the umask.
-    for directory in ["pagefind/lib", "pagefind", ".bin", "", "..", "../.."] {
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: modules.appendingPathComponent(directory).path)
-    }
-    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: modules.appendingPathComponent("pagefind/package.json").path)
-    let program = modules.appendingPathComponent(".bin/pagefind")
-    try FileManager.default.createSymbolicLink(atPath: program.path, withDestinationPath: "../pagefind/lib/bin.sh")
-    return program.path
+    let launcher = modules.appendingPathComponent(".bin/pagefind")
+    try FileManager.default.createSymbolicLink(atPath: launcher.path, withDestinationPath: "../pagefind/lib/runner/bin.cjs")
+    return launcher.path
 }
 
 func write(_ text: String, to url: URL) throws {

@@ -18,7 +18,7 @@ package final class Preview {
     /// The new site, and the one before, which a browser may still be loading.
     private var sites: [URL] = []
     private let path: String?
-    private let pagefindFromNpx: PagefindFromNpx
+    let pagefindFromNpx: PagefindFromNpx
 
     /// - Parameters:
     ///   - path: The directories to look for Pagefind in, as in the environment variable `PATH`.

@@ -122,7 +122,8 @@ private func nextChange(_ preview: Preview) throws -> String {
     let question = ["npx --yes --loglevel=error --script-shell=/bin/sh --package=pagefind@1.6.0 -c command -v pagefind", "in drwx------ node_modules"]
     #expect(lines == question + Array(repeating: "found --quiet --site .", count: 2))
 
-    // It asks again if the file is gone, and builds through 'npx' if 'npx' does not tell.
+    // It asks again if the copy is gone, and builds through 'npx' if 'npx' does not tell.
+    try FileManager.default.removeItem(atPath: try #require(preview.pagefindFromNpx.path))
     try FileManager.default.removeItem(at: URL(fileURLWithPath: found))
     for text in ["Third.", "Fourth."] {
         try write(page(text), to: root.appendingPathComponent("Guide.docc/Guide.md"))
@@ -130,6 +131,13 @@ private func nextChange(_ preview: Preview) throws -> String {
     }
     let run = "npx --yes --loglevel=error pagefind@1.6.0 --quiet --site ."
     #expect(try text(calls).split(separator: "\n").dropFirst(4).map(String.init) == question + [run, run])
+}
+
+/// Others must not be able to change what 'dxd' runs or reads in its work directory, whatever the umask.
+@Test func workOnlyForTheUser() throws {
+    let work = try TemporaryDirectory()
+    defer { work.remove() }
+    #expect(try FileManager.default.attributesOfItem(atPath: work.url.path)[.posixPermissions] as? Int == 0o700)
 }
 
 /// A Pagefind that somebody installs or removes while 'dxd serve' runs counts from the next build.
