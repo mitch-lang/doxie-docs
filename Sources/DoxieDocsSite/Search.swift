@@ -44,10 +44,10 @@ struct Search {
         do {
             try run([pagefind] + options, in: site, directly: true, log: log)
         } catch is CommandDidNotRun {
-            // The copy cannot run here, as in a directory where programs may not run. If Pagefind works through 'npx', the
-            // builds go through it from now on. A copy that runs and fails is Pagefind failing, which 'npx' would repeat.
+            // The copy no longer starts, though it did when it was made. The builds go through 'npx' from now on. A copy that
+            // runs and fails, or that somebody stops, is Pagefind failing, which 'npx' would repeat.
+            fromNpx?.cannotCopy()
             try run(command + options, in: site, log: log)
-            fromNpx?.path = nil
         }
     }
 
@@ -57,7 +57,7 @@ struct Search {
     /// The copy is in a directory that only this user can change, and nobody else can replace. Until it is made, it is the
     /// file that `npx` would run.
     private func pagefindFromNpx(log: FileHandle) -> String? {
-        guard let npx, let fromNpx, fromNpx.isReady(), let directory = fromNpx.directory else { return nil }
+        guard let npx, let fromNpx, fromNpx.copies, fromNpx.isReady(), let directory = fromNpx.directory else { return nil }
         if let path = fromNpx.path, FileManager.default.isExecutableFile(atPath: path) { return path }
         guard fromNpx.path != nil || !fromNpx.asked else { return nil }
         fromNpx.asked = true
@@ -74,8 +74,17 @@ struct Search {
         let place = directory.appendingPathComponent(UUID().uuidString)
         guard mkdir(place.path, 0o700) == 0 else { return nil }
         let copy = place.appendingPathComponent(URL(fileURLWithPath: program).lastPathComponent)
-        guard Self.copy(program, to: copy.path) else { return nil }
+        guard Self.copy(program, to: copy.path) else {
+            try? FileManager.default.removeItem(at: place)
+            return nil
+        }
+        // Whether it runs here at all, as programs may not run in some directories, and macOS may stop a program as it starts.
+        // If not, the builds go through 'npx' from now on.
         fromNpx.path = copy.path
+        guard (try? run([copy.path, "--version"], in: directory, directly: true, log: .nullDevice)) != nil else {
+            fromNpx.cannotCopy()
+            return nil
+        }
         return copy.path
     }
 
@@ -87,7 +96,7 @@ struct Search {
     /// which npm puts first. Before it loads any of Pagefind's code, that Node checks that the launcher is Pagefind's own,
     /// in the version that `dxd` gets.
     static let whichPagefind = #"""
-        case "$npm_node_execpath" in /*) ;; *) exit 1;; esac; p="${PATH%%:*}/pagefind"; case "$p" in /*) ;; *) exit 1;; esac; [ -e "$p" ] && echo "$p" && "$npm_node_execpath" -e 'const fs = require("fs"), path = require("path"); const pagefind = path.join(path.dirname(path.dirname(process.argv[1])), "pagefind"); const manifest = JSON.parse(fs.readFileSync(path.join(pagefind, "package.json"), "utf8")); if (manifest.name !== "pagefind" || manifest.version !== process.argv[2] || fs.realpathSync(process.argv[1]) !== fs.realpathSync(path.join(pagefind, "lib/runner/bin.cjs"))) process.exit(1); import(require("url").pathToFileURL(path.join(pagefind, "lib/resolveBinary.js"))).then(m => console.log(m.resolveBinaryPath(["pagefind_extended", "pagefind"])))' "$p" \#(version)
+        case "$npm_node_execpath" in /*) ;; *) exit 1;; esac; p="${PATH%%:*}/pagefind"; case "$p" in /*) ;; *) exit 1;; esac; [ -e "$p" ] && printf '%s\n' "$p" && "$npm_node_execpath" -e 'const fs = require("fs"), path = require("path"); const pagefind = path.join(path.dirname(path.dirname(process.argv[1])), "pagefind"); const manifest = JSON.parse(fs.readFileSync(path.join(pagefind, "package.json"), "utf8")); if (manifest.name !== "pagefind" || manifest.version !== process.argv[2] || fs.realpathSync(process.argv[1]) !== fs.realpathSync(path.join(pagefind, "lib/runner/bin.cjs"))) process.exit(1); import(require("url").pathToFileURL(path.join(pagefind, "lib/resolveBinary.js"))).then(m => console.log(m.resolveBinaryPath(["pagefind_extended", "pagefind"])))' "$p" \#(version)
         """#
 
     /// The program that Pagefind's launcher runs, from the answer to ``whichPagefind``: if the launcher is the one of Pagefind
@@ -209,12 +218,21 @@ final class PagefindFromNpx {
     /// The copy of Pagefind.
     fileprivate(set) var path: String?
     fileprivate(set) var asked = false
+    /// Whether copies of Pagefind run here.
+    private(set) var copies = true
 
     /// Makes nothing yet: only builds that go through `npx` need the directory.
     init(directory: URL) {
         self.directory = realPath(directory.deletingLastPathComponent().path).map {
             URL(fileURLWithPath: $0).appendingPathComponent(directory.lastPathComponent)
         }
+    }
+
+    /// Removes the copy, which does not run here, and makes no more.
+    fileprivate func cannotCopy() {
+        if let path { try? FileManager.default.removeItem(at: URL(fileURLWithPath: path).deletingLastPathComponent()) }
+        path = nil
+        copies = false
     }
 
     /// Whether the directory is in its place, with nothing on the way that others could replace, and npm's project in it.

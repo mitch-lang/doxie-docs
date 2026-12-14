@@ -31,7 +31,7 @@ import Testing
 @Test func pagefindFromNpx() throws {
     let site = try directory(["index.html": ""])
     let write = #"echo "$(basename "$0") $*" > called"#
-    let asked = #"echo "$*" > "$(dirname "$0")/asked""#
+    let asked = #"printf '%s\n' "$*" > "$(dirname "$0")/asked""#
     let npx = "npx --yes --loglevel=error pagefind@1.6.0 --quiet --site .\n"
     for (path, command, asks) in [
         (try tools(["npx": "exit 1", "pagefind": write]), "pagefind --quiet --site .\n", false),
@@ -54,33 +54,36 @@ import Testing
     }
 }
 
-/// If the copy of Pagefind does not start here, the builds go through 'npx' from then on. If it runs and fails, so does the
+/// A copy of Pagefind that does not start, or that macOS stops as it starts, is not used, and nothing is left of it: the builds
+/// go through 'npx' from then on, and make no more copies. A copy that runs and fails, or that somebody stops, fails the
 /// build, without indexing again through 'npx'.
 @Test(.enabled(if: copiesPagefind, "the temporary directory is not safe for a copy"))
 func pagefindThatOnlyRunsThroughNpx() throws {
     let site = try directory(["index.html": ""])
-    var cases = [
-        (starts: false, works: true, runs: ["npx", "npx"]), (false, false, ["npx", "npx"]), (true, true, ["found", "found"]),
+    let cases: [(shell: String, onVersion: String, script: String, works: Bool, runs: [String])] = [
+        ("/nowhere/sh", "exit 0", "", true, ["npx", "npx"]),
+        ("/nowhere/sh", "exit 0", "", false, ["npx", "npx"]),
+        // As macOS stops a program that it does not trust.
+        ("/bin/sh", "kill -KILL $$", "", true, ["npx", "npx"]),
+        // It starts when it is made, but not later.
+        ("/bin/sh", #"chmod -x "$0"; exit 0"#, "", true, ["npx", "npx"]),
+        ("/bin/sh", #"chmod -x "$0"; exit 0"#, "", false, ["npx", "npx"]),
+        ("/bin/sh", "exit 0", "echo failed >> LOG; exit 1", true, ["failed", "failed"]),
+        ("/bin/sh", "exit 0", "echo stopped >> LOG; kill -KILL $$", true, ["stopped", "stopped"]),
     ]
-    #if os(macOS)
-    // As macOS stops a program that it does not trust.
-    cases.append((true, true, ["killed", "npx", "npx"]))
-    #endif
-    for (starts, works, runs) in cases {
+    for (index, (shell, onVersion, script, works, runs)) in cases.enumerated() {
         let log = try directory([:]).appendingPathComponent("runs")
-        let script = runs[0] == "killed" ? "echo killed >> '\(log.path)'; kill -KILL $$" : "echo found >> '\(log.path)'; exit 1"
-        let found = try pagefindPackage(script, shell: starts ? "/bin/sh" : "/nowhere/sh")
-        let npx = "case \"$*\" in *' -c '*) echo '\(found)';; *) echo npx >> '\(log.path)'; \(works ? "" : "exit 1");; esac"
+        let answer = try pagefindPackage(script.replacingOccurrences(of: "LOG", with: "'\(log.path)'"), shell: shell, onVersion: onVersion)
+        let npx = "case \"$*\" in *' -c '*) echo asked >> '\(log.path)'; echo '\(answer)';; *) echo npx >> '\(log.path)'; \(works ? "" : "exit 1");; esac"
         let fromNpx = try PagefindFromNpx(directory: directory([:]).appendingPathComponent("npx"))
         let search = try #require(Search(path: tools(["npx": npx]), fromNpx: fromNpx))
+        let runsCopy = runs[0] != "npx"
         for _ in 0..<2 {
-            if works && (!starts || runs[0] == "killed") {
-                try search.index(site)
-            } else {
-                #expect(throws: (any Error).self) { try search.index(site) }
-            }
+            if works && !runsCopy { try search.index(site) } else { #expect(throws: (any Error).self) { try search.index(site) } }
         }
-        #expect(try text(log).split(separator: "\n") == runs.map { Substring($0) }, "\(starts) \(works)")
+        #expect(try text(log).split(separator: "\n") == (["asked"] + runs).map { Substring($0) }, "\(index)")
+        let kept = try FileManager.default.contentsOfDirectory(atPath: try #require(fromNpx.directory).path)
+        #expect(kept.count == (runsCopy ? 2 : 1) && kept.contains("node_modules"), "\(index)")
     }
 }
 
@@ -89,7 +92,7 @@ func pagefindThatOnlyRunsThroughNpx() throws {
 @Test func pagefindFromNpxIsACopy() throws {
     let site = try directory(["index.html": ""])
     let log = try directory([:]).appendingPathComponent("runs")
-    let program = #"echo "$0" >> '\#(log.path)'"#
+    let program = #"[ "$1" = --version ] && exit 0; echo "$0" >> '\#(log.path)'"#
     /// The answer for Pagefind as `npx` installs it, after `change` to its `node_modules`, which can return another program.
     func package(_ change: (URL) throws -> String? = { _ in nil }) throws -> String {
         let lines = try pagefindPackage(program).split(separator: "\n").map(String.init)
@@ -174,7 +177,7 @@ func pagefindThatOnlyRunsThroughNpx() throws {
         let source = Search.program(of: answer)
         #expect((source != nil) == (copiedIfSafe != nil), "\(answer)")
         try search.index(site)
-        if let source { try write("#!/bin/sh\necho changed >> '\(log.path)'\n", to: URL(fileURLWithPath: source)) }
+        if let source { try write("#!/bin/sh\n[ \"$1\" = --version ] && exit 0\necho changed >> '\(log.path)'\n", to: URL(fileURLWithPath: source)) }
         try search.index(site)
         let copy = fromNpx.path
         #expect(copy.map { URL(fileURLWithPath: $0).lastPathComponent } == copied, "\(answer)")
@@ -273,7 +276,10 @@ func pagefindFromNpxThroughALink() throws {
 /// The question runs the Node that runs npm, and the launcher in the directory that npm puts first in `PATH`, where `npx`
 /// installed the package. Not a `node` or a `pagefind` that somebody put in another directory of `PATH`.
 @Test func whichPagefindRunsNpmsNode() throws {
-    let installed = try tools(["node": "echo planted", "pagefind": "true"])
+    // A backslash in the path, which 'echo' could take for a tab.
+    let installed = try directory([#"back\tslash/node"#: "#!/bin/sh\necho planted\n", #"back\tslash/pagefind"#: "#!/bin/sh\n"])
+        .appendingPathComponent(#"back\tslash"#).path
+    for name in ["node", "pagefind"] { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: installed + "/" + name) }
     let planted = try tools(["node": "echo planted", "pagefind": "true"])
     let npms = try tools(["node": "echo \"npm's node\""])
     func ask(node: String?, first: String = installed) throws -> (String, Int32) {

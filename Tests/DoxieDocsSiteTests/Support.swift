@@ -44,16 +44,17 @@ let pagefindPlatform = "@pagefind/linux-arm64"
 let pagefindPlatform = "@pagefind/linux-x64"
 #endif
 
-/// Pagefind as `npx` installs it, whose program in `platform` runs `script`. Returns the answer to ``Search/whichPagefind``:
-/// where the launcher is, then the program.
+/// Pagefind as `npx` installs it, whose program in `platform` runs `script`, or `onVersion` for `--version`. Returns the answer
+/// to ``Search/whichPagefind``: where the launcher is, then the program.
 func pagefindPackage(
-    _ script: String, version: String = "1.6.0", platform: String = pagefindPlatform, shell: String = "/bin/sh"
+    _ script: String, version: String = "1.6.0", platform: String = pagefindPlatform, shell: String = "/bin/sh",
+    onVersion: String = "exit 0"
 ) throws -> String {
     let modules = try directory([
         "node_modules/pagefind/package.json": #"{"name": "pagefind", "version": "\#(version)", "type": "module"}"#,
         "node_modules/pagefind/lib/runner/bin.cjs": "launcher",
         "node_modules/\(platform)/package.json": #"{"name": "\#(platform)", "version": "\#(version)"}"#,
-        "node_modules/\(platform)/bin/pagefind_extended": "#!\(shell)\n" + script,
+        "node_modules/\(platform)/bin/pagefind_extended": "#!\(shell)\n[ \"$1\" = --version ] && { \(onVersion); }\n" + script,
     ]).appendingPathComponent("node_modules")
     let program = modules.appendingPathComponent("\(platform)/bin/pagefind_extended").path
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program)

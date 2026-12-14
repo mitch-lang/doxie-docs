@@ -10,7 +10,7 @@ func run(_ command: [String], in directory: URL, environment: [String: String] =
     _ = try run(command, in: directory, environment: environment, directly: directly, output: log, log: log) {}
 }
 
-/// A program that did not start, or that macOS stopped as it started, as it does with a program that it does not trust.
+/// A program that did not start.
 struct CommandDidNotRun: Error, CustomStringConvertible {
     let description: String
 }
@@ -54,12 +54,6 @@ private func run<Result>(
     defer { RunningTool.shared.process = nil }
     let result = read()
     end.wait()
-    #if os(macOS)
-    // 'dxd' only interrupts a program.
-    if process.terminationReason == .uncaughtSignal, process.terminationStatus == SIGKILL {
-        throw CommandDidNotRun(description: "'\(name)' was stopped; see its messages above")
-    }
-    #endif
     if process.terminationStatus != 0 {
         throw DoxieDocsError("'\(name)' failed; see its messages above")
     }

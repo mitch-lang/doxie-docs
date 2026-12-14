@@ -101,7 +101,7 @@ func previewWithPagefindFromNpx() throws {
     let calls = try directory([:]).appendingPathComponent("calls")
     let found = try pagefindPackage("echo \"found $*\" >> '\(calls.path)'")
     let npx = """
-        echo "npx $*" >> '\(calls.path)'
+        printf 'npx %s\\n' "$*" >> '\(calls.path)'
         case "$*" in
         *" -c "*)
             echo "in $(ls -ld . | cut -c 1-10) $(ls -A)" >> '\(calls.path)'
