@@ -9,41 +9,57 @@ struct Search {
     private let command: [String]
     /// `npx`, if Pagefind comes through it.
     private let npx: String?
-    /// Pagefind where `npx` put it.
-    private var found: String?
+    private let fromNpx: PagefindFromNpx?
 
-    /// - Parameter path: The directories to look in, as in the environment variable `PATH`.
+    /// - Parameters:
+    ///   - path: The directories to look in, as in the environment variable `PATH`.
+    ///   - fromNpx: Where `npx` put Pagefind, which `dxd serve` keeps from one build to the next.
     /// - Returns: `nil` if neither `pagefind` nor `npx` is installed.
-    init?(path: String? = ProcessInfo.processInfo.environment["PATH"]) {
+    init?(path: String? = ProcessInfo.processInfo.environment["PATH"], fromNpx: PagefindFromNpx? = nil) {
+        self.fromNpx = fromNpx
         // Absolute, because the program runs in the directory of the site.
         if let pagefind = executable("pagefind", path: path) {
             command = [pagefind.path]
             npx = nil
         } else if let npx = executable("npx", path: path) {
-            command = [npx.path, "--yes", "--loglevel=error", "pagefind@\(Self.version)"]
+            command = [npx.path] + (fromNpx?.options ?? []) + ["--yes", "--loglevel=error", "pagefind@\(Self.version)"]
             self.npx = npx.path
         } else {
             return nil
         }
     }
 
-    /// The same, but without starting `npx` each time, which takes a second or so: `npx` tells once where it put Pagefind. For
-    /// `dxd serve`, which writes the index again after each change.
-    func withoutNpx(log: FileHandle = .standardError) -> Search {
-        guard let npx else { return self }
-        let question = [npx, "--yes", "--loglevel=error", "--package=pagefind@\(Self.version)", "-c", "command -v pagefind"]
-        let answer = try? output(of: question, in: FileManager.default.temporaryDirectory, log: log)
-        guard let path = answer?.split(whereSeparator: \.isNewline).last.map(String.init), path.hasPrefix("/"),
-              FileManager.default.isExecutableFile(atPath: path) else { return self }
-        var search = self
-        search.found = path
-        return search
-    }
-
     /// Writes the index to the directory `pagefind` of the site.
     func index(_ site: URL, log: FileHandle = .standardError) throws {
-        // 'npx' may have removed it since.
-        let command = found.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? [$0] : nil } ?? command
-        try run(command + ["--quiet", "--site", "."], in: site, log: log)
+        try run((pagefindFromNpx(log: log).map { [$0] } ?? command) + ["--quiet", "--site", "."], in: site, log: log)
     }
+
+    /// Pagefind where `npx` put it, which `npx` tells once, as it takes a second or so to start each time. Again only if that
+    /// file is gone. If `npx` does not tell, the builds go through it.
+    private func pagefindFromNpx(log: FileHandle) -> String? {
+        guard let npx, let fromNpx else { return nil }
+        if let path = fromNpx.path, FileManager.default.isExecutableFile(atPath: path) { return path }
+        guard fromNpx.path != nil || !fromNpx.asked else { return nil }
+        fromNpx.asked = true
+        let question = [npx] + fromNpx.options + ["--yes", "--loglevel=error", "--package=pagefind@\(Self.version)", "-c", "command -v pagefind"]
+        let answer = (try? output(of: question, in: fromNpx.directory, log: log))?.split(whereSeparator: \.isNewline).last.map(String.init)
+        fromNpx.path = answer.flatMap { $0.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil }
+        return fromNpx.path
+    }
+}
+
+/// Where `npx` put Pagefind, which `dxd serve` keeps from one build to the next.
+final class PagefindFromNpx {
+    /// A directory of its own for `npx`, so that settings of npm that somebody else wrote in a directory above do not count.
+    let directory: URL
+    fileprivate var path: String?
+    fileprivate var asked = false
+
+    init(directory: URL) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        self.directory = directory
+    }
+
+    /// Without it, npm looks for its settings in the directories above the one it runs in.
+    fileprivate var options: [String] { ["--prefix", directory.path] }
 }

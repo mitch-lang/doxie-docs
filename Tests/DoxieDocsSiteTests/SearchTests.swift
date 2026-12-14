@@ -26,18 +26,22 @@ import Testing
     #expect("\(try #require(error))" == "'npx' failed; see its messages above")
 }
 
-/// An installed Pagefind stays, and so does 'npx' if it does not tell where Pagefind is.
-@Test func pagefindWithoutNpx() throws {
+/// 'npx' tells where Pagefind is, unless an installed Pagefind goes first. If it does not tell, it runs Pagefind each time.
+@Test func pagefindFromNpx() throws {
     let site = try directory(["index.html": ""])
     let write = #"echo "$(basename "$0") $*" > called"#
+    let fromNpx = try PagefindFromNpx(directory: directory([:]).appendingPathComponent("npx"))
+    let npx = "npx --prefix \(fromNpx.directory.path) --yes --loglevel=error pagefind@1.6.0 --quiet --site .\n"
     for (path, command) in [
         (try tools(["npx": "exit 1", "pagefind": write]), "pagefind --quiet --site .\n"),
-        (try tools(["npx": "case \"$*\" in *' -c '*) echo pagefind;; *) \(write);; esac"]), "npx --yes --loglevel=error pagefind@1.6.0 --quiet --site .\n"),
-        (try tools(["npx": "case \"$*\" in *' -c '*) exit 1;; *) \(write);; esac"]), "npx --yes --loglevel=error pagefind@1.6.0 --quiet --site .\n"),
+        (try tools(["npx": "case \"$*\" in *' -c '*) echo pagefind;; *) \(write);; esac"]), npx),
+        (try tools(["npx": "case \"$*\" in *' -c '*) exit 1;; *) \(write);; esac"]), npx),
     ] {
-        try #require(Search(path: path)).withoutNpx().index(site)
+        try #require(Search(path: path, fromNpx: fromNpx)).index(site)
         #expect(try text(site.appendingPathComponent("called")) == command)
     }
+    // Only for the owner, so that nobody else can put settings of npm there.
+    #expect(try FileManager.default.attributesOfItem(atPath: fromNpx.directory.path)[.posixPermissions] as? Int == 0o700)
 }
 
 private let hasPagefind = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").contains {

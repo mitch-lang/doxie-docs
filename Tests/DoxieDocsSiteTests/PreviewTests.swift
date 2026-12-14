@@ -94,30 +94,58 @@ private func nextChange(_ preview: Preview) throws -> String {
     #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("site").path))
 }
 
-/// 'dxd serve' asks 'npx' once where Pagefind is, as starting 'npx' takes a second or so for each build.
+/// 'dxd serve' asks 'npx' once where Pagefind is, as starting 'npx' takes a second or so for each build. It asks when the
+/// site is there, in a directory of its own.
 @Test func previewWithPagefindFromNpx() throws {
     let npx = """
         echo "npx $*" >> "$(dirname "$0")/calls"
         case "$*" in
-        *" -c command -v pagefind") echo; echo "$(dirname "$0")/found" ;;
+        *" -c command -v pagefind")
+            [ "$(cd "$2" && pwd -P)" = "$(pwd -P)" ] && echo "in $2" >> "$(dirname "$0")/calls"
+            echo; echo "$(dirname "$0")/found" ;;
         esac
 
         """
     let path = try tools(["npx": npx, "found": #"echo "found $*" >> "$(dirname "$0")/calls""#])
     let calls = URL(fileURLWithPath: path).appendingPathComponent("calls")
-    let root = try directory(["doxie.yml": "site_name: A\ndocs:\n  - catalog: Guide.docc\n", "Guide.docc/Guide.md": page("First.")])
+    let root = try directory(["doxie.yml": "site_name: A\ndocs:\n  - catalog: Guide.docc\n"])
     let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, path: path) { _ in }
     preview.build()
+    #expect(!FileManager.default.fileExists(atPath: calls.path))
+
+    for text in ["First.", "Second."] {
+        try write(page(text), to: root.appendingPathComponent("Guide.docc/Guide.md"))
+        preview.build()
+    }
+    let lines = try text(calls).split(separator: "\n")
+    let prefix = try #require(lines.first?.split(separator: " ").dropFirst(2).first)
+    #expect(lines == ["npx --prefix \(prefix) --yes --loglevel=error --package=pagefind@1.6.0 -c command -v pagefind", "in \(prefix)"] + Array(repeating: "found --quiet --site .", count: 2))
+
+    // It asks again if the file is gone, and builds through 'npx' if 'npx' does not tell.
+    try FileManager.default.removeItem(at: URL(fileURLWithPath: path).appendingPathComponent("found"))
+    for text in ["Third.", "Fourth."] {
+        try write(page(text), to: root.appendingPathComponent("Guide.docc/Guide.md"))
+        preview.build()
+    }
+    let run = "npx --prefix \(prefix) --yes --loglevel=error pagefind@1.6.0 --quiet --site ."
+    #expect(try Array(text(calls).split(separator: "\n").dropFirst(4)) == [lines[0], lines[1], Substring(run), Substring(run)])
+}
+
+/// A Pagefind that somebody installs or removes while 'dxd serve' runs counts from the next build.
+@Test func previewWhilePagefindComesAndGoes() throws {
+    let path = try tools(["other": ""])
+    let root = try directory(["doxie.yml": "site_name: A\ndocs:\n  - catalog: Guide.docc\n", "Guide.docc/Guide.md": page("First.")])
+    var problems: [String] = []
+    let preview = try Preview(configuration: root.appendingPathComponent("doxie.yml"), port: 0, path: path) { problems.append($0) }
+    preview.build()
+    #expect(problems.contains { $0.contains("the site has no search") })
+
+    let pagefind = URL(fileURLWithPath: path).appendingPathComponent("pagefind")
+    try write("#!/bin/sh\nmkdir -p pagefind && echo > pagefind/pagefind.js\n", to: pagefind)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: pagefind.path)
     try write(page("Second."), to: root.appendingPathComponent("Guide.docc/Guide.md"))
     preview.build()
-    let question = "npx --yes --loglevel=error --package=pagefind@1.6.0 -c command -v pagefind\n"
-    #expect(try text(calls) == question + "found --quiet --site .\n" + "found --quiet --site .\n")
-
-    // Unless 'npx' has removed it since.
-    try FileManager.default.removeItem(at: URL(fileURLWithPath: path).appendingPathComponent("found"))
-    try write(page("Third."), to: root.appendingPathComponent("Guide.docc/Guide.md"))
-    preview.build()
-    #expect(try text(calls).hasSuffix("found --quiet --site .\nnpx --yes --loglevel=error pagefind@1.6.0 --quiet --site .\n"))
+    #expect(FileManager.default.fileExists(atPath: try #require(preview.server.content.site).appendingPathComponent("pagefind/pagefind.js").path))
 }
 
 /// Files that are neither in a catalog nor in a target, and a directory that is missing at first.

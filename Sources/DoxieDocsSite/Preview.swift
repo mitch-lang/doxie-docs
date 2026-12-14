@@ -18,8 +18,7 @@ package final class Preview {
     /// The new site, and the one before, which a browser may still be loading.
     private var sites: [URL] = []
     private let path: String?
-    /// Pagefind, found once for all builds.
-    private lazy var search = Search(path: path)?.withoutNpx()
+    private let pagefindFromNpx: PagefindFromNpx
 
     /// - Parameters:
     ///   - path: The directories to look for Pagefind in, as in the environment variable `PATH`.
@@ -37,6 +36,7 @@ package final class Preview {
         root = configuration.deletingLastPathComponent()
         server = try PreviewServer(port: port)
         work = try TemporaryDirectory()
+        pagefindFromNpx = try PagefindFromNpx(directory: work.url.appendingPathComponent("npx"))
     }
 
     deinit { work.remove() }
@@ -104,7 +104,9 @@ package final class Preview {
 
         let site = work.url.appendingPathComponent("site-\(UUID().uuidString)")
         defer { if sites.last != site { try? FileManager.default.removeItem(at: site) } }
-        let outcome = try builder.write(to: site, package: package, strict: false, work: intermediates, search: configuration.search ? search : nil)
+        // Pagefind may have been installed or removed since the last build.
+        let search = Search(path: path, fromNpx: pagefindFromNpx)
+        let outcome = try builder.write(to: site, package: package, strict: false, work: intermediates, search: search)
         if outcome.pages == 0 { return outcome }
         server.content = .init(site: site, basePath: configuration.basePath, build: site.lastPathComponent)
         sites.append(site)
