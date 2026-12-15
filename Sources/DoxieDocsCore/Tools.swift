@@ -1,7 +1,7 @@
 import Foundation
 
 /// The version of DoxieDocs. A release has the same number as its tag.
-package let doxieDocsVersion = "0.4.0"
+package let doxieDocsVersion = "0.4.1"
 
 /// The path of a program in `PATH`, or `nil` if there is none.
 ///
