@@ -1,4 +1,5 @@
-// Search, diagrams, and the choice of colors need this script. Everything else on a page works without it.
+// Search, diagrams, the choice of colors, and the mark on the current section need this script. Everything else on a page
+// works without it.
 {
   const { src, dataset } = document.currentScript;
   const root = new URL("..", src);
@@ -21,18 +22,48 @@
   const current = sidebar?.querySelector("[aria-current]");
   if (current) sidebar.scrollTop = current.offsetTop - sidebar.clientHeight / 3;
 
-  // The element that the address names, if any.
-  const addressTarget = () => {
-    let id = location.hash.slice(1);
+  // The element that the last part of an address names, if any.
+  const named = (hash) => {
+    let id = hash.slice(1);
     try { id = decodeURIComponent(id); } catch {} // Not an address that this site made.
     return id ? document.getElementById(id) : null;
   };
+  const addressTarget = () => named(location.hash);
+  // How far below the top of the window the browser puts a heading that it scrolls to.
+  const scrollPadding = () => parseFloat(getComputedStyle(page).scrollPaddingTop) || 0;
   // Whether the reader has moved the page since it went to the address.
   let hasMoved = false;
   for (const type of ["wheel", "touchstart", "keydown", "mousedown"]) {
     addEventListener(type, () => { hasMoved = true; }, { capture: true, passive: true });
   }
   addEventListener("hashchange", () => { hasMoved = false; });
+
+  // The list of headings marks the section at the top of the window, and scrolls to keep the mark in view.
+  const toc = document.querySelector(".toc");
+  const sections = [...toc?.querySelectorAll("a") ?? []]
+    .map((link) => ({ link, heading: named(link.hash) })).filter(({ heading }) => heading);
+  let marked;
+  const markSection = () => {
+    const top = scrollPadding() + 2; // Browsers round the positions that they scroll to.
+    let section = sections.findLast(({ heading }) => heading.getBoundingClientRect().top <= top);
+    // At the end of the page, the last sections can be too short to reach the top. Mark the one that the reader went to, if
+    // any, or else the last one.
+    if (scrollY > 0 && scrollY + innerHeight >= page.scrollHeight - 2) {
+      const target = hasMoved ? null : addressTarget();
+      section = sections.find(({ heading }) => heading === target) ?? sections.at(-1);
+    }
+    if (section === marked) return; // Somebody may have scrolled the list.
+    marked?.link.removeAttribute("aria-current");
+    section?.link.setAttribute("aria-current", "location");
+    marked = section;
+    toc.scrollTop = section ? section.link.offsetTop - toc.clientHeight / 3 : 0;
+  };
+  if (sections.length) {
+    addEventListener("scroll", markSection, { passive: true });
+    addEventListener("hashchange", markSection);
+    markSection();
+  }
+
   // Resolves once the page has stopped scrolling, for example at the end of the browser's own smooth scroll.
   const stopped = () => new Promise((resolve) => {
     let last = scrollY, still = 0;
@@ -204,7 +235,7 @@
     // A drawing is not as tall as its text. Keep what the reader is looking at where it is, unless the page goes to the
     // heading of the address afterwards.
     const target = hasMoved ? null : addressTarget();
-    const padding = parseFloat(getComputedStyle(page).scrollPaddingTop) || 0;
+    const padding = scrollPadding();
     const main = document.getElementById("dxd-main") ?? document.body;
     const marker = target ? null : [...main.querySelectorAll("h1, h2, h3, h4, h5, h6, p, li, table, pre:not(.mermaid)")]
       .find((element) => element.getBoundingClientRect().top >= padding - 1);

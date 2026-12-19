@@ -73,9 +73,9 @@ main > * { max-width: 46rem; margin-inline: auto; }
 .sidebar a[aria-current] { background: color-mix(in oklab, var(--accent) 12%, transparent); color: var(--accent); font-weight: 600; }
 .sidebar .group { margin: 1rem 0 .3rem .6rem; font-weight: 600; }
 .toc p { margin: 0 0 .5rem; font-weight: 600; }
-.toc li { scroll-target-group: auto; }
 .toc a { display: block; padding: .2rem 0; color: var(--muted); }
 .toc a:hover { color: var(--accent); }
+.toc a[aria-current] { color: var(--accent); font-weight: 600; }
 .toc .level-3 { padding-left: .9rem; }
 
 /* Text */
