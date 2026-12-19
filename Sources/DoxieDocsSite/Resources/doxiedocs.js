@@ -45,22 +45,25 @@
   let marked;
   const markSection = () => {
     const top = scrollPadding() + 2; // Browsers round the positions that they scroll to.
-    let section = sections.findLast(({ heading }) => heading.getBoundingClientRect().top <= top);
+    let section = sections.filter(({ heading }) => heading.getBoundingClientRect().top <= top).pop();
     // At the end of the page, the last sections can be too short to reach the top. Mark the one that the reader went to, if
-    // any, or else the last one.
-    if (scrollY > 0 && scrollY + innerHeight >= page.scrollHeight - 2) {
+    // any, or else the last one, unless the whole page fits in the window.
+    if (scrollY + innerHeight >= page.scrollHeight - 2) {
       const target = hasMoved ? null : addressTarget();
-      section = sections.find(({ heading }) => heading === target) ?? sections.at(-1);
+      section = sections.find(({ heading }) => heading === target) ?? (scrollY > 0 ? sections[sections.length - 1] : section);
     }
     if (section === marked) return; // Somebody may have scrolled the list.
     marked?.link.removeAttribute("aria-current");
     section?.link.setAttribute("aria-current", "location");
     marked = section;
-    toc.scrollTop = section ? section.link.offsetTop - toc.clientHeight / 3 : 0;
+    showMark();
   };
+  const showMark = () => { toc.scrollTop = marked ? marked.link.offsetTop - toc.clientHeight / 3 : 0; };
   if (sections.length) {
     addEventListener("scroll", markSection, { passive: true });
     addEventListener("hashchange", markSection);
+    // A wider window can show the list, which could not scroll while it was hidden.
+    addEventListener("resize", () => { markSection(); showMark(); });
     markSection();
   }
 
@@ -104,7 +107,10 @@
   document.addEventListener("click", (event) => {
     const link = event.target.closest?.("a");
     const isElsewhere = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || link?.target;
-    if (link?.href === location.href && !isElsewhere && !event.defaultPrevented) showTarget();
+    if (link?.href !== location.href || isElsewhere || event.defaultPrevented) return;
+    hasMoved = false;
+    showTarget();
+    markSection();
   });
   showTarget();
 
